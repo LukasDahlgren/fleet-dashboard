@@ -9,6 +9,7 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - `hub/wol.mjs` — Pure Node.js UDP Wake-on-LAN magic packet broadcaster (no `wakeonlan` binary needed)
   - `hub/processes.mjs` — Process aggregation and pinned-process matching (whole name, ignoring case and `.exe`)
   - `hub/apps.mjs` — App shortcuts on the machine pages: lists installed Mac apps, opens and quits them. Only apps from a machine's own list can be added or opened
+  - `hub/shrink.mjs` — Shrinks photos and videos sent through Drop, with `ffmpeg`, `sips` and `cwebp`
   - `hub/prefs.mjs` — App shortcuts and pinned processes per machine, saved to the gitignored `prefs.json` so every browser shares them
   - `hub/services/` — Guardrailed service registry, declarative probe/control drivers (`http`, `tcp`, `process`, `launchd`, `docker`, `file`), and pluggable adapters (e.g. `adapters/lumex.mjs`)
   - `hub/public/` — The PWA in one static file, styled after Lumex (`design.md` in the Lumex repo): Overview plus a page per machine and per service
@@ -57,6 +58,17 @@ To build, install and restart in one go, run `build-fleet` from any folder. Add 
 2. Copy `config.example.json` → `config.json` (set `mac.name` to `"M1 Pro"`, verify PC `agentUrl` and `macAddress`).
 3. Run `./scripts/install-mac-launchd.sh --install`.
 4. *(Optional)* Expose clean HTTPS over your tailnet only: `tailscale serve --bg http://127.0.0.1:8788`.
+
+## Drop Shrink
+
+Choose photos or videos in Drop, then **Shrink** instead of **Original**. The Hub converts them and puts the smaller copy in Drop, by default back on the device you sent from. You get one notification per batch.
+
+- **Video**: Smaller (1080p HEVC), Smallest (720p HEVC), Plays anywhere (1080p H.264) or Fit under 10, 25, 50 or 100 MB (H.264, 1 MB = 1,000,000 bytes). HDR stays HDR in HEVC and is converted to normal range in H.264.
+- **Photo**: Share (2048 px JPG), Web (1600 px WebP), Small (1280 px JPG) or Same size (full resolution, more compression). HEIC works; GIF doesn't.
+- Location data is removed unless you tick **Keep location data**. WebP copies carry no metadata at all.
+- Nothing is made larger than the original. If a file is already small, Drop says so and doesn't add a copy.
+- Uploads are converted in `data/drop/shrink/`, deleted right after, and count toward the Drop storage limit while they wait. Restarting the Hub cancels running jobs.
+- Runs on the Hub Mac only, one video and one photo at a time. Needs `brew install ffmpeg webp`; without them Drop hides the options it can't do. The code is `hub/shrink.mjs`.
 
 ## Drop Secret mode
 

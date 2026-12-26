@@ -83,7 +83,7 @@ export function parseProbe(raw) {
     codec: video.codec_name,
     tenBit: /10/.test(video.pix_fmt || ''),
     hdr: ['arib-std-b67', 'smpte2084'].includes(video.color_transfer),
-    createdAt: raw.format?.tags?.creation_time || null,
+    createdAt: String(raw.format?.tags?.creation_time || '').match(/^\d{4}-\d\d-\d\dT[\d:.]+Z?/)?.[0] || null,
   };
 }
 

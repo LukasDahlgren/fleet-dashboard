@@ -39,6 +39,16 @@ import {
 } from '../hub/services/schema.mjs';
 import { evaluateDeclarativeService, runControl } from '../hub/services/drivers.mjs';
 import { createServiceRegistry } from '../hub/services/registry.mjs';
+import {
+  batchMessage,
+  classifyMedia,
+  createShrinker,
+  detectShrinkTools,
+  planVideo,
+  scrubLocation,
+  validateShrinkOptions,
+  videoArgs,
+} from '../hub/shrink.mjs';
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-test-'));
@@ -1983,4 +1993,189 @@ test('Hub API only opens and closes apps that were added from the PC\'s own list
   const old = await fetch(`${base}/api/machines/pc/apps`);
   assert.equal(old.status, 502);
   assert.match((await old.json()).error, /Update the agent/);
+});
+
+/* ---------- Drop Shrink ---------- */
+/** EXIF block with a rotation tag and a GPS position whose latitude is stored as 59/1. */
+function exifWithGps() {
+  const b = Buffer.alloc(100);
+  b.write('II*\0', 0, 'latin1');
+  b.writeUInt32LE(8, 4);
+  b.writeUInt16LE(2, 8);
+  const entry = (at, tag, type, count, value) => {
+    b.writeUInt16LE(tag, at); b.writeUInt16LE(type, at + 2); b.writeUInt32LE(count, at + 4); b.writeUInt32LE(value, at + 8);
+  };
+  entry(10, 0x0112, 3, 1, 6);
+  entry(22, 0x8825, 4, 1, 38);
+  b.writeUInt16LE(1, 38);
+  entry(40, 0x0002, 5, 3, 60);
+  for (let i = 0; i < 3; i += 1) { b.writeUInt32LE(59, 60 + i * 8); b.writeUInt32LE(1, 64 + i * 8); }
+  return b;
+}
+
+function jpegWithExif(jpeg) {
+  const body = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), exifWithGps()]);
+  const head = Buffer.from([0xff, 0xe1, 0, 0]);
+  head.writeUInt16BE(body.length + 2, 2);
+  return Buffer.concat([jpeg.subarray(0, 2), head, body, jpeg.subarray(2)]);
+}
+
+const VIDEO_INFO = { duration: 60, width: 3840, height: 2160, fps: 30, videoIndex: 0, audioIndex: 1, videoBitrate: 45_000_000, codec: 'hevc', tenBit: false, hdr: false };
+
+test('shrink picks media kinds and only accepts known presets', () => {
+  assert.deepEqual(classifyMedia('IMG_1.HEIC', ''), { kind: 'photo', ext: '.heic' });
+  assert.deepEqual(classifyMedia('clip', 'video/quicktime'), { kind: 'video', ext: '.mov' });
+  for (const name of ['a.gif', 'a.svg', 'list.m3u8', 'doc.pdf']) assert.equal(classifyMedia(name, 'video/mp4'), null);
+  assert.deepEqual(validateShrinkOptions('video', { preset: 'fit', fitMb: '25' }), { preset: 'fit', fitMb: 25 });
+  for (const bad of [{ preset: 'fit', fitMb: 9999 }, { preset: 'share' }, { preset: 'constructor' }, {}]) {
+    assert.throws(() => validateShrinkOptions('video', bad));
+  }
+});
+
+test('shrink plans sizes without upscaling, wasting quality or missing the size limit', () => {
+  const big = planVideo(VIDEO_INFO, { preset: 'smaller' }, 340e6);
+  assert.deepEqual([big.width, big.height, big.bitrate], [1920, 1080, 6_000_000]);
+  const portrait = planVideo({ ...VIDEO_INFO, width: 2160, height: 3840 }, { preset: 'smallest' }, 340e6);
+  assert.deepEqual([portrait.width, portrait.height], [720, 1280]);
+  const small = planVideo({ ...VIDEO_INFO, width: 640, height: 480, videoBitrate: 5e6 }, { preset: 'smaller' }, 40e6);
+  assert.deepEqual([small.width, small.height], [640, 480]);
+  assert.equal(planVideo({ ...VIDEO_INFO, videoBitrate: 1e6 }, { preset: 'smaller' }, 8e6).skip, true);
+
+  const fit = planVideo(VIDEO_INFO, { preset: 'fit', fitMb: 10 }, 340e6);
+  assert.ok(((fit.bitrate + fit.audioRate) * 60) / 8 < 10e6);
+  assert.ok(fit.height < 1080);
+  assert.equal(planVideo(VIDEO_INFO, { preset: 'fit', fitMb: 10 }, 9e6).skip, true);
+  assert.throws(() => planVideo({ ...VIDEO_INFO, duration: 7200 }, { preset: 'fit', fitMb: 10 }, 9e9), /too long/);
+});
+
+test('shrink converts HDR colours for H.264 and keeps HDR for HEVC', () => {
+  const info = { ...VIDEO_INFO, hdr: true, tenBit: true };
+  const args = (preset, over) => videoArgs({ input: 'in', output: 'out', info, plan: planVideo(info, { preset }, 340e6), keepLocation: false, ...over }).join(' ');
+  assert.match(args('compatible'), /scale_vt=color_matrix=bt709/);
+  assert.match(args('smaller'), /main10/);
+  assert.doesNotMatch(args('smaller'), /scale_vt/);
+  assert.match(args('smaller'), /-map_metadata -1/);
+  assert.match(args('smaller', { keepLocation: true }), /-map_metadata 0/);
+});
+
+test('scrubLocation clears GPS in place but keeps rotation, and survives broken data', () => {
+  const file = Buffer.concat([Buffer.from('junk'), exifWithGps(), Buffer.from('<x:xmpmeta>exif:GPSLatitude="59"</x:xmpmeta>')]);
+  const { length } = file;
+  assert.equal(scrubLocation(file), 2);
+  assert.equal(file.length, length);
+  assert.equal(file.readUInt16LE(4 + 18), 6);
+  assert.ok(file.subarray(4 + 38, 4 + 84).every((b) => b === 0));
+  assert.ok(!file.includes('GPSLatitude'));
+  assert.doesNotThrow(() => scrubLocation(Buffer.from('II*\0\xff\xff\xff\xff\xff', 'latin1')));
+  assert.doesNotThrow(() => scrubLocation(Buffer.from('MM\0*', 'latin1')));
+});
+
+test('batchMessage sums up a batch without file names', () => {
+  const MB = 1_048_576;
+  assert.equal(batchMessage([
+    { status: 'done', kind: 'photo', name: 'secret.jpg', before: 3 * MB, after: MB },
+    { status: 'done', kind: 'photo', before: 3 * MB, after: MB },
+    { status: 'skipped', kind: 'photo' },
+    { status: 'failed', kind: 'video' },
+  ]), '2 photos ready, 6 MB → 2 MB · 1 already small · 1 failed');
+});
+
+test('Drop payload hides shrink jobs from other devices, and jobs can be cancelled', async (t) => {
+  const dir = tempDir(t);
+  const store = createDropStore({ dataDir: dir, targets: [{ id: 'mac', name: 'Mac', kind: 'mac' }, { id: 'pc', name: 'PC', kind: 'pc' }] });
+  const slow = path.join(dir, 'slow.sh');
+  fs.writeFileSync(slow, '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+  const shrinker = createShrinker({
+    dataDir: dir, dropStore: store, maxFileBytes: 1000, maxTotalBytes: 1500,
+    detected: { tools: { sips: slow }, available: { video: false, photo: true, web: false } },
+  });
+  t.after(() => shrinker.close());
+  const { Readable } = await import('node:stream');
+  const add = (size, over = {}) => shrinker.add(Readable.from([Buffer.alloc(size, 1)]), { fileName: 'a.jpg', preset: 'share', owner: 'mac', ...over });
+  const first = await add(800);
+  const second = await add(100);
+  assert.deepEqual(shrinker.view('mac').jobs.map((j) => j.status), ['running', 'queued']);
+  assert.deepEqual(shrinker.view('pc').jobs, []);
+  assert.deepEqual(shrinker.view(null).jobs, []);
+  await assert.rejects(add(1200), /maximum size/);
+  await assert.rejects(add(900), /quota/); // waiting uploads count toward the limit
+  await assert.rejects(add(10, { target: 'nobody' }), /Unknown device/);
+  await assert.rejects(add(10, { fileName: 'a.mp4', preset: 'smaller' }), /no tool/);
+  await assert.rejects(add(10, { preset: 'web' }), /WebP/);
+  assert.equal(shrinker.remove(first.id, 'pc'), false);
+  assert.equal(shrinker.remove(first.id, 'mac'), true);
+  assert.equal(shrinker.remove(second.id, 'mac'), true);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'shrink')), []);
+  assert.equal(store.list().items.length, 0);
+});
+
+const { tools: shrinkTools, available: canShrink } = detectShrinkTools();
+test('Hub shrinks a real photo and video end to end', { skip: !canShrink.web && 'needs ffmpeg, sips and cwebp' }, async (t) => {
+  const dir = tempDir(t);
+  const make = async (args) => {
+    const child = spawn(shrinkTools.ffmpeg, ['-v', 'error', '-y', ...args], { stdio: 'inherit' });
+    assert.equal((await once(child, 'close'))[0], 0);
+  };
+  const photo = path.join(dir, 'p.jpg');
+  const clip = path.join(dir, 'c.mov');
+  await make(['-f', 'lavfi', '-i', 'testsrc2=s=4000x3000,noise=alls=30', '-frames:v', '1', '-q:v', '2', photo]);
+  await make(['-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=3,noise=alls=40:allf=t', '-f', 'lavfi', '-i', 'sine=d=3', '-c:v', 'libx264', '-b:v', '45M', '-preset', 'ultrafast', '-c:a', 'aac', '-metadata', 'location=+59.3293+018.0686/', clip]);
+  const photoBytes = jpegWithExif(fs.readFileSync(photo));
+  assert.ok(fs.statSync(clip).size > 10e6);
+
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({ machines: [{ id: 'mac', type: 'local-mac', name: 'Mac' }, { id: 'pc', type: 'remote-win', name: 'PC', agentUrl: 'http://127.0.0.1:9', macAddress: '02:00:00:00:00:01' }] }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+  const base = `http://127.0.0.1:${port}`;
+  const send = (body, headers) => fetch(`${base}/api/drop/shrink`, { method: 'POST', body, headers: { 'X-Fleet-Action': '1', 'X-Shrink-Batch': 'testbatch', 'X-Shrink-Batch-Size': '3', ...headers } });
+
+  assert.equal((await fetch(`${base}/api/drop/shrink`, { method: 'POST', body: 'x' })).status, 403);
+  assert.equal((await send('x', { 'X-Drop-Name': 'a.pdf', 'X-Shrink-Preset': 'share' })).status, 415);
+  assert.equal((await send('x', { 'X-Drop-Name': 'a.jpg', 'X-Shrink-Preset': '-i /etc/passwd' })).status, 400);
+  assert.equal((await send(photoBytes, { 'X-Drop-Name': 'p.jpg', 'X-Shrink-Preset': 'share', 'X-Drop-Target': 'me' })).status, 202);
+  assert.equal((await send(fs.readFileSync(clip), { 'X-Drop-Name': 'c.mov', 'X-Shrink-Preset': 'fit', 'X-Shrink-Mb': '10', 'X-Drop-Target': 'pc' })).status, 202);
+  assert.equal((await send('not a photo', { 'X-Drop-Name': 'bad.jpg', 'X-Shrink-Preset': 'share' })).status, 202);
+
+  let drop;
+  for (let i = 0; i < 300; i += 1) {
+    drop = await (await fetch(`${base}/api/drop`)).json();
+    if (!drop.shrink.jobs.some((j) => ['queued', 'running'].includes(j.status))) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  assert.deepEqual(drop.shrink.jobs.map((j) => [j.name, j.status]), [['bad.jpg', 'failed']]);
+  assert.deepEqual(drop.items.map((i) => i.fileName), ['p-small.jpg']); // back to this device
+  assert.deepEqual(drop.sent.map((i) => [i.fileName, i.target]), [['c-small.mp4', 'pc']]);
+  assert.equal(drop.items[0].originalSize, photoBytes.length);
+  assert.ok(drop.sent[0].size <= 10_000_000);
+
+  const out = Buffer.from(await (await fetch(`${base}/api/drop/${drop.items[0].id}/file`)).arrayBuffer());
+  assert.ok(out.length < photoBytes.length);
+  const rational59 = (big) => { const b = Buffer.alloc(8); if (big) { b.writeUInt32BE(59); b.writeUInt32BE(1, 4); } else { b.writeUInt32LE(59); b.writeUInt32LE(1, 4); } return b; };
+  assert.ok(photoBytes.includes(rational59(false)));
+  assert.ok(!out.includes(rational59(false)) && !out.includes(rational59(true)));
+  const after = path.join(dir, 'gps-out.jpg');
+  fs.writeFileSync(after, out);
+  const readProps = async (file) => {
+    const child = spawn('/usr/bin/sips', ['-g', 'all', file], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let text = '';
+    child.stdout.on('data', (d) => { text += d; });
+    await once(child, 'close');
+    return text;
+  };
+  assert.match(await readProps(after), /pixelWidth: 2048/);
+  const clipOut = Buffer.from(await (await fetch(`${base}/api/drop/${drop.sent[0].id}/file`)).arrayBuffer());
+  assert.ok(fs.readFileSync(clip).includes('+59.3293'));
+  assert.ok(!clipOut.includes('+59.3293'));
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'drop', 'shrink')), []);
+
+  const dismiss = (id) => fetch(`${base}/api/drop/shrink/${id}`, { method: 'DELETE', headers: { 'X-Fleet-Action': '1' } });
+  assert.equal((await dismiss(drop.shrink.jobs[0].id)).status, 200);
+  assert.equal((await dismiss(drop.shrink.jobs[0].id)).status, 404);
 });
