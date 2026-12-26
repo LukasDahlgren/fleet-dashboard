@@ -613,6 +613,9 @@ test('drop multi-device registration, persistence, and client detection separate
     },
   });
 
+  // Peers are listed under their Tailscale name, not an OS hostname that predates a rename
+  assert.equal(peers.byIp.get('100.99.99.99').suggestedName, 'guest-mac');
+
   const merged = reloaded.getTargets();
   assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'mac');
   assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.67.29.74', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'mac');
@@ -1623,6 +1626,88 @@ test('Drop WebAuthn enforces ES256 and RS256 verification, rejects attacks, and 
   const revAfterUnenroll = await fetch(`${base}/api/drop/${secB.id}/reveal`, { method: 'POST', headers: iphoneHttps, body: '{}' });
   assert.equal(revAfterUnenroll.status, 200);
   assert.equal((await revAfterUnenroll.json()).text, 'secret-B-es256');
+});
+
+test('Drop WebAuthn lets a device enroll again only after the Hub is renamed in Tailscale', async (t) => {
+  const dir = tempDir(t);
+  const configPath = path.join(dir, 'config.json');
+  const statusPath = path.join(dir, 'tailscale.json');
+  const dropDir = path.join(dir, 'drop');
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [{ id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.67.29.74' }],
+    drop: { devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.98.8.49' }] },
+  }));
+  const setHubName = (name) => fs.writeFileSync(statusPath, JSON.stringify({
+    Self: { HostName: 'MacBook Air', DNSName: `${name}.`, TailscaleIPs: ['100.67.29.74'], OS: 'macOS' },
+  }));
+  const oldHost = 'old-hub.tailnet.ts.net';
+  const newHost = 'new-hub.tailnet.ts.net';
+  setHubName(oldHost);
+
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: {
+      ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: dropDir,
+      FLEET_PORT: String(port), FLEET_TAILSCALE_STATUS_FILE: statusPath,
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  const post = (host, urlPath, body = {}) => fetch(`${base}${urlPath}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', 'X-Fleet-Action': '1', 'X-Forwarded-For': '100.98.8.49',
+      'X-Forwarded-Host': host, 'X-Forwarded-Proto': 'https', Origin: `https://${host}`,
+    },
+    body: JSON.stringify(body),
+  });
+  const status = async (host) => (await fetch(`${base}/api/drop`, {
+    headers: { 'X-Forwarded-For': '100.98.8.49', 'X-Forwarded-Host': host, 'X-Forwarded-Proto': 'https' },
+  })).json().then((d) => d.webauthn);
+  const enroll = async (host) => {
+    const optRes = await post(host, '/api/drop/webauthn/register/options');
+    if (optRes.status !== 200) return optRes.status;
+    const { challenge } = (await optRes.json()).options;
+    const idBuf = crypto.randomBytes(32);
+    const { publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    return (await post(host, '/api/drop/webauthn/register/verify', {
+      credential: {
+        id: idBuf.toString('base64url'),
+        clientDataJSON: Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge, origin: `https://${host}` })).toString('base64url'),
+        authenticatorData: makeWebAuthnAuthenticatorData({ rpId: host, flags: 0x45, credentialIdBuf: idBuf }).toString('base64url'),
+        publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+        publicKeyAlgorithm: -7,
+      },
+    })).status;
+  };
+
+  assert.equal(await enroll(oldHost), 200);
+
+  // A made-up forwarded host is not a rename and cannot replace the credential
+  assert.equal(await enroll(newHost), 409);
+  assert.deepEqual(await status(newHost), { enrolled: true, eligible: true, renamed: false });
+
+  setHubName(newHost);
+  assert.deepEqual(await status(newHost), { enrolled: false, eligible: true, renamed: true });
+
+  // Secrets stay locked until the device has enrolled again
+  const sent = await fetch(`${base}/api/drop/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
+    body: JSON.stringify({ text: 'locked', target: 'iphone', secret: true }),
+  });
+  assert.equal(sent.status, 201);
+  const secretId = (await sent.json()).item.id;
+  assert.equal((await post(newHost, `/api/drop/${secretId}/reveal`)).status, 403);
+
+  assert.equal(await enroll(newHost), 200);
+  assert.deepEqual(await status(newHost), { enrolled: true, eligible: true, renamed: false });
+  const stored = JSON.parse(fs.readFileSync(path.join(dropDir, 'webauthn.json'), 'utf8')).credentials;
+  assert.deepEqual(stored.map((c) => c.rpId), [newHost]);
+  assert.equal(await enroll(newHost), 409);
 });
 
 test('service schema enforces guardrails, port uniqueness, and safe URLs', () => {

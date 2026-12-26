@@ -89,6 +89,7 @@ Drop includes a **Secret** toggle for sending one-off passwords or tokens (text 
 - **Per-device biometrics**:
   - **macOS (`Fleet.app`)**: *Require Touch ID to reveal secrets* is on by default (with Mac password fallback) and covers both the popover and main window. Copying a secret marks the pasteboard as concealed, transient, and host-local (off Universal Clipboard), and clears it after 60 s or on quit if unchanged.
   - **Browsers**: the page asks you to set up biometric unlock before opening the first secret, wherever the browser supports it; after that the Hub enforces it. Over plain HTTP, or without a platform authenticator, secrets open without it until then. Uses a WebAuthn platform authenticator (Face ID, Touch ID, Windows Hello; ES256 & RS256) when opened over HTTPS on a Tailscale DNS hostname (e.g. `https://<name>.ts.net`). Public credentials are stored in `data/drop/webauthn.json` (`0600`). Removing enrollment requires a successful WebAuthn assertion.
+  - **Renaming the Hub in Tailscale**: browsers tie biometric credentials to the hostname, so each device is asked to set up biometric unlock again. The Hub allows this only on its current Tailscale name, and keeps secrets locked until it is done.
   - **Manual WebAuthn recovery**: if a device loses its authenticator, delete `data/drop/webauthn.json` on the Hub Mac (or remove that device's entry) and restart the Hub.
 - **Honest limits**:
   - Not end-to-end encrypted: the Hub holds the plaintext in memory until it is revealed/acknowledged or expires.

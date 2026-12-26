@@ -203,19 +203,9 @@ function osToDeviceKind(osName, dnsName = '', hostName = '') {
   return 'device';
 }
 
+/** The name Tailscale shows. The OS hostname does not follow renames made in Tailscale. */
 function friendlyPeerName(peer) {
-  const host = String(peer?.hostName || '').trim();
-  if (host && host.toLowerCase() !== 'localhost') return host;
-  const label = dnsLabelOf(peer?.dnsName);
-  if (label) {
-    return label
-      .replace(/-tailscale$/i, '')
-      .split(/[-_]+/)
-      .filter(Boolean)
-      .map((w) => (w.toLowerCase() === 'iphone' ? 'iPhone' : w.toLowerCase() === 'ipad' ? 'iPad' : w.toLowerCase() === 'macbook' ? 'MacBook' : w.toLowerCase() === 'pc' ? 'PC' : w[0].toUpperCase() + w.slice(1)))
-      .join(' ');
-  }
-  return 'Device';
+  return dnsLabelOf(peer?.dnsName) || String(peer?.hostName || '').trim() || 'Device';
 }
 
 export function parseTailscaleStatus(rawJson) {

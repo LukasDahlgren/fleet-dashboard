@@ -2312,9 +2312,9 @@ function dropDevicePanel() {
     ${showBio && html`<div class="device-bio" data-key="drop-bio-section">
       <div class="device-bio-info">
         <div class="device-bio-title">Biometric unlock for secrets</div>
-        <div class="device-bio-sub">${bioEnrolled ? 'Enabled on this device. Turning off requires verification.' : 'Require Face ID, Touch ID, or Windows Hello to reveal secrets.'}</div>
+        <div class="device-bio-sub">${bioEnrolled ? 'Enabled on this device. Turning off requires verification.' : state.drop?.webauthn?.renamed ? 'The Hub has a new address, so this device needs to be set up again.' : 'Require Face ID, Touch ID, or Windows Hello to reveal secrets.'}</div>
       </div>
-      <button type="button" class="btn ${bioEnrolled ? '' : 'btn-primary'}" data-key="drop-bio-act" data-act="${bioEnrolled ? 'drop-webauthn-disable' : 'drop-webauthn-enable'}" ${new Safe(state.webauthnBusy ? 'disabled' : '')}>${state.webauthnBusy ? spinner() : (bioEnrolled ? 'Turn off' : 'Enable')}</button>
+      <button type="button" class="btn ${bioEnrolled ? '' : 'btn-primary'}" data-key="drop-bio-act" data-act="${bioEnrolled ? 'drop-webauthn-disable' : 'drop-webauthn-enable'}" ${new Safe(state.webauthnBusy ? 'disabled' : '')}>${state.webauthnBusy ? spinner() : (bioEnrolled ? 'Turn off' : state.drop?.webauthn?.renamed ? 'Set up again' : 'Enable')}</button>
     </div>`}
     ${editing && html`<div class="device-form" data-key="drop-device-form">
       <div class="drop-pills" role="group" aria-label="Device type">

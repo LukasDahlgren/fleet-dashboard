@@ -253,15 +253,21 @@ export function createWebAuthnStore({
     return rec;
   }
 
-  // Adding a second credential without proving the first would bypass it.
-  function assertNotEnrolled(deviceId) {
-    if (isDeviceEnrolled(deviceId)) {
+  // Browsers bind credentials to the hostname, so renaming the Hub in Tailscale leaves them unusable.
+  // hubRpId must come from Tailscale itself: the forwarded host alone can be spoofed by the client.
+  function isStrandedByRename(deviceId, rpId, hubRpId) {
+    return Boolean(rpId && rpId === hubRpId && isDeviceEnrolled(deviceId) && !getCredentialsForDevice(deviceId, rpId).length);
+  }
+
+  // Adding a second credential without proving the first would bypass it, unless a rename made the first unusable.
+  function assertCanEnroll(deviceId, rpId, hubRpId) {
+    if (isDeviceEnrolled(deviceId) && !isStrandedByRename(deviceId, rpId, hubRpId)) {
       throw Object.assign(new Error('Biometric unlock is already on for this device. Turn it off first.'), { status: 409 });
     }
   }
 
-  function createRegistrationOptions({ deviceId, deviceName, origin, rpId, now = Date.now() }) {
-    assertNotEnrolled(deviceId);
+  function createRegistrationOptions({ deviceId, deviceName, origin, rpId, hubRpId = null, now = Date.now() }) {
+    assertCanEnroll(deviceId, rpId, hubRpId);
     const challenge = issueChallenge({ deviceId, purpose: 'register', secretId: null, origin, rpId, now });
     const existing = getCredentialsForDevice(deviceId, rpId);
     return {
@@ -287,8 +293,8 @@ export function createWebAuthnStore({
     };
   }
 
-  function verifyRegistration({ deviceId, origin, rpId, credential, now = Date.now() }) {
-    assertNotEnrolled(deviceId);
+  function verifyRegistration({ deviceId, origin, rpId, hubRpId = null, credential, now = Date.now() }) {
+    assertCanEnroll(deviceId, rpId, hubRpId);
     if (!credential || typeof credential !== 'object') {
       throw Object.assign(new Error('Missing registration credential.'), { status: 400 });
     }
@@ -336,6 +342,8 @@ export function createWebAuthnStore({
       throw Object.assign(new Error('Credential is already registered to another device.'), { status: 409 });
     }
 
+    // Anything left under another hostname was stranded by a rename; this credential replaces it.
+    credentials = credentials.filter((c) => c.deviceId !== deviceId || c.rpId === rpId);
     const deviceCreds = credentials.filter((c) => c.deviceId === deviceId);
     if (deviceCreds.length >= MAX_CREDENTIALS_PER_DEVICE && !deviceCreds.some((c) => c.credentialId === normalizedCredId)) {
       throw Object.assign(new Error('Maximum number of credentials reached for this device.'), { status: 400 });
@@ -462,6 +470,7 @@ export function createWebAuthnStore({
   return {
     storePath,
     isDeviceEnrolled,
+    isStrandedByRename,
     getCredentialsForDevice,
     createRegistrationOptions,
     verifyRegistration,

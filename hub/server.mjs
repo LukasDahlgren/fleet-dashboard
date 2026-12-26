@@ -229,11 +229,19 @@ function localMacDeviceId() {
   return config.machines.find((m) => m.type === 'local-mac')?.id || null;
 }
 
-function webAuthnStatusForDevice(deviceId) {
-  if (!deviceId) return { enrolled: false, eligible: false };
+async function getHubDnsName() {
+  const peers = await getTailscalePeers();
+  return peers.list.find((p) => p.isSelf)?.dnsName || null;
+}
+
+/** `renamed`: the device enrolled under the Hub's old hostname and has to set up biometrics again. */
+function webAuthnStatusForDevice(deviceId, req, hubDnsName) {
+  if (!deviceId) return { enrolled: false, eligible: false, renamed: false };
+  const renamed = webAuthnStore.isStrandedByRename(deviceId, resolveWebAuthnOrigin(req)?.rpId, hubDnsName);
   return {
-    enrolled: webAuthnStore.isDeviceEnrolled(deviceId),
+    enrolled: webAuthnStore.isDeviceEnrolled(deviceId) && !renamed,
     eligible: deviceId !== localMacDeviceId(),
+    renamed,
   };
 }
 
@@ -883,7 +891,7 @@ function createServer() {
         ...scoped,
         detectedDeviceId,
         detectedClient,
-        webauthn: webAuthnStatusForDevice(detectedDeviceId),
+        webauthn: webAuthnStatusForDevice(detectedDeviceId, req, await getHubDnsName()),
         shrink: shrinker.view(detectedDeviceId),
       });
     }
@@ -893,6 +901,7 @@ function createServer() {
       const remoteAddress = req.socket?.remoteAddress || '';
       const forwardedFor = req.headers['x-forwarded-for'] || '';
       const localMacId = localMacDeviceId();
+      const hubDnsName = await getHubDnsName();
       const buildEventPayload = () => {
         const targets = dropStore.getTargets();
         const detected = detectClientDevice({
@@ -907,7 +916,7 @@ function createServer() {
           ...scoped,
           detectedDeviceId: detected.detectedDeviceId,
           detectedClient: detected.detectedClient,
-          webauthn: webAuthnStatusForDevice(detected.detectedDeviceId),
+          webauthn: webAuthnStatusForDevice(detected.detectedDeviceId, req, hubDnsName),
           shrink: shrinker.view(detected.detectedDeviceId),
         };
       };
@@ -1186,7 +1195,7 @@ function createServer() {
       return sendJson(res, 200, {
         ok: true,
         deviceId: client.detectedDeviceId,
-        ...webAuthnStatusForDevice(client.detectedDeviceId),
+        ...webAuthnStatusForDevice(client.detectedDeviceId, req, await getHubDnsName()),
       });
     }
 
@@ -1210,6 +1219,7 @@ function createServer() {
           deviceName: dropDeviceName(client.detectedDeviceId),
           origin: originInfo.origin,
           rpId: originInfo.rpId,
+          hubRpId: await getHubDnsName(),
         });
         return sendJson(res, 200, { ok: true, options });
       } catch (err) {
@@ -1242,6 +1252,7 @@ function createServer() {
           deviceId: client.detectedDeviceId,
           origin: originInfo.origin,
           rpId: originInfo.rpId,
+          hubRpId: await getHubDnsName(),
           credential: body?.credential || body,
         });
         dropStore.emitChange('devices');
