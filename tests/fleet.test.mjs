@@ -39,6 +39,8 @@ import {
 } from '../hub/services/schema.mjs';
 import { evaluateDeclarativeService, runControl } from '../hub/services/drivers.mjs';
 import { createServiceRegistry } from '../hub/services/registry.mjs';
+import { accountDue, createAccountStore, monthlyTotals, nextCharge, validateAccount } from '../hub/accounts.mjs';
+import { createLogoStore, findLogo, iconLinks, imageType, isPublicAddress, logoHost, publicGet } from '../hub/logos.mjs';
 import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
 import {
   batchMessage,
@@ -2152,6 +2154,145 @@ esac
   assert.deepEqual(await (await open({ 'X-Fleet-Action': '1' })).json(), { ok: true, url: `rex://session/${REX_ID}` });
   // Nothing the client sends reaches Rex.
   assert.match(fs.readFileSync(log, 'utf8'), new RegExp(`new fleet --cwd ${os.homedir()} --json\\n$`));
+});
+
+/* ---------- Accounts ---------- */
+test('accounts: charges roll forward without drifting, and trials come first', () => {
+  assert.equal(nextCharge('2027-01-31', 'monthly', '2027-01-31'), '2027-01-31');
+  assert.equal(nextCharge('2027-01-31', 'monthly', '2027-02-01'), '2027-02-28');
+  assert.equal(nextCharge('2027-01-31', 'monthly', '2027-03-01'), '2027-03-31');
+  assert.equal(nextCharge('2026-12-15', 'monthly', '2027-01-16'), '2027-02-15');
+  assert.equal(nextCharge('2024-02-29', 'yearly', '2026-12-26'), '2027-02-28');
+  assert.equal(nextCharge('2026-01-01', 'usage', '2026-12-26'), null);
+  const a = validateAccount({ name: 'X', cycle: 'yearly', nextRenewal: '2027-01-02', trialEnds: '2026-12-30' });
+  assert.deepEqual(accountDue(a, '2026-12-26'), { kind: 'trial', date: '2026-12-30', days: 4, soon: false });
+  assert.deepEqual(accountDue(a, '2026-12-31'), { kind: 'renewal', date: '2027-01-02', days: 2, soon: true });
+  assert.deepEqual(monthlyTotals([
+    { cost: 120, currency: 'USD', cycle: 'yearly' }, { cost: 20, currency: 'USD', cycle: 'monthly' },
+    { cost: 99, currency: 'SEK', cycle: 'usage' }, { cost: 5, currency: 'EUR', cycle: null },
+  ]), { USD: 30, SEK: 99 });
+});
+
+test('accounts: validation cleans input and rejects unsafe links', () => {
+  const a = validateAccount({ name: ' Vercel ', category: 'Hosting', url: 'vercel.com/dashboard', cost: '19,50', currency: 'usd', cycle: null, projects: ['a', ' ', 'a'], extra: 1 });
+  assert.deepEqual(a, {
+    name: 'Vercel', category: 'hosting', url: 'https://vercel.com/dashboard', billingUrl: null, cost: 19.5, currency: 'USD', cycle: null,
+    nextRenewal: null, trialEnds: null, login: null, projects: ['a'], note: null, remind: true,
+  });
+  for (const bad of [{}, { name: 'x', url: 'javascript:alert(1)' }, { name: 'x', url: 'https://me:pw@x.com' }, { name: 'x', cost: -1 }, { name: 'x', cost: 'abc' },
+    { name: 'x', currency: 'kr' }, { name: 'x', nextRenewal: '2027-02-30' }, { name: 'x', cycle: 'weekly' }]) {
+    assert.throws(() => validateAccount(bad), JSON.stringify(bad));
+  }
+});
+
+test('accounts: import skips known names, adds all or nothing, and survives a restart', (t) => {
+  const dataDir = tempDir(t);
+  const store = createAccountStore({ dataDir });
+  store.add({ name: 'GitHub', note: 'mine' });
+  assert.throws(() => store.importAll([{ name: 'New' }, { name: 'Bad', cost: 'x' }]), /Entry 2 \(Bad\)/);
+  assert.equal(store.view().accounts.length, 1);
+  assert.deepEqual(store.importAll([{ name: 'github' }, { name: 'New' }, { name: 'new' }]), { added: 1, skipped: 2 });
+  const again = createAccountStore({ dataDir }).view().accounts;
+  assert.deepEqual(again.map((a) => [a.name, a.note]), [['GitHub', 'mine'], ['New', null]]);
+
+  t.mock.method(console, 'error', () => {});
+  fs.writeFileSync(path.join(dataDir, 'accounts.json'), '{broken');
+  createAccountStore({ dataDir }).add({ name: 'Fresh' });
+  const backup = fs.readdirSync(dataDir).find((f) => f.includes('.damaged-'));
+  assert.equal(fs.readFileSync(path.join(dataDir, backup), 'utf8'), '{broken');
+});
+
+test('accounts: one reminder per charge, sent later if no device got it', async (t) => {
+  const store = createAccountStore({ dataDir: tempDir(t) });
+  store.add({ name: 'Soon', cycle: 'monthly', nextRenewal: '2027-01-12', cost: 20, currency: 'USD' });
+  store.add({ name: 'Domain', cycle: 'yearly', nextRenewal: '2027-01-16' });
+  store.add({ name: 'Later', cycle: 'monthly', nextRenewal: '2027-01-20' });
+  store.add({ name: 'Muted', cycle: 'monthly', nextRenewal: '2027-01-11', remind: false });
+  const messages = [];
+  const send = (sent) => async (m) => { messages.push(m); return { sent }; };
+  assert.equal(await store.sendReminders(send(1), new Date(2027, 0, 10, 3)), 0); // at night
+  assert.equal(await store.sendReminders(send(0), new Date(2027, 0, 10, 10)), 0);
+  assert.equal(await store.sendReminders(send(1), new Date(2027, 0, 10, 11)), 2);
+  assert.equal(await store.sendReminders(send(1), new Date(2027, 0, 11, 11)), 0);
+  assert.equal(messages.length, 2);
+  assert.equal(messages[1].body, 'Soon renews in 2 days, 20 USD\nDomain renews in 6 days');
+  // The next month is a new charge.
+  assert.equal(await store.sendReminders(send(1), new Date(2027, 1, 12, 11)), 1);
+  assert.equal(messages[2].title, 'Soon renews today');
+});
+
+test('logos: only public sites are contacted', async () => {
+  for (const ip of ['127.0.0.1', '10.0.0.4', '192.168.1.213', '100.100.1.1', '169.254.169.254', '172.20.0.1', '::1', 'fd7a:115c::1', 'fe80::1', '::ffff:127.0.0.1']) {
+    assert.equal(isPublicAddress(ip), false, ip);
+  }
+  assert.equal(isPublicAddress('1.1.1.1'), true);
+  assert.equal(isPublicAddress('2606:4700::1111'), true);
+  for (const url of ['http://example.com/', 'https://127.0.0.1/', 'https://[::1]/', 'https://localhost/']) await assert.rejects(publicGet(url), url);
+  assert.equal(logoHost({ url: 'https://www.vercel.com/x' }), 'vercel.com');
+  assert.equal(logoHost({ url: 'https://192.168.1.2/' }), null);
+  assert.equal(logoHost({ url: null, billingUrl: null }), null);
+});
+
+test('logos: picks the best icon, ignores pages posing as images, and falls back to the parent site', async (t) => {
+  const page = `<link rel="icon" sizes="32x32" href="/32.png"><link rel='icon' type="image/svg+xml" href="/i.svg?a=1&amp;b=2">
+    <link rel="stylesheet" href="/x.css"><link rel="apple-touch-icon" href="touch.png"><link rel="icon" href="data:image/png;base64,AA">`;
+  assert.deepEqual(iconLinks(page, 'https://x.com/a/'), ['https://x.com/a/touch.png', 'https://x.com/i.svg?a=1&b=2', 'https://x.com/32.png']);
+  assert.equal(imageType(Buffer.from('<!doctype html><svg></svg>')), null);
+  assert.equal(imageType(Buffer.from('<?xml version="1.0"?>\n<svg xmlns="x"></svg>')), 'image/svg+xml');
+
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(16)]);
+  const get = async (url) => {
+    if (url === 'https://x.com/favicon.ico') return { status: 200, complete: true, url, body: png };
+    if (url.startsWith('https://app.x.com')) return { status: 200, complete: true, url, body: Buffer.from('<html>Sign in, please</html>') };
+    throw new Error('offline');
+  };
+  assert.deepEqual(await findLogo('app.x.com', get), { type: 'image/png', body: png });
+  assert.equal(await findLogo('y.com', get), null);
+
+  const dataDir = tempDir(t);
+  const calls = [];
+  const options = { dataDir, find: async (host) => { calls.push(host); return host === 'x.com' ? { type: 'image/png', body: png } : null; } };
+  const store = createLogoStore(options);
+  const x = { url: 'https://x.com/' };
+  assert.equal(store.keyFor(x), null);
+  store.keyFor({ url: 'https://none.com/' });
+  while (store.isLoading()) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(store.read(store.keyFor(x)), { type: 'image/png', body: png });
+  assert.equal(store.read('constructor'), null);
+  // Remembered after a restart, including sites without a logo.
+  const again = createLogoStore(options);
+  assert.ok(again.keyFor(x));
+  assert.equal(again.keyFor({ url: 'https://none.com/' }), null);
+  assert.deepEqual(calls, ['x.com', 'none.com']);
+});
+
+test('Hub API guards and serves accounts', async (t) => {
+  const dir = tempDir(t);
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({ machines: [{ id: 'mac', type: 'local-mac', name: 'Mac' }] }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+  const call = async (method, target = '', body, headers = { 'X-Fleet-Action': '1' }) => {
+    const res = await fetch(`http://127.0.0.1:${port}/api/accounts${target}`, { method, headers, body: body && JSON.stringify(body) });
+    return { status: res.status, data: await res.json() };
+  };
+  assert.equal((await call('POST', '', { name: 'x' }, {})).status, 403);
+  // An unregistered device behind the local proxy sees nothing.
+  assert.equal((await call('GET', '', undefined, { 'X-Forwarded-For': '100.99.99.99' })).status, 403);
+  assert.equal((await call('POST', '', { name: '' })).status, 400);
+  const { data: { id } } = await call('POST', '', { name: 'Vercel', cost: 20, currency: 'USD', cycle: 'monthly' });
+  assert.equal((await call('POST', `/${id}`, { name: 'Vercel', cost: 25, currency: 'USD', cycle: 'monthly' })).status, 200);
+  assert.deepEqual((await call('POST', '/import', { accounts: [{ name: 'vercel' }, { name: 'Neon' }] })).data, { ok: true, added: 1, skipped: 1 });
+  const { data } = await call('GET');
+  assert.deepEqual([data.accounts.map((a) => a.name), data.monthly, data.reminderDevices], [['Vercel', 'Neon'], { USD: 25 }, 0]);
+  assert.equal((await call('DELETE', `/${id}`)).status, 200);
+  assert.equal((await call('DELETE', `/${id}`)).status, 404);
+  assert.equal((await call('GET')).data.accounts.length, 1);
 });
 
 /* ---------- Drop Shrink ---------- */

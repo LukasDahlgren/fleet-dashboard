@@ -25,6 +25,8 @@ import {
   sanitizeFileName,
 } from './drop.mjs';
 import { createPushStore } from './push.mjs';
+import { createAccountStore } from './accounts.mjs';
+import { createLogoStore } from './logos.mjs';
 import { createShrinker } from './shrink.mjs';
 import { createWebAuthnStore, resolveWebAuthnOrigin } from './webauthn.mjs';
 import { createServiceRegistry } from './services/registry.mjs';
@@ -67,6 +69,8 @@ const pushStore = createPushStore({
   subject: config.push?.subject,
   allowInsecureLocalEndpoints: process.env.FLEET_ALLOW_LOCAL_PUSH === '1',
 });
+const accountStore = createAccountStore({ dataDir: DROP_DIR });
+const logoStore = createLogoStore({ dataDir: DROP_DIR });
 const shrinker = createShrinker({
   dataDir: DROP_DIR,
   dropStore,
@@ -81,7 +85,7 @@ const shrinker = createShrinker({
 const webAuthnStore = createWebAuthnStore({
   dataDir: DROP_DIR,
   challengeTtlMs: Number(process.env.FLEET_WEBAUTHN_CHALLENGE_TTL_MS) || undefined,
-  rpName: config.hubName || 'Home Fleet',
+  rpName: config.hubName || 'Fleet',
 });
 const terminals = createTerminals({ rexPath: process.env.FLEET_REX || config.rexPath });
 const PORT = Number(process.env.FLEET_PORT || config.port || 8788);
@@ -475,7 +479,7 @@ async function collectFleet(forceFresh = false) {
 
   return {
     ts: new Date(now).toISOString(),
-    hubName: config.hubName || 'Fleet Dashboard',
+    hubName: config.hubName || 'Fleet',
     summary: {
       onlineCount,
       totalCount: results.length,
@@ -840,6 +844,50 @@ function createServer() {
         return sendJson(res, 200, { ok: true, prefs: prefsStore.update(clean) });
       } catch (err) {
         return sendJson(res, 500, { error: `Could not save preferences: ${err.message}` });
+      }
+    }
+
+    const logoMatch = urlPath.match(/^\/api\/accounts\/logo\/([a-f0-9]{16})$/);
+    if (req.method === 'GET' && logoMatch) {
+      const client = await resolveDropClient(req);
+      const logo = client.detectedDeviceId ? logoStore.read(logoMatch[1]) : null;
+      if (!logo) return sendJson(res, 404, { error: 'Logo not found.' });
+      // An SVG opened on its own could run scripts, so it gets no permissions here.
+      res.writeHead(200, {
+        'Content-Type': logo.type,
+        'Cache-Control': 'private, max-age=86400',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        'X-Content-Type-Options': 'nosniff',
+      });
+      return res.end(logo.body);
+    }
+
+    // Costs and logins are personal, so Accounts is limited to the same devices as Drop.
+    const accountsMatch = urlPath.match(/^\/api\/accounts(?:\/(import|acc_[a-f0-9]{16}))?$/);
+    if (accountsMatch) {
+      const target = accountsMatch[1];
+      const isRead = req.method === 'GET' && !target;
+      const isDelete = req.method === 'DELETE' && target && target !== 'import';
+      if (!isRead && !isDelete && req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed.' });
+      const guardErr = isRead ? null : verifyMutationRequest(req);
+      if (guardErr) return sendJson(res, 403, { error: guardErr });
+      const client = await resolveDropClient(req);
+      if (!client.detectedDeviceId) return sendJson(res, 403, { error: 'This device is not authorized for Accounts.' });
+      if (isRead) {
+        const view = accountStore.view();
+        const accounts = view.accounts.map((a) => ({ ...a, logo: logoStore.keyFor(a) }));
+        return sendJson(res, 200, { ...view, accounts, logosLoading: logoStore.isLoading(), reminderDevices: pushStore.listSubscriptions().length });
+      }
+      try {
+        if (isDelete) {
+          return accountStore.remove(target) ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'Account not found.' });
+        }
+        const body = await readJsonBody(req, target === 'import' ? 512 * 1024 : 16_384);
+        if (target === 'import') return sendJson(res, 200, { ok: true, ...accountStore.importAll(body?.accounts) });
+        const account = target ? accountStore.update(target, body) : accountStore.add(body);
+        return account ? sendJson(res, 200, { ok: true, id: account.id }) : sendJson(res, 404, { error: 'Account not found.' });
+      } catch (err) {
+        return sendJson(res, err.code ? 500 : 400, { error: err.message });
       }
     }
 
@@ -1537,6 +1585,12 @@ async function start() {
     dropStore.sweepExpired();
   }, 5 * 60_000);
   dropSweepTimer.unref();
+
+  const remind = () => accountStore
+    .sendReminders((message) => pushStore.notifyAll({ ...message, tag: 'accounts' }))
+    .catch((err) => console.error('[accounts] Reminder failed:', err.message));
+  void remind();
+  setInterval(remind, 15 * 60_000).unref();
 
   const shutdown = () => {
     dropStore.clearAllSecretTimers();

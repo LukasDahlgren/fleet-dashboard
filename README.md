@@ -1,4 +1,4 @@
-# Home Fleet Dashboard (v1)
+# Fleet Dashboard (v1)
 
 Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Mac (testing on MacBook Air now, ready to move straight onto the M1 Pro).
 
@@ -11,6 +11,8 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - `hub/apps.mjs` — App shortcuts on the machine pages: lists installed Mac apps, opens and quits them. Only apps from a machine's own list can be added or opened
   - `hub/terminals.mjs` — Terminal button: lists each machine's [Rex](https://www.superlogical.com/rex) sessions and creates the `fleet` one
   - `hub/shrink.mjs` — Shrinks photos and videos sent through Drop, with `ffmpeg`, `sips` and `cwebp`
+  - `hub/accounts.mjs` — Accounts: the services you use and pay for, with costs, renewal dates and reminders
+  - `hub/logos.mjs` — Finds and saves the logos shown in Accounts
   - `hub/prefs.mjs` — App shortcuts and pinned processes per machine, saved to the gitignored `prefs.json` so every browser shares them
   - `hub/services/` — Guardrailed service registry, declarative probe/control drivers (`http`, `tcp`, `process`, `launchd`, `docker`, `file`), and pluggable adapters (e.g. `adapters/lumex.mjs`)
   - `hub/public/` — The PWA in one static file, styled after Lumex (`design.md` in the Lumex repo): Overview plus a page per machine and per service
@@ -59,6 +61,15 @@ To build, install and restart in one go, run `build-fleet` from any folder. Add 
 2. Copy `config.example.json` → `config.json` (set `mac.name` to `"M1 Pro"`, verify PC `agentUrl` and `macAddress`).
 3. Run `./scripts/install-mac-launchd.sh --install`.
 4. *(Optional)* Expose clean HTTPS over your tailnet only: `tailscale serve --bg http://127.0.0.1:8788`.
+
+## Accounts
+
+The Overview lists the services you use and pay for, with a link to each, its billing page, cost and next renewal. **Import** takes a JSON list and skips names you already have.
+
+- Monthly and yearly renewal dates move forward by themselves. The monthly total counts a twelfth of yearly plans and the latest bill of pay-as-you-go ones, without converting currencies.
+- Reminders go to devices with Drop notifications on, between 9 and 21: 7 days before yearly renewals, 3 days before other renewals and trial ends. Missed ones are sent when the Hub is back.
+- Logos come from each service's own website, fetched by the Hub and kept in `data/drop/logos/`. Without one, the first letter is shown.
+- Only devices authorized for Drop can see or change the list. It is saved in the gitignored `data/drop/accounts.json`. Keep passwords and keys in Bitwarden, not here.
 
 ## Terminal
 

@@ -206,7 +206,7 @@ function dropKindBody(kind) {
 }
 
 export function buildDropPushPayload(item, { badge } = {}) {
-  const from = item.from || 'Home Fleet';
+  const from = item.from || 'Fleet';
   const title = `Drop from ${from}`;
   const body = dropKindBody(item.kind);
   const payload = {
@@ -415,18 +415,27 @@ export function createPushStore({
     };
   }
 
+  /** Sends the same message to every subscribed device. */
+  async function notifyAll({ title, body, url = '/#/', tag }) {
+    const targets = [...subscriptions];
+    const results = await Promise.all(targets.map((sub) => sendToSubscription(sub, { title, body, url, itemId: tag })));
+    const failed = results.filter((r) => !r.ok && !r.removed);
+    if (failed.length) console.error(`[push] ${failed.length} of ${targets.length} deliveries failed (${failed[0].status || failed[0].error})`);
+    return { attempted: targets.length, sent: results.filter((r) => r.ok).length };
+  }
+
   async function sendTest(deviceId, endpoint = null) {
     const targets = subscriptions.filter((s) => s.deviceId === deviceId && (!endpoint || s.endpoint === endpoint));
     if (!targets.length) {
       return { attempted: 0, sent: 0, removed: 0 };
     }
     const payload = {
-      title: 'Home Fleet',
+      title: 'Fleet',
       body: 'Drop notifications are on for this device.',
       url: '/#/drop',
       itemId: `test_${Date.now()}`,
       kind: 'text',
-      from: 'Home Fleet',
+      from: 'Fleet',
       target: deviceId,
     };
     const results = await Promise.all(targets.map(async (sub) => {
@@ -449,6 +458,7 @@ export function createPushStore({
     subscribe,
     unsubscribe,
     notifyDropItem,
+    notifyAll,
     sendTest,
   };
 }

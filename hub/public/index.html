@@ -83,7 +83,7 @@ body {
 
 h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
-button, input { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 a { touch-action: manipulation; }
 button { appearance: none; border: 0; background: none; cursor: default; touch-action: manipulation; }
 :focus { outline: none; }
@@ -665,6 +665,30 @@ body.keyboard-nav .svc-row:has(.svc-name-link:focus-visible) { background: var(-
 .svc-busy { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 12px; padding-right: 4px; }
 .head-title { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .svc-empty-note { padding: 12px 14px; color: var(--text-2); font-size: 12.5px; line-height: 1.5; }
+
+/* Accounts */
+.group-actions { display: flex; align-items: center; }
+.group-actions .btn-ghost + .btn-ghost { margin-left: 0; }
+.group-actions .btn-ghost:not(:last-child) { margin-right: 0; }
+/* White, because many logos are dark on a transparent background. */
+.svc-icon.acc-logo { background: #fff; border: 0; }
+.svc-icon.acc-logo img { object-fit: contain; }
+.acc-actions { gap: 0; margin-right: -8px; }
+.acc-cat { padding: 10px 14px 6px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.row + .acc-cat { border-top: 1px solid var(--divider); }
+.acc-more { justify-content: center; color: var(--text-2); font-size: 12.5px; }
+.acc-extra { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; line-height: 1.35; }
+.acc-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; }
+.acc-form label { display: grid; gap: 5px; min-width: 0; color: var(--text-2); font-size: 12px; }
+.acc-form .field { min-width: 0; color: var(--text); }
+.acc-form .is-wide, .acc-form-foot { grid-column: 1 / -1; }
+.acc-form textarea.field { height: auto; min-height: 60px; padding-block: 8px; line-height: 1.45; resize: vertical; }
+.acc-form textarea.acc-json { min-height: 160px; font-family: var(--font-mono); font-size: 12px; }
+.acc-form select.field { -webkit-appearance: menulist; appearance: auto; }
+.acc-form label.acc-check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; }
+.acc-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.acc-form-foot { display: flex; align-items: center; gap: 8px; }
+.acc-form-foot .btn-danger { margin-left: auto; }
 
 .vital { padding: 7px 0 9px; }
 .vital-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -1315,6 +1339,8 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .row-sub, .svc-status, .group-note, .proc-state { font-size: 13px; }
   .group-head .btn { min-height: 34px; margin-block: -6px; }
   .field { height: 44px; font-size: 16px; }
+  .acc-form textarea.acc-json { font-size: 16px; }
+  .acc-more { min-height: 44px; }
   .drop-area { font-size: 16px; }
   .drop-to { height: 40px; font-size: 14px; }
   .drop-staged-rm { width: 34px; height: 34px; }
@@ -1453,6 +1479,8 @@ const PATHS = {
   terminal: html`<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m7.5 10 3 2.5-3 2.5M12.5 15h4"/>`,
   database: html`<ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v11c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-11"/><path d="M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/>`,
   cpu: html`<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M9.5 4v3M14.5 4v3M9.5 17v3M14.5 17v3M4 9.5h3M4 14.5h3M17 9.5h3M17 14.5h3"/>`,
+  edit: html`<path d="M4.5 19.5h4L19 9l-4-4L4.500 15.500z"/><path d="m12.500 7.500 4 4"/>`,
+  card: html`<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M3.500 10h17M7 14.500h3"/>`,
   sparkles: html`<path d="m12 3.5 1.8 4.7 4.7 1.8-4.7 1.8-1.8 4.7-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="m18.5 15.5.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>`,
 };
 const icon = (name, cls = '') => html`<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name] || PATHS.server}</svg>`;
@@ -1592,6 +1620,7 @@ function webUrl(value) {
 
 /* ==================== State ==================== */
 const POLL_MS = 4000;
+const ACCOUNTS_REFRESH_MS = 5 * 60_000;
 const WAKE_TIMEOUT_MS = 150_000;
 const STOP_TIMEOUT_MS = 60_000;
 const TRANSITION_TIMEOUT_MS = 35_000;
@@ -1611,6 +1640,11 @@ const state = {
   servicePending: {}, // service id -> { kind, at }
   terminalWake: {},  // machine id -> timestamp, to open a terminal once it's awake
   appEdit: null,     // { id, query, all, error } while editing a machine's app shortcuts
+  accounts: null,    // { accounts, monthly, reminderDevices }; null until loaded or when this device isn't allowed
+  accountsAt: 0,
+  accountsAll: false, // every account, instead of just the next few
+  accountEdit: null, // 'new' | 'import' | account id
+  accountBusy: false,
   machineText: {},   // machine id -> true while its drop box has text
   drop: null,            // { authorized, targets, items, stats, detectedDeviceId, detectedClient, webauthn }
   dropTarget: readStoredTarget(),
@@ -2021,7 +2055,185 @@ function overview() {
       ${warnings.length > 0 && html`<ul class="notices">${warnings.map((n) => html`<li class="notice ${n.bad ? 'is-bad' : ''}">${icon('alert', 'icon-sm')}<span>${n.text}</span></li>`)}</ul>`}
     </header>
     <section class="machines" data-key="machines" aria-label="Machines">${machines().map(machineCard)}</section>
-    ${svcs.length > 0 && html`<div class="overview-section">${group('fleet-services', 'Services', svcs.map((svc) => fleetServiceRow(svc)))}</div>`}`;
+    ${svcs.length > 0 && html`<div class="overview-section">${group('fleet-services', 'Services', svcs.map((svc) => fleetServiceRow(svc)))}</div>`}
+    ${accountsSection()}`;
+}
+
+/* ==================== Accounts ==================== */
+const ACCOUNT_CATEGORIES = [['ai', 'AI'], ['hosting', 'Hosting'], ['domains', 'Domains'], ['tools', 'Tools'], ['other', 'Other']];
+const ACCOUNT_CYCLES = [['', 'Unknown'], ['monthly', 'Monthly'], ['yearly', 'Yearly'], ['usage', 'Pay as you go'], ['free', 'Free']];
+const ACCOUNTS_SHOWN = 6;
+
+function fmtMoney(value, currency) {
+  const digits = Number.isInteger(value) ? 0 : 2;
+  if (!currency) return value.toFixed(digits);
+  return new Intl.NumberFormat([], { style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+}
+function accountCost({ cost, currency, cycle }) {
+  if (cycle === 'free' || cost === 0) return 'Free';
+  if (cost === null) return cycle === 'usage' ? 'Pay as you go' : '';
+  return `${fmtMoney(cost, currency)}${{ monthly: '/month', yearly: '/year', usage: ' last bill' }[cycle] || ''}`;
+}
+function accountDueText({ due }) {
+  if (!due) return '';
+  const when = due.days === 0 ? 'today' : due.days === 1 ? 'tomorrow' : due.days <= 14 ? `in ${due.days} days`
+    : `on ${new Date(`${due.date}T12:00:00`).toLocaleDateString([], { day: 'numeric', month: 'short', ...(due.days > 300 && { year: 'numeric' }) })}`;
+  return `${due.kind === 'trial' ? 'Trial ends' : 'Renews'} ${when}`;
+}
+
+function accountRow(a) {
+  const extra = state.accountsAll && [a.login, a.projects.join(', '), a.note].filter(Boolean).join(' · ');
+  return html`<div class="row is-tall svc-row" data-key="acc-${a.id}">
+    ${a.logo ? html`<span class="svc-icon acc-logo" data-key="logo" aria-hidden="true"><img src="/api/accounts/logo/${a.logo}" alt=""></span>` : appTile(a.name)}
+    <span class="row-main"><span class="svc-name">${a.url ? html`<a class="svc-name-link" href="${webUrl(a.url)}" target="_blank" rel="noopener noreferrer">${a.name}</a>` : a.name}</span>
+      <span class="svc-status">${a.due?.soon && html`<span class="dot is-warn"></span>`}<span>${[accountDueText(a), accountCost(a)].filter(Boolean).join(' · ') || 'No billing details'}</span></span>
+      ${extra && html`<span class="acc-extra">${extra}</span>`}</span>
+    <div class="svc-actions acc-actions">
+      ${a.billingUrl && html`<a class="icon-btn" data-key="billing" href="${webUrl(a.billingUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Billing for ${a.name}" title="Billing">${icon('card', 'icon-sm')}</a>`}
+      <button type="button" class="icon-btn" data-key="edit" data-act="account-edit" data-id="${a.id}" aria-label="Edit ${a.name}" title="Edit">${icon('edit', 'icon-sm')}</button>
+    </div>
+  </div>`;
+}
+
+function accountForm(a) {
+  const v = a || { category: 'tools', cycle: 'monthly', remind: true, projects: [] };
+  const input = (name, label, value, attrs = '', cls = '') => html`<label class="${cls}" data-key="${name}"><span>${label}</span><input class="field" name="${name}" value="${value ?? ''}" autocomplete="off" ${new Safe(attrs)}></label>`;
+  const select = (name, label, options, value) => html`<label data-key="${name}"><span>${label}</span><select class="field" name="${name}">${options.map(([id, text]) => html`<option value="${id}" ${new Safe((value ?? '') === id ? 'selected' : '')}>${text}</option>`)}</select></label>`;
+  return html`<form class="acc-form" data-key="form-${a?.id || 'new'}" data-account-form="${a?.id || 'new'}" novalidate>
+    ${input('name', 'Name', v.name, 'maxlength="80"')}
+    ${select('category', 'Category', ACCOUNT_CATEGORIES, v.category)}
+    ${input('url', 'Link', v.url, 'inputmode="url" autocapitalize="off" spellcheck="false" placeholder="example.com/dashboard"')}
+    ${input('billingUrl', 'Billing link', v.billingUrl, 'inputmode="url" autocapitalize="off" spellcheck="false"')}
+    ${input('cost', 'Cost', v.cost, 'inputmode="decimal"')}
+    ${input('currency', 'Currency', v.currency, 'maxlength="3" autocapitalize="characters" spellcheck="false" placeholder="SEK"')}
+    ${select('cycle', 'Billing', ACCOUNT_CYCLES, v.cycle)}
+    ${input('nextRenewal', 'Next renewal', v.nextRenewal, 'type="date"')}
+    ${input('trialEnds', 'Trial ends', v.trialEnds, 'type="date"')}
+    ${input('login', 'Login', v.login, 'maxlength="200" autocapitalize="off" spellcheck="false" placeholder="Email or sign-in method"')}
+    ${input('projects', 'Projects, separated by commas', v.projects.join(', '), '', 'is-wide')}
+    <label class="is-wide" data-key="note"><span>Note</span><textarea class="field" name="note" maxlength="1000" rows="2">${v.note || ''}</textarea></label>
+    <label class="is-wide acc-check" data-key="remind"><input type="checkbox" name="remind" ${new Safe(v.remind ? 'checked' : '')}><span>Remind me before renewals</span></label>
+    <div class="acc-form-foot" data-key="foot">
+      <button type="submit" class="btn btn-primary" ${new Safe(state.accountBusy ? 'disabled' : '')}>Save</button>
+      ${button('account-cancel', '', 'Cancel', { cls: 'btn-ghost' })}
+      ${a && button('account-delete', a.id, 'Delete', { cls: 'btn-danger', disabled: state.accountBusy })}
+    </div>
+  </form>`;
+}
+
+const accountImport = () => html`<form class="acc-form" data-key="form-import" data-account-form="import" novalidate>
+  <label class="is-wide" data-key="json"><span>Paste the JSON list. Names you already have are skipped.</span><textarea class="field acc-json" name="json" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></label>
+  <div class="acc-form-foot" data-key="foot">
+    <button type="submit" class="btn btn-primary" ${new Safe(state.accountBusy ? 'disabled' : '')}>Import</button>
+    ${button('account-cancel', '', 'Cancel', { cls: 'btn-ghost' })}
+  </div>
+</form>`;
+
+function accountsSection() {
+  if (!state.accounts) return '';
+  const { accounts, monthly, reminderDevices } = state.accounts;
+  const edit = state.accountEdit;
+  const row = (a) => (edit === a.id ? accountForm(a) : accountRow(a));
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  const nextFirst = [...accounts].sort((a, b) => (a.due?.days ?? Infinity) - (b.due?.days ?? Infinity) || byName(a, b));
+  // Keep every due-soon account visible, however many there are.
+  const shown = nextFirst.filter((a, i) => i < ACCOUNTS_SHOWN || a.due?.soon || edit === a.id);
+  const canExpand = accounts.length > 0;
+  const list = state.accountsAll
+    ? ACCOUNT_CATEGORIES.map(([id, label]) => {
+      const items = accounts.filter((a) => a.category === id).sort(byName);
+      return items.length > 0 && html`<h3 class="acc-cat" data-key="cat-${id}">${label}</h3>${items.map(row)}`;
+    })
+    : shown.map(row);
+  const body = html`
+    ${edit === 'new' && accountForm(null)}
+    ${edit === 'import' && accountImport()}
+    ${list}
+    ${!accounts.length && !edit && html`<p class="svc-empty-note" data-key="empty">Keep the services you use and pay for here, with links and renewal dates.</p>`}
+    ${canExpand && html`<button type="button" class="row acc-more" data-key="more" data-act="accounts-toggle">${state.accountsAll ? 'Show less' : accounts.length > shown.length ? `Show all ${accounts.length}` : 'Show details'}</button>`}`;
+  const total = Object.entries(monthly).sort((a, b) => b[1] - a[1]).map(([currency, sum]) => fmtMoney(Math.round(sum), currency)).join(' + ');
+  const note = [
+    total && `About ${total} per month.`,
+    accounts.length > 0 && !reminderDevices && 'To get renewal reminders, turn on notifications in Drop on your phone.',
+  ].filter(Boolean).join(' ');
+  const action = html`<div class="group-actions">${button('account-import', '', 'Import', { cls: 'btn-ghost' })}${button('account-new', '', 'Add', { cls: 'btn-ghost' })}</div>`;
+  return html`<div class="overview-section" data-key="accounts">${group('accounts-group', 'Accounts', body, { action, note })}</div>`;
+}
+
+let logoTimer = 0;
+async function fetchAccounts() {
+  state.accountsAt = Date.now();
+  try {
+    state.accounts = await request('/api/accounts');
+    render();
+    clearTimeout(logoTimer);
+    if (state.accounts.logosLoading && !document.hidden) logoTimer = setTimeout(fetchAccounts, 3000);
+  } catch {
+    // Not allowed on this device, or the Hub is away. poll() tries again later.
+  }
+}
+
+/** Finds the JSON list in a pasted reply, with or without text around it. */
+function parseAccountList(raw) {
+  const fenced = raw.match(/```(?:json)?\s*(\[[\s\S]*?\])\s*```/i)?.[1];
+  const text = fenced || raw.slice(raw.indexOf('['), raw.lastIndexOf(']') + 1);
+  let list;
+  try { list = JSON.parse(text); } catch { throw new Error("That isn't a valid JSON list."); }
+  if (!Array.isArray(list) || !list.length) throw new Error('The list is empty.');
+  return list;
+}
+
+async function submitAccountForm(form) {
+  if (state.accountBusy) return;
+  const target = form.dataset.accountForm;
+  const data = new FormData(form);
+  state.accountBusy = true;
+  render();
+  try {
+    if (target === 'import') {
+      const res = await request('/api/accounts/import', { body: { accounts: parseAccountList(data.get('json')) } });
+      toast(`${res.added} added${res.skipped ? `, ${res.skipped} skipped` : ''}.`);
+      state.accountsAll = true;
+    } else {
+      const body = { ...Object.fromEntries(data), projects: data.get('projects').split(','), remind: data.has('remind') };
+      await request(target === 'new' ? '/api/accounts' : `/api/accounts/${target}`, { body });
+      toast(`${body.name.trim()} saved.`);
+    }
+    if (state.accountEdit === target) state.accountEdit = null;
+    await fetchAccounts();
+  } catch (err) {
+    toast(err.message, 'bad');
+  }
+  state.accountBusy = false;
+  render();
+}
+
+function openAccountEditor(target) {
+  state.accountEdit = target;
+  render();
+  const form = routeViews.get(lastRouteKey)?.el.querySelector('[data-account-form]');
+  form?.querySelector('input, textarea')?.focus({ preventScroll: true });
+  form?.scrollIntoView({ block: 'nearest' });
+}
+
+async function deleteAccount(id) {
+  const account = state.accounts?.accounts.find((a) => a.id === id);
+  if (!account || state.accountBusy) return;
+  state.accountBusy = true;
+  render();
+  try {
+    await request(`/api/accounts/${id}`, { method: 'DELETE' });
+    state.accountEdit = null;
+    toast(`${account.name} deleted.`, 'ok', async () => {
+      try { await request('/api/accounts', { body: account }); } catch (err) { toast(err.message, 'bad'); }
+      await fetchAccounts();
+    });
+    await fetchAccounts();
+  } catch (err) {
+    toast(err.message, 'bad');
+  }
+  state.accountBusy = false;
+  render();
 }
 
 /* List pages behind the phone tab bar's Machines and Services tabs. */
@@ -3311,12 +3523,13 @@ function toast(text, tone = 'ok', undo = null, actionLabel = 'Undo') {
 function hideToast() { $toast.classList.remove('show'); toastUndo = null; }
 
 /* ==================== Network ==================== */
-async function request(url, { body, timeoutMs = 10_000 } = {}) {
+async function request(url, { method, body, timeoutMs = 10_000 } = {}) {
   let res;
   try {
     res = await fetch(url, {
       cache: 'no-store',
       signal: AbortSignal.timeout(timeoutMs),
+      ...(method && { method, headers: { 'X-Fleet-Action': '1' } }),
       ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' }, body: JSON.stringify(body) }),
     });
   } catch (err) {
@@ -3344,6 +3557,7 @@ async function poll({ fresh = false } = {}) {
     state.error = err.message;
   }
   render();
+  if (!state.error && Date.now() - state.accountsAt > ACCOUNTS_REFRESH_MS) void fetchAccounts();
   if (!document.hidden) pollTimer = setTimeout(poll, POLL_MS);
 }
 
@@ -3423,6 +3637,12 @@ async function run(id, action, body, { key = action, timeoutMs, onStart, onDone,
 // The same drop can be on the Drop page and a machine page, so look only in the open one.
 const dropMenuButton = (id) => routeViews.get(lastRouteKey)?.el.querySelector(`[data-act="drop-menu"][data-id="${CSS.escape(id)}"]`);
 const actions = {
+  'accounts-toggle': () => { state.accountsAll = !state.accountsAll; render(); },
+  'account-new': () => openAccountEditor('new'),
+  'account-import': () => openAccountEditor('import'),
+  'account-edit': (id) => openAccountEditor(id),
+  'account-cancel': () => { state.accountEdit = null; render(); },
+  'account-delete': (id) => deleteAccount(id),
   wol: (id) => run(id, 'wol', {}, { onDone: () => {
     const m = machineById(id);
     if (!m.online) state.waking[id] = Date.now();
@@ -4722,7 +4942,7 @@ const $toast = document.getElementById('toast');
 
 function onRouteChange() {
   clearAllRevealedSecrets();
-  Object.assign(state, { confirm: null, timerOpen: null, appEdit: null, dropDrag: false, dropPreviewId: null, dropPreviewZoom: false, dropPreviewStatus: 'idle', dropMenuId: null, dropDeviceOpen: false });
+  Object.assign(state, { confirm: null, timerOpen: null, appEdit: null, accountEdit: null, dropDrag: false, dropPreviewId: null, dropPreviewZoom: false, dropPreviewStatus: 'idle', dropMenuId: null, dropDeviceOpen: false });
   if (routeId() === 'drop') clearAppBadgeSafe();
   render();
 }
@@ -4790,6 +5010,11 @@ document.addEventListener('click', (e) => {
   }
   if (dirty) render();
   if (el && !el.disabled) actions[act]?.(el.dataset.id, el.dataset.arg, el.dataset.svc);
+});
+document.addEventListener('submit', (e) => {
+  if (!e.target.dataset.accountForm) return;
+  e.preventDefault();
+  void submitAccountForm(e.target);
 });
 document.addEventListener('input', (e) => {
   if (e.target.dataset.appQuery && state.appEdit) { state.appEdit.query = e.target.value; render(); }
@@ -4940,6 +5165,7 @@ document.addEventListener('visibilitychange', () => {
     clearTimeout(pollTimer);
     clearAllRevealedSecrets();
   } else {
+    state.accountsAt = 0;
     void poll();
     if (routeId() === 'drop') clearAppBadgeSafe();
   }
@@ -4948,7 +5174,9 @@ window.addEventListener('pagehide', clearAllRevealedSecrets);
 
 if ('serviceWorker' in navigator && !document.documentElement.classList.contains('fleet-app')) {
   navigator.serviceWorker.addEventListener('message', (event) => {
-    if (event.data?.type === 'open-drop') {
+    if (event.data?.type === 'open-drop' && event.data.url === '/#/') {
+      navigateToHash('#/');
+    } else if (event.data?.type === 'open-drop') {
       navigateToHash('#/drop', { replace: false });
       clearAppBadgeSafe();
       void fetchDrop();
