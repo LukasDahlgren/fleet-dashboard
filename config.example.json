@@ -24,5 +24,12 @@
     "secretTtlMs": 600000,
     "maxPendingSecrets": 50
   },
-  "services": []
+  "services": [],
+  "cloud": {
+    "railway": {},
+    "cloudflare": {
+      "workers": { "my-site": { "repo": "owner/my-site", "workflow": "deploy.yml" } }
+    },
+    "hidden": []
+  }
 }

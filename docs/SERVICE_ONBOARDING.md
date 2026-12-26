@@ -4,6 +4,8 @@ This guide defines how to onboard **any** service into Fleet Dashboard — with 
 
 Every service is different. Do **not** follow a rigid per-category checklist. Instead, inspect the actual service at hand, evaluate what is genuinely useful to see or control, and ask the user before making choices that depend on how they plan to use it.
 
+Apps on Railway and Cloudflare need none of this: they are found automatically (see *Cloud apps* in the README).
+
 ---
 
 ## Core Baseline (What Every Service Has)

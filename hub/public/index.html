@@ -732,6 +732,8 @@ body.keyboard-nav .svc-row:has(.svc-name-link:focus-visible) { background: var(-
 .row-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .row-sub { display: block; color: var(--text-2); font-size: 12px; }
 .row-value { flex: none; max-width: 62%; text-align: right; overflow-wrap: anywhere; }
+.row-value.is-warn { color: var(--yellow); }
+.row-value.is-bad { color: var(--red); }
 .row.is-tall { padding-block: 10px; }
 .card-foot { padding: 11px 14px; display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-height: 54px; }
 .card-foot-confirm { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; }
@@ -2027,11 +2029,11 @@ function fleetServiceRow(svc, { here = false } = {}) {
     </div>`;
   } else if (m && svc.startAction) {
     controls = serviceActionButton(m, svc, svc.startAction, { cls: 'btn-primary', askConfirm: false });
-  } else if (m && (svc.stopAction || (svc.url && svc.running && !isPhone()))) {
+  } else if ((m && svc.stopAction) || (svc.url && svc.running && !isPhone())) {
     const openLink = svc.url && svc.running && !isPhone()
       ? html`<a class="btn" data-key="svc-open-${svc.id}" href="${webUrl(svc.url)}" target="_blank" rel="noopener">Open</a>`
       : '';
-    const stopBtn = svc.stopAction ? serviceActionButton(m, svc, svc.stopAction, { askConfirm: true }) : '';
+    const stopBtn = m && svc.stopAction ? serviceActionButton(m, svc, svc.stopAction, { askConfirm: true }) : '';
     controls = html`${openLink}${stopBtn}`;
   }
 
@@ -5174,8 +5176,8 @@ window.addEventListener('pagehide', clearAllRevealedSecrets);
 
 if ('serviceWorker' in navigator && !document.documentElement.classList.contains('fleet-app')) {
   navigator.serviceWorker.addEventListener('message', (event) => {
-    if (event.data?.type === 'open-drop' && event.data.url === '/#/') {
-      navigateToHash('#/');
+    if (event.data?.type === 'open-drop' && /^\/#\/(service\/[\w%-]+)?$/.test(event.data.url)) {
+      navigateToHash(event.data.url.slice(1));
     } else if (event.data?.type === 'open-drop') {
       navigateToHash('#/drop', { replace: false });
       clearAppBadgeSafe();

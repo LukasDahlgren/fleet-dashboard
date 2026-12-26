@@ -12,12 +12,14 @@ When the user says one of these names (with or without the `@`), they mean that 
 | @web | `hub/public/`: the web UI / PWA, including on the phone |
 | @mac | `macos-app/`: `Fleet.app`, including the menu bar popover |
 | @agent | `agent-win/`: the PC agent |
+| @cloud | `hub/cloud/`: Railway and Cloudflare apps |
 | @services | `hub/services/` and `services/`: service adapters, schema and templates |
 
 ## Parts
 
 - `hub/`: the Hub, port 8788, run by launchd as `com.lukasdahlgren.fleet-dashboard`. The web UI is `hub/public/index.html`.
 - `hub/services/`: generic service schema, probe/control drivers, registry, and adapters (see `docs/SERVICE_ONBOARDING.md`).
+- `hub/cloud/`: Railway and Cloudflare apps shown as services. Read-only; tokens live in Keychain.
 - `services/`: baseline service manifest (`TEMPLATE.service.json`) and adapter (`ADAPTER_TEMPLATE.mjs`) templates.
 - `macos-app/`: `Fleet.app`, Swift 6 built with `swiftc` (no Xcode project). It talks to the Hub over HTTP.
 - `agent-win/`: the PC agent, port 8787. It runs from `C:\Users\lukas\Scripts\pc-dashboard` on the PC, so edits here do nothing until copied there.

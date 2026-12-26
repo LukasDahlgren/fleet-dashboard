@@ -41,6 +41,9 @@ import { evaluateDeclarativeService, runControl } from '../hub/services/drivers.
 import { createServiceRegistry } from '../hub/services/registry.mjs';
 import { accountDue, createAccountStore, monthlyTotals, nextCharge, validateAccount } from '../hub/accounts.mjs';
 import { createLogoStore, findLogo, iconLinks, imageType, isPublicAddress, logoHost, publicGet } from '../hub/logos.mjs';
+import { checkSite, cloudAlerts, cloudService, createCloud, validateCloudConfig, withIds } from '../hub/cloud/index.mjs';
+import { railwayApps, railwayState } from '../hub/cloud/railway.mjs';
+import cloudflare from '../hub/cloud/cloudflare.mjs';
 import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
 import {
   batchMessage,
@@ -2297,6 +2300,162 @@ test('Hub API guards and serves accounts', async (t) => {
 
 /* ---------- Drop Shrink ---------- */
 /** EXIF block with a rotation tag and a GPS position whose latitude is stored as 59/1. */
+const edges = (...list) => ({ edges: list.map((node) => ({ node })) });
+const cloudApp = (over = {}) => ({
+  id: 'railway-api', key: 'k', name: 'api', group: 'proj', url: 'https://api.example.com', state: 'running', site: { ok: true, text: '80 ms' },
+  deploy: { id: 'd1', result: 'ok', at: '2026-12-26T10:00:00Z', commit: 'abcdef1234', message: 'Fix', url: null }, parts: [], dashboardUrl: 'https://railway.com/x', ...over,
+});
+
+test('cloud: Railway apps get their databases, main environment and live state', () => {
+  const live = (status = 'RUNNING') => [{ id: 'a', status: 'SUCCESS', instances: [{ status }] }];
+  const instance = (over) => ({ serviceId: over.serviceName, domains: { serviceDomains: [], customDomains: [] }, activeDeployments: [], latestDeployment: null, ...over });
+  const apps = railwayApps([{
+    id: 'p1', name: 'Shop', primaryEnvironmentId: 'prod',
+    environments: edges(
+      { id: 'pr-1', isEphemeral: true, serviceInstances: edges(instance({ serviceName: 'preview' })) },
+      { id: 'prod', serviceInstances: edges(
+        instance({ serviceName: 'Postgres', source: { image: 'postgres:18' }, activeDeployments: live() }),
+        instance({
+          serviceName: 'web', healthcheckPath: '/health', activeDeployments: live(),
+          domains: { serviceDomains: [{ domain: 'web.up.railway.app' }], customDomains: [{ domain: 'shop.example.com' }] },
+          latestDeployment: { id: 'd2', status: 'FAILED', createdAt: '2026-12-26T10:00:00Z', meta: { repo: 'me/shop', commitHash: 'abc', commitMessage: 'Title\n\nBody' } },
+        }),
+        instance({ serviceName: 'sleepy', sleepApplication: true, domains: { serviceDomains: [{ domain: 's.up.railway.app' }], customDomains: [] } }),
+      ) },
+    ),
+  }, { id: 'p2', name: 'Gone', deletedAt: '2026-01-01', environments: edges() }]);
+  assert.deepEqual(apps.map((a) => a.name), ['web', 'sleepy']);
+  assert.equal(apps[0].checkUrl, 'https://shop.example.com/health');
+  assert.deepEqual(apps[0].parts, [{ name: 'Postgres', state: 'running' }]);
+  assert.equal(apps[0].deploy.result, 'failed');
+  assert.equal(apps[0].deploy.message, 'Title');
+  assert.equal(apps[1].checkUrl, null); // a check would wake it
+  assert.equal(apps[1].state, 'off');
+
+  assert.equal(railwayState({ activeDeployments: live('CRASHED') }), 'crashed');
+  assert.equal(railwayState({ activeDeployments: live('RESTARTING') }), 'starting');
+  assert.equal(railwayState({ activeDeployments: live('EXITED'), cronSchedule: '0 * * * *' }), 'running');
+  assert.equal(railwayState({ activeDeployments: [], latestDeployment: { status: 'FAILED' } }), 'off');
+});
+
+test('cloud: a Cloudflare Worker takes its domain and its GitHub Actions result', async () => {
+  const answers = {
+    '/accounts': [{ id: 'acc' }],
+    '/accounts/acc/workers/scripts': [{ id: 'site' }],
+    '/accounts/acc/workers/domains': [{ service: 'site', hostname: 'example.com' }],
+    '/accounts/acc/workers/scripts/site/deployments': { deployments: [{ id: 'v1', created_on: '2026-12-01T10:00:00Z' }] },
+  };
+  const load = (options, run) => cloudflare.load({
+    token: 't', options, githubRun: async () => run,
+    fetchJson: async (url) => ({ result: answers[url.replace('https://api.cloudflare.com/client/v4', '')] }),
+  });
+  const [plain] = await load({}, null);
+  assert.equal(plain.name, 'example.com');
+  assert.equal(plain.deploy.at, '2026-12-01T10:00:00Z');
+  const workers = { site: { repo: 'me/site', workflow: 'deploy.yml' } };
+  const [failed] = await load({ workers }, { id: 7, status: 'completed', conclusion: 'failure', html_url: 'https://github.com/me/site/actions/runs/7' });
+  assert.equal(failed.state, 'running');
+  assert.equal(failed.deploy.result, 'failed');
+});
+
+test('cloud: apps that were never deployed are off, not broken', () => {
+  const view = (over, opts) => cloudService(cloudApp(over), { name: 'Railway' }, opts);
+  const pick = ({ running, degraded, statusText }) => [running, degraded, statusText];
+  assert.deepEqual(pick(view()), [true, false, 'Running']);
+  assert.deepEqual(pick(view({ state: 'off', site: null, deploy: null })), [false, false, 'Not deployed']);
+  assert.deepEqual(pick(view({ site: { ok: false, text: 'HTTP 502' } })), [false, true, 'Not responding']);
+  assert.deepEqual(pick(view({ deploy: { ...cloudApp().deploy, result: 'failed' } })), [true, true, 'Running · Deploy failed']);
+  assert.deepEqual(pick(view({ parts: [{ name: 'Postgres', state: 'crashed' }] })), [true, true, 'Postgres crashed']);
+  assert.deepEqual(pick(view({}, { stale: true })), [false, true, 'Status unknown']);
+  assert.equal(view().startAction, null);
+  assert.equal(view().stopAction, null);
+});
+
+test('cloud: alerts once per problem, and never for old ones or a single slow check', () => {
+  let known;
+  const step = (over) => {
+    const { next, messages } = cloudAlerts(cloudApp(over), known);
+    known = next;
+    return messages.map((m) => m.title);
+  };
+  const failed = (id) => ({ deploy: { ...cloudApp().deploy, id, result: 'failed' } });
+  const noAnswer = { site: { ok: false, text: 'Timed out' } };
+  const crashed = { state: 'crashed', site: null };
+  assert.deepEqual(step(failed('old')), []);
+  assert.deepEqual(step(failed('old')), []);
+  assert.deepEqual(step(failed('new')), ['api: deploy failed']);
+  assert.deepEqual(step(failed('new')), []);
+  assert.deepEqual(step(noAnswer), []);
+  assert.deepEqual(step(), []);
+  assert.deepEqual(step(noAnswer), []);
+  assert.deepEqual(step(noAnswer), ['api is down']);
+  assert.deepEqual(step(noAnswer), []);
+  assert.deepEqual(step(), ['api is back up']);
+  // Crash loop
+  assert.deepEqual([crashed, crashed, { state: 'starting', site: null }, crashed].flatMap(step), ['api is down']);
+  // Taken offline on purpose
+  assert.deepEqual(step({ state: 'off', site: null, deploy: null }), []);
+});
+
+test('cloud: poller hides apps, survives an outage and remembers alerts across restarts', async (t) => {
+  const dataDir = tempDir(t);
+  t.mock.method(console, 'error', () => {});
+  let clock = 1_000_000;
+  let apps = [cloudApp(), cloudApp({ key: 'k2', name: 'old thing' })];
+  let site = { ok: true, text: '10 ms' };
+  const sent = [];
+  const make = () => createCloud({
+    dataDir, now: () => clock,
+    config: { railway: {}, hidden: ['railway-old-thing'] },
+    notify: async (m) => { sent.push(m); },
+    providers: { railway: { id: 'railway', name: 'Railway', load: async () => { if (!apps) throw new Error('fetch failed'); return apps.map((a) => ({ ...a, checkUrl: a.url })); } } },
+    deps: { readToken: async () => 't', checkSite: async () => site },
+  });
+  let cloud = make();
+  assert.deepEqual(cloud.services(), []);
+  await cloud.refresh();
+  assert.deepEqual(cloud.services().map((s) => s.id), ['railway-api']);
+
+  const saved = apps;
+  apps = null; // the Hub is offline
+  for (let i = 0; i < 3; i += 1) await cloud.refresh();
+  assert.equal(cloud.services()[0].statusText, 'Running');
+  clock += 6 * 60_000;
+  assert.equal(cloud.services()[0].statusText, 'Status unknown');
+  assert.deepEqual(sent, []);
+
+  apps = saved;
+  site = { ok: false, text: 'HTTP 502' };
+  await cloud.refresh();
+  cloud = make();
+  await cloud.refresh();
+  assert.deepEqual(sent.map((m) => [m.title, m.url]), [['api is down', '/#/service/railway-api']]);
+
+  apps = null;
+  cloud = make();
+  await cloud.refresh();
+  assert.deepEqual(cloud.services().map((s) => [s.id, s.statusText]), [['railway', 'Not answering']]);
+});
+
+test('cloud: config is checked, ids stay unique, and no cloud config means no services', async (t) => {
+  assert.equal(validateCloudConfig(undefined), null);
+  assert.throws(() => validateCloudConfig({ heroku: {} }), /Unknown cloud provider/);
+  assert.throws(() => validateCloudConfig({ railway: { token: 'x' } }), /Keychain/);
+  assert.throws(() => validateCloudConfig({ cloudflare: { workers: { a: { repo: '../x/y', workflow: 'd.yml' } } } }), /owner\/name/);
+  assert.deepEqual(withIds('railway', [{ name: 'API', group: 'One' }, { name: 'api', group: 'Two' }, { name: 'web', group: 'One' }]).map((a) => a.id),
+    ['railway-api-one', 'railway-api-two', 'railway-web']);
+  assert.deepEqual(createCloud({ dataDir: tempDir(t) }).services(), []);
+});
+
+test('cloud: any answer from the app counts as up, except server errors and Railway\'s placeholder', async () => {
+  const check = (status, headers) => checkSite('https://example.com', async () => new Response(null, { status, headers }));
+  assert.equal((await check(404)).ok, true);
+  assert.equal((await check(302)).ok, true);
+  assert.deepEqual(await check(503), { ok: false, text: 'HTTP 503' });
+  assert.deepEqual(await check(404, { 'x-railway-fallback': 'true' }), { ok: false, text: 'No app answering' });
+  assert.deepEqual(await checkSite('https://example.com', async () => { throw new TypeError('fetch failed'); }), { ok: false, text: 'No answer' });
+});
+
 function exifWithGps() {
   const b = Buffer.alloc(100);
   b.write('II*\0', 0, 'latin1');

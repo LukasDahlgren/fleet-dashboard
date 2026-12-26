@@ -15,6 +15,7 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - `hub/logos.mjs` — Finds and saves the logos shown in Accounts
   - `hub/prefs.mjs` — App shortcuts and pinned processes per machine, saved to the gitignored `prefs.json` so every browser shares them
   - `hub/services/` — Guardrailed service registry, declarative probe/control drivers (`http`, `tcp`, `process`, `launchd`, `docker`, `file`), and pluggable adapters (e.g. `adapters/lumex.mjs`)
+  - `hub/cloud/` — Railway and Cloudflare apps shown as services, with alerts
   - `hub/public/` — The PWA in one static file, styled after Lumex (`design.md` in the Lumex repo): Overview plus a page per machine and per service
 - `services/` & `docs/SERVICE_ONBOARDING.md` — Baseline service templates, onboarding guide, and `scripts/validate-service.mjs` guardrail validator
 - `agent-win/` — Drop-in upgraded Windows PC agent (`C:\Users\lukas\Scripts\pc-dashboard`) supporting:
@@ -70,6 +71,19 @@ The Overview lists the services you use and pay for, with a link to each, its bi
 - Reminders go to devices with Drop notifications on, between 9 and 21: 7 days before yearly renewals, 3 days before other renewals and trial ends. Missed ones are sent when the Hub is back.
 - Logos come from each service's own website, fetched by the Hub and kept in `data/drop/logos/`. Without one, the first letter is shown.
 - Only devices authorized for Drop can see or change the list. It is saved in the gitignored `data/drop/accounts.json`. Keep passwords and keys in Bitwarden, not here.
+
+## Cloud apps
+
+Railway apps and Cloudflare Workers show up under Services by themselves, checked once a minute. Fleet only reads them.
+
+1. Create the tokens: a [Railway](https://railway.com/account/tokens) account or workspace token, and a [Cloudflare](https://dash.cloudflare.com/profile/api-tokens) token with the account permission *Workers Scripts: Read*. Railway has no read-only tokens, so treat that one like a password.
+2. Save each in the Hub Mac's Keychain. The command asks for the token: `security add-generic-password -U -a fleet-dashboard -s fleet-railway -w` (or `fleet-cloudflare`).
+3. Add `cloud` to `config.json` as in `config.example.json`, leaving out providers you don't use, and restart the Hub.
+
+- Only a Railway project's main environment is shown. Databases are listed on their project's app pages.
+- Cloudflare doesn't know about failed deploys. For Workers deployed by GitHub Actions, list the repo and workflow under `cloudflare.workers`, and the Hub reads the result with the GitHub CLI (`gh`).
+- To hide an app, add its id (the last part of its page's address, like `railway-my-app`) to `hidden`.
+- Devices with Drop notifications on are told when a deploy fails, when an app goes down for two checks in a row, and when it's back. Apps that sleep when idle are never contacted, since that would wake them.
 
 ## Terminal
 

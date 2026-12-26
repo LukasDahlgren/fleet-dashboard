@@ -31,6 +31,7 @@ import { createShrinker } from './shrink.mjs';
 import { createWebAuthnStore, resolveWebAuthnOrigin } from './webauthn.mjs';
 import { createServiceRegistry } from './services/registry.mjs';
 import { createTerminals } from './terminals.mjs';
+import { createCloud } from './cloud/index.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -71,6 +72,7 @@ const pushStore = createPushStore({
 });
 const accountStore = createAccountStore({ dataDir: DROP_DIR });
 const logoStore = createLogoStore({ dataDir: DROP_DIR });
+const cloud = createCloud({ config: config.cloud, dataDir: DROP_DIR, notify: (message) => pushStore.notifyAll(message) });
 const shrinker = createShrinker({
   dataDir: DROP_DIR,
   dropStore,
@@ -421,12 +423,15 @@ async function collectFleet(forceFresh = false) {
     })
   );
 
-  const [fleetServices] = await Promise.all([
+  const [localServices] = await Promise.all([
     serviceRegistry.collectServices(results),
     ...results.map(async (m, i) => {
       m.terminal = await terminals.view(config.machines[i], { online: m.online, fresh: forceFresh });
     }),
   ]);
+  // Sorted by host: machines in config order, then each cloud provider.
+  const hostOrder = (svc) => config.machines.findIndex((m) => m.id === svc.machineId);
+  const fleetServices = [...localServices.sort((a, b) => hostOrder(a) - hostOrder(b)), ...cloud.services()];
   const onlineCount = results.filter((m) => m.online).length;
   const totalWallW = results.reduce((sum, m) => sum + (Number.isFinite(m.estWallW) ? m.estWallW : 0), 0);
   const now = Date.now();
@@ -1591,6 +1596,7 @@ async function start() {
     .catch((err) => console.error('[accounts] Reminder failed:', err.message));
   void remind();
   setInterval(remind, 15 * 60_000).unref();
+  cloud.start();
 
   const shutdown = () => {
     dropStore.clearAllSecretTimers();
