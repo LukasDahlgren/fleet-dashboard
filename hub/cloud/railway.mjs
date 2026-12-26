@@ -2,6 +2,7 @@ const API = 'https://backboard.railway.com/graphql/v2';
 
 const PROJECTS = `query($workspaceId: String!) { projects(first: 100, workspaceId: $workspaceId) { edges { node {
   id name deletedAt primaryEnvironmentId
+  buckets(first: 50) { edges { node { id name deletedAt } } }
   environments(first: 20) { edges { node { id isEphemeral deletedAt
     serviceInstances(first: 100) { edges { node {
       serviceId serviceName deletedAt healthcheckPath sleepApplication cronSchedule
@@ -10,6 +11,7 @@ const PROJECTS = `query($workspaceId: String!) { projects(first: 100, workspaceI
       latestDeployment { id status createdAt meta }
       activeDeployments { id status instances { status } }
     } } }
+    volumeInstances(first: 100) { edges { node { serviceId currentSizeMB sizeMB deletedAt } } }
   } } }
 } } } }`;
 
@@ -45,14 +47,28 @@ function deployOf(latest) {
   };
 }
 
-/** Databases and other image-only services without a web address are listed under the project's apps. */
-export function railwayApps(projects) {
+function mainEnvironment(project) {
+  const envs = nodes(project.environments).filter((e) => !e.deletedAt && !e.isEphemeral);
+  return envs.find((e) => e.id === project.primaryEnvironmentId) || envs[0];
+}
+
+/** "18" from postgres-ssl:18. Tags like "latest" say nothing. */
+const imageVersion = (image) => image?.match(/:v?(\d[\w.]*)[^:/]*$/)?.[1] || null;
+
+/** Databases and other image-only services without a web address are listed under the project's apps.
+    `bucketSizes`: { [bucket id]: { sizeBytes, objectCount } } */
+export function railwayApps(projects, bucketSizes = {}) {
   const apps = [];
   for (const project of projects) {
     if (project.deletedAt) continue;
-    const envs = nodes(project.environments).filter((e) => !e.deletedAt && !e.isEphemeral);
-    const env = envs.find((e) => e.id === project.primaryEnvironmentId) || envs[0];
+    const env = mainEnvironment(project);
     if (!env) continue;
+    const diskOf = (serviceId) => {
+      const volume = nodes(env.volumeInstances).find((v) => v.serviceId === serviceId && !v.deletedAt);
+      return volume ? { usedMB: volume.currentSizeMB, totalMB: volume.sizeMB } : null;
+    };
+    const buckets = nodes(project.buckets).filter((b) => !b.deletedAt && bucketSizes[b.id])
+      .map((b) => ({ name: b.name, usedMB: Number(bucketSizes[b.id].sizeBytes) / 1e6, files: Number(bucketSizes[b.id].objectCount) }));
     const services = nodes(env.serviceInstances).filter((s) => !s.deletedAt).map((s) => ({
       ...s, domain: s.domains?.customDomains?.[0]?.domain || s.domains?.serviceDomains?.[0]?.domain || null,
     }));
@@ -70,7 +86,9 @@ export function railwayApps(projects) {
         checkUrl: url && !s.sleepApplication ? new URL(s.healthcheckPath || '/', url).href : null,
         state: railwayState(s),
         deploy: deployOf(s.latestDeployment),
-        parts: parts.map((p) => ({ name: p.serviceName, state: railwayState(p) })),
+        disk: diskOf(s.serviceId),
+        parts: parts.map((p) => ({ name: p.serviceName, state: railwayState(p), version: imageVersion(p.source.image), disk: diskOf(p.serviceId) })),
+        buckets,
         dashboardUrl: `https://railway.com/project/${project.id}/service/${s.serviceId}?environmentId=${env.id}`,
       });
     }
@@ -89,7 +107,20 @@ export default {
       return data.data;
     };
     const { apiToken } = await query({ query: '{ apiToken { workspaces { id } } }' });
-    const projects = await Promise.all(apiToken.workspaces.map(({ id }) => query({ query: PROJECTS, variables: { workspaceId: id } })));
-    return railwayApps(projects.flatMap((p) => nodes(p.projects)));
+    const loaded = await Promise.all(apiToken.workspaces.map(({ id }) => query({ query: PROJECTS, variables: { workspaceId: id } })));
+    const projects = loaded.flatMap((p) => nodes(p.projects)).filter((p) => !p.deletedAt);
+    const bucketSizes = {};
+    await Promise.all(projects.flatMap((p) => nodes(p.buckets).filter((b) => !b.deletedAt).map(async (b) => {
+      try {
+        const data = await query({
+          query: 'query($bucket: String!, $env: String!) { bucketInstanceDetails(bucketId: $bucket, environmentId: $env) { sizeBytes objectCount } }',
+          variables: { bucket: b.id, env: mainEnvironment(p)?.id },
+        });
+        bucketSizes[b.id] = data.bucketInstanceDetails;
+      } catch {
+        // Only a detail, so the apps still show without it.
+      }
+    })));
+    return railwayApps(projects, bucketSizes);
   },
 };

@@ -104,8 +104,12 @@ export async function checkSite(url, fetchImpl = fetch) {
 const crashedPart = (app) => app.parts.find((p) => p.state === 'crashed');
 const isDown = (app) => app.state === 'crashed' || app.site?.ok === false || (app.state === 'running' && Boolean(crashedPart(app)));
 
+const size = (mb) => (mb < 1000 ? `${Math.round(mb)} MB` : `${Number((mb / 1000).toFixed(1))} GB`);
+const diskText = (disk) => disk && `${size(disk.usedMB)} of ${size(disk.totalMB)} used`;
+const isFull = (disk) => Boolean(disk) && disk.usedMB / disk.totalMB >= 0.9;
+
 export function cloudService(app, provider, { stale = false } = {}) {
-  const { state, site, deploy, parts } = app;
+  const { state, site, deploy, parts, disk, buckets = [] } = app;
   const up = state === 'running' || state === 'sleeping';
   const deployFailed = deploy?.result === 'failed';
   const partDown = up && crashedPart(app);
@@ -146,7 +150,20 @@ export function cloudService(app, provider, { stale = false } = {}) {
         rows: [
           { kind: 'status', label: 'App', ok: up, value: STATE_TEXT[state], ...(state === 'crashed' && { tone: 'bad' }) },
           site && { kind: 'status', label: 'Website', ok: site.ok, value: site.text, ...(!site.ok && { tone: 'bad' }) },
-          ...parts.map((p) => ({ kind: 'status', label: p.name, ok: p.state === 'running', value: STATE_TEXT[p.state], ...(p.state === 'crashed' && { tone: 'bad' }) })),
+        ].filter(Boolean),
+      },
+      {
+        id: 'cloud-attached',
+        title: 'Attached',
+        column: 1,
+        rows: [
+          ...parts.map((p) => ({
+            kind: 'status', label: p.name, ok: p.state === 'running', value: STATE_TEXT[p.state],
+            sub: [p.version && `Version ${p.version}`, diskText(p.disk)].filter(Boolean).join(' · '),
+            ...(p.state === 'crashed' ? { tone: 'bad' } : p.state === 'running' && isFull(p.disk) && { tone: 'warn', value: 'Almost full' }),
+          })),
+          disk && { kind: 'kv', label: 'Disk', value: diskText(disk), mono: false, ...(isFull(disk) && { tone: 'warn' }) },
+          ...buckets.map((b) => ({ kind: 'kv', label: b.name, sub: `Bucket · ${b.files.toLocaleString('en')} files`, value: size(b.usedMB), mono: false })),
         ].filter(Boolean),
       },
       {

@@ -2311,9 +2311,10 @@ test('cloud: Railway apps get their databases, main environment and live state',
   const instance = (over) => ({ serviceId: over.serviceName, domains: { serviceDomains: [], customDomains: [] }, activeDeployments: [], latestDeployment: null, ...over });
   const apps = railwayApps([{
     id: 'p1', name: 'Shop', primaryEnvironmentId: 'prod',
+    buckets: edges({ id: 'b1', name: 'uploads' }, { id: 'b2', name: 'unknown-size' }),
     environments: edges(
       { id: 'pr-1', isEphemeral: true, serviceInstances: edges(instance({ serviceName: 'preview' })) },
-      { id: 'prod', serviceInstances: edges(
+      { id: 'prod', volumeInstances: edges({ serviceId: 'Postgres', currentSizeMB: 4700, sizeMB: 5000 }), serviceInstances: edges(
         instance({ serviceName: 'Postgres', source: { image: 'postgres:18' }, activeDeployments: live() }),
         instance({
           serviceName: 'web', healthcheckPath: '/health', activeDeployments: live(),
@@ -2323,10 +2324,15 @@ test('cloud: Railway apps get their databases, main environment and live state',
         instance({ serviceName: 'sleepy', sleepApplication: true, domains: { serviceDomains: [{ domain: 's.up.railway.app' }], customDomains: [] } }),
       ) },
     ),
-  }, { id: 'p2', name: 'Gone', deletedAt: '2026-01-01', environments: edges() }]);
+  }, { id: 'p2', name: 'Gone', deletedAt: '2026-01-01', environments: edges() }], { b1: { sizeBytes: '2500000000', objectCount: '1200' } });
   assert.deepEqual(apps.map((a) => a.name), ['web', 'sleepy']);
   assert.equal(apps[0].checkUrl, 'https://shop.example.com/health');
-  assert.deepEqual(apps[0].parts, [{ name: 'Postgres', state: 'running' }]);
+  assert.deepEqual(apps[0].parts, [{ name: 'Postgres', state: 'running', version: '18', disk: { usedMB: 4700, totalMB: 5000 } }]);
+  const attached = cloudService({ ...apps[0], id: 'railway-web' }, { name: 'Railway' }).sections.find((s) => s.title === 'Attached');
+  assert.deepEqual(attached.rows.map((r) => [r.label, r.value, r.sub]), [
+    ['Postgres', 'Almost full', 'Version 18 · 4.7 GB of 5 GB used'],
+    ['uploads', '2.5 GB', 'Bucket · 1,200 files'],
+  ]);
   assert.equal(apps[0].deploy.result, 'failed');
   assert.equal(apps[0].deploy.message, 'Title');
   assert.equal(apps[1].checkUrl, null); // a check would wake it

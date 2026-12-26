@@ -80,7 +80,7 @@ Railway apps and Cloudflare Workers show up under Services by themselves, checke
 2. Save each in the Hub Mac's Keychain. The command asks for the token: `security add-generic-password -U -a fleet-dashboard -s fleet-railway -w` (or `fleet-cloudflare`).
 3. Add `cloud` to `config.json` as in `config.example.json`, leaving out providers you don't use, and restart the Hub.
 
-- Only a Railway project's main environment is shown. Databases are listed on their project's app pages.
+- Only a Railway project's main environment is shown. Its databases, disks and buckets are listed under *Attached* on the project's app pages, with how much space they use.
 - Cloudflare doesn't know about failed deploys. For Workers deployed by GitHub Actions, list the repo and workflow under `cloudflare.workers`, and the Hub reads the result with the GitHub CLI (`gh`).
 - To hide an app, add its id (the last part of its page's address, like `railway-my-app`) to `hidden`.
 - Devices with Drop notifications on are told when a deploy fails, when an app goes down for two checks in a row, and when it's back. Apps that sleep when idle are never contacted, since that would wake them.
