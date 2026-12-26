@@ -43,6 +43,7 @@ enum MainWindowPolicy {
         shouldPerformDownload: Bool = false
     ) -> LinkDecision {
         guard let scheme = url.scheme?.lowercased() else { return .cancel }
+        if isMainFrame, RexLink.parse(url.absoluteString) != nil { return .openExternal }
         guard scheme == "http" || scheme == "https" else {
             return scheme == "about" ? .allow : .cancel
         }
@@ -65,6 +66,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
     private let store: FleetStore
     private let window: NSWindow
     private let webView: FleetWebView
+    private let glass: NSView?
     private var offlineHost: NSHostingView<MainWindowOfflineView>?
     private var settingsSheet: NSWindow?
     private var loadedHubURL: URL?
@@ -151,6 +153,17 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
             forMainFrameOnly: true
         )
         ucc.addUserScript(appScript)
+        if #available(macOS 26.0, *) {
+            // The page leaves its pane and active pill unpainted and reports their frames instead.
+            ucc.addUserScript(WKUserScript(
+                source: "document.documentElement.classList.add('native-glass');",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+            glass = GlassUnderlay(frame: effect.bounds)
+        } else {
+            glass = nil
+        }
         config.userContentController = ucc
 
         let web = FleetWebView(frame: effect.bounds, configuration: config)
@@ -173,6 +186,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
             web.pageZoom = zoomLevel
         }
 
+        if let glass {
+            glass.autoresizingMask = [.width, .height]
+            effect.addSubview(glass)
+        }
         effect.addSubview(web)
         win.contentView = effect
 
@@ -286,6 +303,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         loadedHubURL = hub
         loadError = nil
         hideOfflineOverlay()
+        if #available(macOS 26.0, *) { (glass as? GlassUnderlay)?.reset() }
         let url = MainWindowPolicy.targetURL(base: hub, route: route)
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -410,7 +428,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         case .download:
             decisionHandler(.download)
         case .openExternal:
-            NSWorkspace.shared.open(url)
+            if let link = RexLink.parse(url.absoluteString) {
+                store.openRex(link)
+            } else {
+                NSWorkspace.shared.open(url)
+            }
             decisionHandler(.cancel)
         case .cancel:
             decisionHandler(.cancel)
@@ -541,6 +563,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
               let type = body["type"] as? String
         else { return }
         switch type {
+        case "glass":
+            if #available(macOS 26.0, *),
+               let layout = GlassLayout(message: body, viewWidth: webView.bounds.width) {
+                (glass as? GlassUnderlay)?.apply(layout)
+            }
         case "copyText":
             if let text = body["text"] as? String {
                 let pb = NSPasteboard.general
@@ -689,8 +716,8 @@ struct MainWindowOfflineView: View {
                     }
                 }
                 .padding(14)
-                .background(Theme.control.opacity(0.6), in: .rect(cornerRadius: 8))
-                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border) }
+                .background(Theme.control, in: .rect(cornerRadius: 16))
+                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.border) }
 
                 HStack(spacing: 8) {
                     Button("Retry", action: onRetry)

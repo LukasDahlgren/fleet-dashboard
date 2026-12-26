@@ -550,6 +550,18 @@ enum SelfTest {
         check("bundle: AppIcon.icns bundled", Bundle.main.url(forResource: "AppIcon", withExtension: "icns") != nil)
 
         let hub = URL(string: "http://127.0.0.1:8788")!
+        let glass = GlassLayout(message: [
+            "viewport": 800, "animated": true,
+            "pane": ["x": 220, "y": 10, "width": 570, "height": 500],
+            "pill": ["x": 10, "y": 90, "width": 200, "height": 36],
+        ], viewWidth: 1200)
+        check("glass: page zoom scales the frames",
+              glass?.pane == CGRect(x: 330, y: 15, width: 855, height: 750)
+                  && glass?.pill == CGRect(x: 15, y: 135, width: 300, height: 54) && glass?.animated == true)
+        check("glass: bad frames are ignored",
+              GlassLayout(message: ["viewport": 0], viewWidth: 1200) == nil
+                  && GlassLayout(message: ["viewport": 800, "pane": ["x": 1], "pill": NSNull()], viewWidth: 1200)
+                      .map { $0.pane == nil && $0.pill == nil } == true)
         check("route: overview", MainWindowPolicy.targetURL(base: hub, route: "/").absoluteString == "http://127.0.0.1:8788")
         check("route: drop", MainWindowPolicy.targetURL(base: hub, route: "/drop").absoluteString == "http://127.0.0.1:8788#/drop")
         check("route: machine", MainWindowPolicy.targetURL(base: hub, route: "machine/pc").absoluteString == "http://127.0.0.1:8788#/machine/pc")
@@ -562,6 +574,12 @@ enum SelfTest {
               MainWindowPolicy.classify(url: URL(string: "https://example.com")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .openExternal)
         check("link: same-origin download downloads",
               MainWindowPolicy.classify(url: URL(string: "http://127.0.0.1:8788/api/drop/1/file")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false, shouldPerformDownload: true) == .download)
+        let rex = "rex://session/session:01a2b40d-33e4-7249-b439-83fe27fc9b94"
+        check("link: Rex session opens the Rex app",
+              MainWindowPolicy.classify(url: URL(string: rex)!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .openExternal)
+        check("link: other Rex links and frames cancelled",
+              MainWindowPolicy.classify(url: URL(string: "rex://pair?a=x")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .cancel
+                  && MainWindowPolicy.classify(url: URL(string: rex)!, hubURL: hub, isMainFrame: false, targetFrameIsNil: false) == .cancel)
         check("link: file:// cancelled",
               MainWindowPolicy.classify(url: URL(string: "file:///etc/passwd")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .cancel)
 
@@ -721,7 +739,9 @@ enum Render {
     ) -> Bool {
         let store = FleetStore(defaults: nil)
         setUp(store)
-        let view = NSHostingView(rootView: PopoverView(store: store, showsSettings: settings))
+        let view = NSHostingView(rootView: PopoverView(store: store, showsSettings: settings)
+            // Native glass is drawn by the window server and never reaches these PNGs, so stand in a dark one.
+            .background(Color(white: 0.16)))
         let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = view

@@ -6,7 +6,8 @@
       "id": "mac",
       "type": "local-mac",
       "name": "M1 Pro",
-      "role": "24/7 Home Hub"
+      "role": "24/7 Home Hub",
+      "rex": true
     },
     {
       "id": "pc",
@@ -15,7 +16,8 @@
       "role": "Lumex Host & RTX 3070",
       "agentUrl": "http://<pc-tailscale-ip>:8787",
       "macAddress": "XX:XX:XX:XX:XX:XX",
-      "lumexUrl": "https://lumex.example.com"
+      "lumexUrl": "https://lumex.example.com",
+      "rex": "pc-rex.your-tailnet.ts.net"
     }
   ],
   "drop": {

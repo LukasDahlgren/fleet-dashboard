@@ -42,15 +42,15 @@ struct PopoverView: View {
                         .contentShape(.rect)
                         .onTapGesture { showsSettings = false }
                     SettingsView(store: store, isShown: $showsSettings)
-                        .background(Theme.background)
-                        .overlay(alignment: .top) { Separator() }
-                        .overlay(alignment: .bottom) { Separator() }
-                        .shadow(color: .black.opacity(0.5), radius: 12, y: 6)
+                        // Glass alone lets the text underneath show through.
+                        .background(Theme.background.opacity(0.85), in: .rect(cornerRadius: 16))
+                        .glassSurface(in: .rect(cornerRadius: 16), fallback: Theme.background)
+                        .padding(.horizontal, 8)
                 }
             }
         }
         .frame(width: 320)
-        .background(Theme.background)
+        .popoverSurface()
         .foregroundStyle(Theme.text)
         .focusEffectDisabled()
         .environment(\.colorScheme, .dark)
@@ -60,13 +60,16 @@ struct PopoverView: View {
 private struct HeaderView: View {
     let store: FleetStore
     @Binding var showsSettings: Bool
+    @Namespace private var tabs
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 6) {
-            HStack(spacing: 14) {
+            HStack(spacing: 2) {
                 tabButton("Fleet", tab: .fleet, count: nil)
                 tabButton("Drop", tab: .drop, count: store.dropCount > 0 ? store.dropCount : nil)
             }
+            .animation(.liquid(reduceMotion: reduceMotion), value: store.activeTab)
 
             if let badge = store.connectionBadge {
                 Text(badge)
@@ -88,7 +91,7 @@ private struct HeaderView: View {
                 Image(systemName: "gearshape")
                     .foregroundStyle(showsSettings ? Theme.text : Theme.text2)
             }
-            .background(showsSettings ? Theme.fillActive : .clear, in: .rect(cornerRadius: Theme.radius))
+            .background(showsSettings ? Theme.fillActive : .clear, in: .capsule)
             .help("Hub address")
             .accessibilityLabel("Settings")
             if store.isPinnedOpen {
@@ -100,8 +103,7 @@ private struct HeaderView: View {
             }
         }
         .buttonStyle(FleetButtonStyle(kind: .quiet))
-        .padding(.leading, 14)
-        .padding(.trailing, 8)
+        .padding(.horizontal, 8)
         .padding(.vertical, 8)
     }
 
@@ -123,8 +125,10 @@ private struct HeaderView: View {
                 }
             }
             .foregroundStyle(active ? Theme.text : Theme.muted)
-            .frame(height: 24)
-            .contentShape(.rect)
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background { if active { GlassThumb(namespace: tabs) } }
+            .contentShape(.capsule)
         }
         .accessibilityAddTraits(active ? .isSelected : [])
         .buttonStyle(.plain)
@@ -223,6 +227,12 @@ private struct MachineView: View {
                         .help("SSH reachable")
                         .accessibilityLabel("SSH reachable")
                 }
+                if machine.isOnline && machine.terminal != nil && !isRestarting && !isStopping {
+                    TerminalButton(isOpening: store.pending[machine.id] == .openTerminal) {
+                        store.openTerminal(on: machine)
+                    }
+                    .disabled(isBusy)
+                }
                 if machine.isPC {
                     // Only while a timer is set; start one from the PC page in the main window.
                     if machine.isOnline && !isRestarting && !isStopping && machine.timerBadgeText != nil {
@@ -302,6 +312,33 @@ private struct MachineView: View {
                 .tint(Theme.green)
                 .disabled(isBusy)
         }
+    }
+}
+
+private struct TerminalButton: View {
+    var isOpening: Bool
+    var onOpen: () -> Void
+    @ViewState private var isHovered = false
+
+    var body: some View {
+        Button(action: onOpen) {
+            Group {
+                if isOpening {
+                    MiniSpinner()
+                } else {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isHovered ? Theme.text : Theme.text2)
+                }
+            }
+            .frame(width: 24, height: 24)
+            .background(isHovered ? Theme.fillHover : .clear, in: .rect(cornerRadius: Theme.softRadius))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help("Open terminal in Rex")
+        .accessibilityLabel("Open terminal")
     }
 }
 
@@ -441,20 +478,23 @@ private struct EnergyModeControl: View {
     var switchingTo: EnergyMode?
     var isLocked: Bool
     var onSelect: (EnergyMode) -> Void
+    @Namespace private var segments
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 3) {
             ForEach(EnergyMode.allCases, id: \.self) { mode in
                 let isLoading = switchingTo == mode
                 let isSelected = switchingTo == nil && selected == mode
-                Segment(mode: mode, isSelected: isSelected, isLoading: isLoading, isDimmed: isLocked && !isLoading && !isSelected) {
+                Segment(mode: mode, namespace: segments, isSelected: isSelected, isLoading: isLoading, isDimmed: isLocked && !isLoading && !isSelected) {
                     if !isLocked && mode != selected { onSelect(mode) }
                 }
             }
         }
         .padding(3)
-        .background(Theme.control, in: .rect(cornerRadius: Theme.radius + 2))
-        .overlay { RoundedRectangle(cornerRadius: Theme.radius + 2).strokeBorder(Theme.border) }
+        .background(.black.opacity(0.22), in: .capsule)
+        .overlay { Capsule().strokeBorder(Theme.border) }
+        .animation(.liquid(reduceMotion: reduceMotion), value: selected)
         .allowsHitTesting(!isLocked)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Energy mode")
@@ -462,6 +502,7 @@ private struct EnergyModeControl: View {
 
     private struct Segment: View {
         var mode: EnergyMode
+        var namespace: Namespace.ID
         var isSelected: Bool
         var isLoading: Bool
         var isDimmed: Bool
@@ -477,22 +518,11 @@ private struct EnergyModeControl: View {
                     Text(mode.shortLabel)
                         .font(.system(size: 11.5, weight: isSelected || isLoading ? .semibold : .medium))
                 }
-                .foregroundStyle(isSelected ? Theme.onAccent : (isLoading || isHovered ? Theme.text : Theme.text2))
+                .foregroundStyle(isSelected || isLoading || isHovered ? Theme.text : Theme.text2)
                 .frame(maxWidth: .infinity)
                 .frame(height: 22)
-                .background(
-                    isSelected
-                        ? Theme.accent
-                        : isLoading
-                            ? Theme.active
-                            : isHovered ? Theme.hover : .clear,
-                    in: .rect(cornerRadius: Theme.radius)
-                )
-                .overlay {
-                    if isLoading {
-                        RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border)
-                    }
-                }
+                .background { if isSelected { GlassThumb(namespace: namespace) } }
+                .background(isLoading ? Theme.active : isHovered && !isSelected ? Theme.hover : .clear, in: .capsule)
                 .opacity(isDimmed ? 0.45 : 1)
                 .contentShape(.rect)
             }
@@ -752,6 +782,8 @@ private struct DropPopoverView: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
+        // The popover opens without activating Fleet, but the file dialog needs focus.
+        NSApplication.shared.activate(ignoringOtherApps: true)
         let result = panel.runModal()
         if result == .OK, !panel.urls.isEmpty {
             store.stageDrop(files: panel.urls)
@@ -786,9 +818,9 @@ private struct DropZone: View {
         }
         .padding(store.isUploadingDrop ? 0 : 8)
         .frame(maxWidth: .infinity, minHeight: 88)
-        .background(isTargeted ? Theme.hover : .clear, in: .rect(cornerRadius: 6))
+        .background(isTargeted ? Theme.hover : .clear, in: .rect(cornerRadius: 14))
         .overlay {
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(isTargeted ? Theme.accent : isSecretText ? Theme.yellow.opacity(0.6) : Color.white.opacity(isFocused ? 0.38 : 0.22), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 .allowsHitTesting(false)
         }
@@ -1043,7 +1075,7 @@ private struct RevealedSecretCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(Theme.background, in: .rect(cornerRadius: Theme.radius))
+            .background(.black.opacity(0.28), in: .rect(cornerRadius: Theme.radius))
             .overlay { RoundedRectangle(cornerRadius: Theme.radius).strokeBorder(Theme.border) }
 
             HStack(spacing: 5) {
@@ -1062,9 +1094,9 @@ private struct RevealedSecretCard: View {
             }
         }
         .padding(9)
-        .background(Theme.yellow.opacity(0.06), in: .rect(cornerRadius: 6))
+        .background(Theme.yellow.opacity(0.06), in: .rect(cornerRadius: 14))
         .overlay {
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(Theme.yellow.opacity(0.35))
         }
     }

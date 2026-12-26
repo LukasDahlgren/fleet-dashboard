@@ -9,6 +9,7 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - `hub/wol.mjs` — Pure Node.js UDP Wake-on-LAN magic packet broadcaster (no `wakeonlan` binary needed)
   - `hub/processes.mjs` — Process aggregation and pinned-process matching (whole name, ignoring case and `.exe`)
   - `hub/apps.mjs` — App shortcuts on the machine pages: lists installed Mac apps, opens and quits them. Only apps from a machine's own list can be added or opened
+  - `hub/terminals.mjs` — Terminal button: lists each machine's [Rex](https://www.superlogical.com/rex) sessions and creates the `fleet` one
   - `hub/shrink.mjs` — Shrinks photos and videos sent through Drop, with `ffmpeg`, `sips` and `cwebp`
   - `hub/prefs.mjs` — App shortcuts and pinned processes per machine, saved to the gitignored `prefs.json` so every browser shares them
   - `hub/services/` — Guardrailed service registry, declarative probe/control drivers (`http`, `tcp`, `process`, `launchd`, `docker`, `file`), and pluggable adapters (e.g. `adapters/lumex.mjs`)
@@ -58,6 +59,15 @@ To build, install and restart in one go, run `build-fleet` from any folder. Add 
 2. Copy `config.example.json` → `config.json` (set `mac.name` to `"M1 Pro"`, verify PC `agentUrl` and `macAddress`).
 3. Run `./scripts/install-mac-launchd.sh --install`.
 4. *(Optional)* Expose clean HTTPS over your tailnet only: `tailscale serve --bg http://127.0.0.1:8788`.
+
+## Terminal
+
+Each machine has a **Terminal** button that opens a session named `fleet` in the Rex app, on the Mac or your phone, creating the session if needed. Its page also lists the other open sessions. If a PC is asleep, **Wake & open** wakes it first; on a phone, tap **Open** again if iOS blocks the switch.
+
+- Set `rex` per machine in `config.json`: `true` for the Hub's own Rex server, or another server's address, such as `pc-rex.your-tailnet.ts.net`. Leave it out to hide the button.
+- The device you open it from needs Rex, with that machine saved as a host.
+- The Hub only lists sessions and creates empty ones. It never sends input or reads the screen, and Rex decides who may connect.
+- The Hub finds `rex` inside `Rex.app` or Homebrew. Set `rexPath` in `config.json` if it is somewhere else.
 
 ## Drop Shrink
 

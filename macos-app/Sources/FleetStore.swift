@@ -884,7 +884,7 @@ final class FleetStore {
                 store.waking[machine.id] = nil
                 store.stopping[machine.id] = nil
                 store.restarting[machine.id] = RestartState(since: Date(), sawOffline: false)
-            case .autoShutdown, .mode, .keepAwake, .service:
+            case .autoShutdown, .mode, .keepAwake, .openTerminal, .service:
                 break
             }
         }, onError: { store in
@@ -892,6 +892,39 @@ final class FleetStore {
                 store.modeTransitions[machine.id] = nil
             }
         })
+    }
+
+    /// Also used for the terminal links on the dashboard page.
+    func openRex(_ url: URL) {
+        Task {
+            do {
+                try await RexLink.open(url)
+            } catch {
+                show("Couldn't open Rex.", isError: true)
+            }
+        }
+    }
+
+    /// Opens the machine's Fleet session in the Rex app, asking the Hub to create it first if needed.
+    func openTerminal(on machine: Machine) {
+        if let url = machine.terminalURL {
+            openRex(url)
+            return
+        }
+        guard pending[machine.id] == nil else { return }
+        pending[machine.id] = .openTerminal
+        clearNotice()
+        let hub = hubURL
+        Task {
+            do {
+                let url = try await HubClient(baseURL: hub).openTerminal(machineId: machine.id)
+                if hub == hubURL { openRex(url) }
+            } catch let error as HubError {
+                if hub == hubURL { show(error.message, isError: true) }
+            } catch {}
+            if hub == hubURL { await refresh(fresh: true) }
+            if hub == hubURL { pending[machine.id] = nil }
+        }
     }
 
     func run(_ action: FleetService.Action, on service: FleetService) {

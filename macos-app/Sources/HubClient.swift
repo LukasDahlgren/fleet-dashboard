@@ -8,6 +8,7 @@ enum FleetAction: Equatable, Sendable {
     case restart
     case autoShutdown(mode: String, minutes: Int?)
     case keepAwake(Bool)
+    case openTerminal
     /// A start or stop action the Hub named in `fleetServices`.
     case service(String)
 
@@ -26,6 +27,7 @@ enum FleetAction: Equatable, Sendable {
         case .restart: Body(action: "restart")
         case .autoShutdown(let mode, let minutes): Body(action: "auto-shutdown", mode: mode, minutes: minutes)
         case .keepAwake(let enabled): Body(action: "keep-awake", enabled: enabled)
+        case .openTerminal: Body(action: "terminal-open")
         case .service(let name): Body(action: name)
         }
     }
@@ -104,6 +106,16 @@ struct HubClient: Sendable {
 
     func perform(_ action: FleetAction, machineId: String) async throws {
         _ = try await send(actionRequest(action, machineId: machineId))
+    }
+
+    /// Finds or creates the machine's Fleet session and returns its Rex link.
+    func openTerminal(machineId: String) async throws -> URL {
+        struct Reply: Decodable { var url: String }
+        let data = try await send(actionRequest(.openTerminal, machineId: machineId))
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: data), let url = RexLink.parse(reply.url) else {
+            throw HubError(message: "The Hub returned an unknown terminal link.")
+        }
+        return url
     }
 
     // MARK: Drop API

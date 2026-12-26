@@ -39,6 +39,7 @@ import {
 } from '../hub/services/schema.mjs';
 import { evaluateDeclarativeService, runControl } from '../hub/services/drivers.mjs';
 import { createServiceRegistry } from '../hub/services/registry.mjs';
+import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
 import {
   batchMessage,
   classifyMedia,
@@ -1993,6 +1994,79 @@ test('Hub API only opens and closes apps that were added from the PC\'s own list
   const old = await fetch(`${base}/api/machines/pc/apps`);
   assert.equal(old.status, 502);
   assert.match((await old.json()).error, /Update the agent/);
+});
+
+/* ---------- Terminals ---------- */
+const REX_ID = 'session:01a2b40d-33e4-7249-b439-83fe27fc9b94';
+
+test('terminals: only real session IDs become links, and server addresses can\'t be options', () => {
+  assert.equal(sessionLink(REX_ID), `rex://session/${REX_ID}`);
+  for (const bad of ['', null, 'session:x', `${REX_ID}"><script>`, `${REX_ID}\n`]) assert.equal(sessionLink(bad), null);
+  assert.deepEqual(rexServerArgs(true), []);
+  assert.deepEqual(rexServerArgs('pc-rex.example.ts.net'), ['-S', 'https://pc-rex.example.ts.net']);
+  assert.deepEqual(rexServerArgs('ssh://me@pc'), ['-S', 'ssh://me@pc']);
+  for (const bad of [undefined, false, '', '--help', 'pc; rm -rf', 'file:///x']) assert.equal(rexServerArgs(bad), null);
+  assert.deepEqual(parseSessions(JSON.stringify({ sessions: [{ session_id: REX_ID, label: 'work' }, { session_id: 'nope', label: 'x' }] })),
+    [{ id: REX_ID, label: 'work', url: `rex://session/${REX_ID}` }]);
+  assert.deepEqual(parseSessions('{"sessions":null}'), []);
+});
+
+test('terminals: creates one session for a double tap, then reuses it', async () => {
+  const calls = [];
+  let sessions = [];
+  const terminals = createTerminals({
+    runRex: async (args) => {
+      calls.push(args.join(' '));
+      if (args.includes('new')) sessions = [{ session_id: REX_ID, label: 'fleet' }];
+      return JSON.stringify(args.includes('new') ? sessions[0] : { sessions });
+    },
+  });
+  const pc = { id: 'pc', name: 'PC', rex: 'pc-rex.example.ts.net' };
+  const url = `rex://session/${REX_ID}`;
+  assert.deepEqual(await terminals.view(pc, { online: true }), { ready: true, sessions: [] });
+  assert.deepEqual(await Promise.all([terminals.open(pc), terminals.open(pc)]), [url, url]);
+  assert.equal(await terminals.open(pc), url);
+  assert.equal(calls.filter((c) => c.includes('new')).length, 1);
+  assert.deepEqual(await terminals.view(pc, { online: true }), { ready: true, sessions: [{ label: 'fleet', url, fleet: true }] });
+  assert.deepEqual(await terminals.view(pc, { online: false }), { ready: false, sessions: [] });
+  assert.equal(await terminals.view({ id: 'x' }, { online: true }), undefined);
+  await assert.rejects(terminals.open({ id: 'x' }), /not set up/);
+
+  const down = createTerminals({ runRex: async () => { throw new Error('exit 4'); } });
+  assert.deepEqual(await down.view(pc, { online: true }), { ready: false, sessions: [] });
+  await assert.rejects(down.open(pc), /Rex isn't answering on PC/);
+});
+
+test('Hub API opens a terminal through the Rex CLI and guards it', async (t) => {
+  const dir = tempDir(t);
+  const rex = path.join(dir, 'rex');
+  const log = path.join(dir, 'calls.log');
+  fs.writeFileSync(rex, `#!/bin/sh
+echo "$*" >> '${log}'
+case "$*" in
+  *" new "*) echo '{"session_id":"${REX_ID}"}' ;;
+  *) echo '{"sessions":[]}' ;;
+esac
+`, { mode: 0o755 });
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({ machines: [{ id: 'mac', type: 'local-mac', name: 'Mac', rex: true }] }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_REX: rex, FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  const open = (headers) => fetch(`${base}/api/machines/mac/action`, { method: 'POST', headers, body: JSON.stringify({ action: 'terminal-open', command: 'id', label: 'x' }) });
+  assert.equal((await open({})).status, 403);
+  assert.equal((await open({ 'X-Fleet-Action': '1', Origin: 'https://evil.example' })).status, 403);
+  assert.equal(fs.existsSync(log), false);
+  assert.deepEqual((await (await fetch(`${base}/api/fleet`)).json()).machines[0].terminal, { ready: true, sessions: [] });
+  assert.deepEqual(await (await open({ 'X-Fleet-Action': '1' })).json(), { ok: true, url: `rex://session/${REX_ID}` });
+  // Nothing the client sends reaches Rex.
+  assert.match(fs.readFileSync(log, 'utf8'), new RegExp(`new fleet --cwd ${os.homedir()} --json\\n$`));
 });
 
 /* ---------- Drop Shrink ---------- */

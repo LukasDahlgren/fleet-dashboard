@@ -82,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
     private var keyMonitor: Any?
+    private var outsideClickMonitor: Any?
     /// The app ⌘Ö was pressed in, which gets focus back when the popover closes.
     private var previousApp: NSRunningApplication?
 
@@ -199,6 +200,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self.closePopoverReturningFocus()
             }
             return nil
+        }
+
+        // A transient popover may miss clicks in other apps while Fleet isn't active.
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.popover.isShown, !self.store.isPinnedOpen else { return }
+                // The icon's own click toggles the popover.
+                if self.statusItem.button?.window?.frame.contains(NSEvent.mouseLocation) == true { return }
+                self.closePopover()
+            }
         }
 
         // Keep status icon synced if Hub becomes unreachable or recovers.
@@ -384,7 +395,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if popover.isShown {
             closePopover()
         } else {
-            showPopover(pinned: false, activate: true)
+            // Activating would also bring the main window in front of other apps.
+            showPopover(pinned: false, activate: false)
+            popover.contentViewController?.view.window?.makeKey()
         }
     }
 

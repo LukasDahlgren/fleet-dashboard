@@ -28,6 +28,7 @@ import { createPushStore } from './push.mjs';
 import { createShrinker } from './shrink.mjs';
 import { createWebAuthnStore, resolveWebAuthnOrigin } from './webauthn.mjs';
 import { createServiceRegistry } from './services/registry.mjs';
+import { createTerminals } from './terminals.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -82,6 +83,7 @@ const webAuthnStore = createWebAuthnStore({
   challengeTtlMs: Number(process.env.FLEET_WEBAUTHN_CHALLENGE_TTL_MS) || undefined,
   rpName: config.hubName || 'Home Fleet',
 });
+const terminals = createTerminals({ rexPath: process.env.FLEET_REX || config.rexPath });
 const PORT = Number(process.env.FLEET_PORT || config.port || 8788);
 const LOCAL_ONLY = process.argv.includes('--local');
 
@@ -407,7 +409,12 @@ async function collectFleet(forceFresh = false) {
     })
   );
 
-  const fleetServices = await serviceRegistry.collectServices(results);
+  const [fleetServices] = await Promise.all([
+    serviceRegistry.collectServices(results),
+    ...results.map(async (m, i) => {
+      m.terminal = await terminals.view(config.machines[i], { online: m.online, fresh: forceFresh });
+    }),
+  ]);
   const onlineCount = results.filter((m) => m.online).length;
   const totalWallW = results.reduce((sum, m) => sum + (Number.isFinite(m.estWallW) ? m.estWallW : 0), 0);
   const now = Date.now();
@@ -638,6 +645,16 @@ async function handleAction(machineId, body) {
   const action = String(body?.action || '');
 
   if (APP_ACTIONS.has(action) && supportsApps(machine)) return handleAppAction(machine, action, body);
+
+  if (action === 'terminal-open') {
+    try {
+      const url = await terminals.open(machine);
+      fleetCache.at = 0;
+      return { status: 200, data: { ok: true, url } };
+    } catch (err) {
+      return { status: 502, data: { error: err.message } };
+    }
+  }
 
   // Service actions (generic "service:<id>:<op>" and legacy "lumex-*")
   const parsedSvc = serviceRegistry.parseServiceAction(machineId, action);

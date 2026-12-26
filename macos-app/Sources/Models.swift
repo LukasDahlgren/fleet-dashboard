@@ -56,11 +56,23 @@ struct Machine: Decodable, Equatable, Sendable, Identifiable {
         var pausedReason: String?
     }
 
+    struct Terminal: Decodable, Equatable, Sendable {
+        struct Session: Decodable, Equatable, Sendable {
+            var label: String
+            var url: String
+            var fleet: Bool?
+        }
+        var ready: Bool
+        var sessions: [Session]
+    }
+
     var id: String
     var kind: String?
     var name: String?
     var online: Bool?
     var sshReachable: Bool?
+    /// Left out by the Hub when Rex isn't set up for this machine.
+    var terminal: Terminal?
 
     // Windows: metrics sit in `sys` and `gpu`.
     var mode: String?
@@ -90,6 +102,11 @@ extension Machine {
     var showsSSHTag: Bool { isOnline && sshReachable == true }
     /// "Offline" means the Fleet agent doesn't answer; SSH may still get in.
     var offlineText: String { sshReachable == true ? "Offline · SSH reachable" : "Offline" }
+
+    /// The Rex link of the session Fleet's Terminal button uses, once it exists.
+    var terminalURL: URL? {
+        terminal?.sessions.first { $0.fleet == true }.flatMap { RexLink.parse($0.url) }
+    }
 
     var energyMode: EnergyMode? { mode.flatMap(EnergyMode.init) }
     var targetEnergyMode: EnergyMode? { modeTarget.flatMap(EnergyMode.init) }

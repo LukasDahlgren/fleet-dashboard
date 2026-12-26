@@ -36,5 +36,13 @@ if pkill -x Fleet; then
   fi
 fi
 
-open "$app" --args --background
+# Launch Services can lag behind the old process quitting and fail with -600, so retry.
+for attempt in {1..10}; do
+  if err="$(open "$app" --args --background 2>&1)"; then break; fi
+  if [ "$attempt" = 10 ]; then
+    echo "Installed, but Fleet did not start: $err" >&2
+    exit 1
+  fi
+  sleep 0.5
+done
 echo "Fleet restarted in the menu bar."

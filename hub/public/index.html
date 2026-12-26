@@ -18,10 +18,10 @@
 :root {
   --base: #090909;
   --surface: #0e0e0e;
-  --surface-2: #141414;
-  --surface-hover: #1a1a1a;
-  --surface-active: #202020;
-  --card: rgba(255, 255, 255, 0.025);
+  --surface-2: rgba(255, 255, 255, 0.055);
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  --surface-active: rgba(255, 255, 255, 0.12);
+  --card: linear-gradient(180deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0.03));
   --border: rgba(255, 255, 255, 0.075);
   --border-strong: rgba(255, 255, 255, 0.14);
   --divider: rgba(255, 255, 255, 0.055);
@@ -34,23 +34,28 @@
   --green: #34d399;
   --yellow: #fbbf24;
   --red: #f87171;
-  --radius-md: 10px;
-  --radius-sm: 7px;
+  --radius-md: 16px;
+  --radius-sm: 11px;
   /* Small controls and tags follow the sidebar: no outline, soft corners, fill on hover or when active. */
-  --radius-soft: 9px;
+  --radius-soft: 999px;
   --fill-hover: rgba(255, 255, 255, 0.06);
   --fill-active: rgba(255, 255, 255, 0.11);
   --pane-inset: 10px;
-  --pane-radius: 12px;
+  --pane-radius: 16px;
+  /* Liquid glass: a lit fill, a rim that catches light at the top and bottom edge, and a soft lift.
+     Only floating layers (menus, toast) blur what is behind them; a backdrop-filter on the cards or
+     the pane would stop the menus inside them from seeing the page. */
+  --pane-bg: rgba(14, 14, 16, 0.66);
+  --glass-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.1));
+  --glass-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.24), inset 0 -1px 0.5px rgba(255, 255, 255, 0.1), inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  --glass-lift: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.22);
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --float-bg: rgba(30, 30, 33, 0.78);
+  --float-blur: blur(24px) saturate(1.4);
+  --float-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.2), 0 16px 40px rgba(0, 0, 0, 0.5), 0 0 0 0.5px rgba(0, 0, 0, 0.5);
   --sidebar-width: 220px;
   --tab-bar-height: 50px;
   --ease: cubic-bezier(0.32, 0.72, 0, 1);
-  --pop-bg: #0b0b0b;
-  --pop-border: #2a2a2a;
-  --pop-border-strong: #3a3a3a;
-  --pop-radius: 3px;
-  --pop-control-radius: 2px;
-  --pop-shadow: 0 10px 24px rgba(0, 0, 0, 0.7);
   --font-mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
   --row: 40px;
   --control: 32px;
@@ -118,6 +123,21 @@ button { appearance: none; border: 0; background: none; cursor: default; touch-a
   user-select: none;
   -webkit-user-select: none;
 }
+/* The active pill is one element, so it can flow between items; syncNavPill places it. */
+.nav::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 10px;
+  right: 10px;
+  height: var(--pill-h, 0);
+  transform: translateY(var(--pill-y, 0));
+  border-radius: 18px;
+  background: var(--glass-fill);
+  box-shadow: var(--glass-rim), var(--glass-lift);
+  opacity: var(--pill-on, 0);
+}
 /* Phone tab bar only: the sidebar lists every machine and service itself. */
 @media (min-width: 640.02px) { .nav-item.nav-tab { display: none; } }
 .nav-brand { padding: 0 10px 16px; font-size: 14px; font-weight: 600; }
@@ -151,8 +171,8 @@ button { appearance: none; border: 0; background: none; cursor: default; touch-a
   gap: 10px;
   width: 100%;
   height: 36px;
-  padding: 0 10px;
-  border-radius: 9px;
+  padding: 0 12px;
+  border-radius: 999px;
   color: var(--text-2);
   font-weight: 500;
   text-align: left;
@@ -240,7 +260,7 @@ a.nav-item { cursor: pointer; }
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: 50%;
   background: var(--fill-hover);
   color: var(--text-2);
   opacity: 0;
@@ -251,7 +271,7 @@ a.nav-item { cursor: pointer; }
 body.keyboard-nav .nav-item:focus-visible { background: var(--fill-hover); color: var(--text); }
 body.keyboard-nav .nav-quick-btn:focus-visible { opacity: 1; pointer-events: auto; background: var(--fill-active); color: var(--text); }
 body.keyboard-nav .nav-alert:focus-visible { background: rgba(251, 191, 36, 0.16); }
-.nav-item[aria-current="page"] { background: var(--fill-active); color: var(--text); font-weight: 600; }
+.nav-item[aria-current="page"] { background: none; color: var(--text); font-weight: 600; }
 .nav-item[aria-current="page"] .icon { opacity: 1; }
 .nav-bottom {
   margin-top: auto;
@@ -294,11 +314,11 @@ body.keyboard-nav .nav-alert:focus-visible { background: rgba(251, 191, 36, 0.16
   margin: var(--pane-inset) var(--pane-inset) var(--pane-inset) var(--sidebar-width);
   overflow: hidden auto;
   overscroll-behavior: contain;
-  background: var(--surface);
+  background: var(--pane-bg);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  border-top-color: rgba(255, 255, 255, 0.18);
+  border-top-color: rgba(255, 255, 255, 0.2);
   border-radius: var(--pane-radius);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.45), 0 12px 40px rgba(0, 0, 0, 0.55);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.45), 0 12px 40px rgba(0, 0, 0, 0.55);
 }
 .page { max-width: 960px; margin: 0 auto; padding: 36px var(--gutter) 48px; contain: layout style; }
 
@@ -307,6 +327,12 @@ html.fleet-app { background: transparent; }
 html.fleet-app .glow { opacity: 0.18; }
 html.fleet-app .nav { padding-top: 52px; }
 html.fleet-app .nav-brand { padding: 0 10px 14px; }
+/* macOS 26+: Fleet.app draws the pane and the active pill as native Liquid Glass under the page (see syncNativeGlass). */
+@media (min-width: 640.02px) {
+  html.native-glass .glow { opacity: 0.1; }
+  html.native-glass .pane { background: none; border-color: transparent; box-shadow: none; }
+  html.native-glass .nav::before { display: none; }
+}
 
 /* ---------- Buttons ---------- */
 .btn {
@@ -317,8 +343,9 @@ html.fleet-app .nav-brand { padding: 0 10px 14px; }
   min-height: var(--control);
   padding: 0 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: var(--surface-2);
+  box-shadow: var(--glass-edge);
   color: var(--text);
   font-size: 12.5px;
   font-weight: 550;
@@ -327,13 +354,12 @@ html.fleet-app .nav-brand { padding: 0 10px 14px; }
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 a.btn { cursor: pointer; }
-.btn:active { transform: translateY(0.5px); }
 .btn:disabled, .icon-btn:disabled, .power-btn:disabled { opacity: 0.45; }
 body.keyboard-nav .btn:focus-visible { background: var(--surface-active); border-color: var(--border-strong); }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 body.keyboard-nav .btn-primary:focus-visible { background: var(--accent-hover); border-color: #fff; }
-.btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); }
-.btn-danger { background: transparent; color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, transparent); }
+.btn-ghost { box-shadow: none; background: transparent; border-color: transparent; color: var(--text-2); }
+.btn-danger { box-shadow: none; background: transparent; color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, transparent); }
 body.keyboard-nav .btn-danger:focus-visible { background: color-mix(in srgb, var(--red) 14%, transparent); }
 .icon-btn {
   display: grid;
@@ -341,7 +367,7 @@ body.keyboard-nav .btn-danger:focus-visible { background: color-mix(in srgb, var
   flex: none;
   width: var(--control);
   height: var(--control);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   color: var(--text-2);
   transition: background 0.14s ease, color 0.14s ease;
 }
@@ -392,7 +418,7 @@ body.keyboard-nav .icon-btn:focus-visible { background: rgba(255, 255, 255, 0.06
 .timer-btn.is-on.is-open { color: var(--yellow); }
 .icon-btn.is-open { background: var(--fill-active); color: var(--text); }
 body.keyboard-nav :is(.power-btn, .timer-btn, .pill, .lightbox-close):focus-visible { background: var(--fill-active); }
-.seg-5 { grid-template-columns: repeat(5, 1fr); }
+.seg-5 { --seg-n: 5; }
 
 /* Floating popovers (power menu, timer picker) */
 .pop-wrap {
@@ -411,10 +437,12 @@ body.keyboard-nav :is(.power-btn, .timer-btn, .pill, .lightbox-close):focus-visi
   top: calc(100% + 6px);
   right: 0;
   z-index: 45;
-  background: var(--surface-2);
+  background: var(--float-bg);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--float-shadow);
   transform-origin: top right;
   animation: pop-in 0.14s var(--ease);
 }
@@ -531,6 +559,7 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
+  box-shadow: var(--glass-edge);
   contain: layout style;
   transition: background 0.14s ease, border-color 0.14s ease;
 }
@@ -551,30 +580,50 @@ body.keyboard-nav .machine:has(h2 a:focus-visible) { background: var(--surface-h
   position: relative;
   z-index: 2;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(var(--seg-n, 3), minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
   margin-top: 12px;
-  background: var(--surface-2);
+  background: rgba(0, 0, 0, 0.24);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
 }
+/* One glass thumb per control slides to the checked segment. */
+.seg::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px - (var(--seg-n, 3) - 1) * 3px) / var(--seg-n, 3));
+  border-radius: 999px;
+  background: var(--glass-fill);
+  box-shadow: var(--glass-rim), var(--glass-lift);
+  opacity: 0;
+  transform: translateX(calc(var(--seg-i, 0) * (100% + 3px)));
+  transition: transform 0.18s var(--ease), opacity 0.14s ease;
+}
+.seg:has(> [aria-checked="true"])::before { opacity: 1; }
+.seg:has(> :nth-child(2)[aria-checked="true"]) { --seg-i: 1; }
+.seg:has(> :nth-child(3)[aria-checked="true"]) { --seg-i: 2; }
+.seg:has(> :nth-child(4)[aria-checked="true"]) { --seg-i: 3; }
+.seg:has(> :nth-child(5)[aria-checked="true"]) { --seg-i: 4; }
 .seg-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   min-height: 30px;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: 999px;
   color: var(--text-2);
   font-size: 12px;
   font-weight: 500;
   transition: background 0.14s ease, color 0.14s ease;
 }
 .seg-btn[aria-checked="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
+  color: var(--text);
   font-weight: 600;
 }
 .seg-btn.is-loading {
@@ -652,7 +701,7 @@ body.keyboard-nav .svc-row:has(.svc-name-link:focus-visible) { background: var(-
 .stack .drop-box { margin-top: 0; }
 .stack .drop-list { margin-top: 10px; }
 .group-note { margin: 8px 2px 0; color: var(--text-2); font-size: 12px; }
-.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; contain: layout style; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--glass-edge); overflow: hidden; contain: layout style; }
 
 .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--row); padding: 6px 14px; text-align: left; }
 .row + .row, .row + .card-foot, .card-foot + .row { border-top: 1px solid var(--divider); }
@@ -678,7 +727,7 @@ body.keyboard-nav .switch-row:focus-visible { background: var(--surface-hover); 
   padding: 0 11px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: rgba(0, 0, 0, 0.24);
   font-size: 13px;
   -webkit-appearance: none;
 }
@@ -697,10 +746,12 @@ body.keyboard-nav .switch-row:focus-visible { background: var(--surface-hover); 
   max-height: min(70dvh, 460px);
   overflow-y: auto;
   padding: 13px 14px;
-  background: var(--surface-2);
+  background: var(--float-bg);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--float-shadow);
   display: grid;
   gap: 12px;
   transform-origin: top right;
@@ -851,14 +902,15 @@ body.keyboard-nav .switch-row:focus-visible { background: var(--surface-hover); 
   gap: 5px;
   height: 26px;
   padding: 0 10px;
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   color: var(--text-2);
   font-size: 12px;
   font-weight: 500;
   transition: background 0.12s ease, color 0.12s ease;
 }
 .pill[aria-pressed="true"] {
-  background: var(--fill-active);
+  background: var(--glass-fill);
+  box-shadow: var(--glass-rim);
   color: var(--text);
   font-weight: 600;
 }
@@ -910,7 +962,7 @@ body.keyboard-nav .switch-row:focus-visible { background: var(--surface-hover); 
 .drop-staged-size { font-size: 11.5px; color: var(--muted); }
 .drop-staged-rm { width: 28px; height: 28px; color: var(--muted); }
 .drop-shrink { display: grid; gap: 10px; padding: 0 2px 12px; }
-.drop-shrink .seg { margin-top: 0; grid-template-columns: repeat(2, 1fr); }
+.drop-shrink .seg { --seg-n: 2; margin-top: 0; }
 .drop-shrink-group { display: grid; gap: 5px; padding: 0 4px; }
 .drop-shrink-label { font-size: 11.5px; color: var(--muted); }
 .drop-shrink-pills { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -4px; }
@@ -1001,10 +1053,12 @@ body.keyboard-nav .switch-row:focus-visible { background: var(--surface-hover); 
   z-index: 20;
   width: 200px;
   padding: 5px;
-  background: var(--surface-2);
+  background: var(--float-bg);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--float-shadow);
 }
 .drop-menu.is-up { top: auto; bottom: calc(100% - 4px); }
 .drop-menu-info { padding: 6px 9px 8px; color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
@@ -1129,10 +1183,12 @@ body.lightbox-open { overflow: hidden; }
   min-width: 220px;
   max-width: min(420px, calc(100vw - 32px));
   padding: 10px 14px 10px 12px;
-  background: var(--pop-bg);
-  border: 1px solid var(--pop-border);
-  border-radius: var(--pop-radius);
-  box-shadow: var(--pop-shadow);
+  background: var(--float-bg);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  box-shadow: var(--float-shadow);
   font-size: 12.5px;
   font-weight: 500;
   opacity: 0;
@@ -1145,7 +1201,7 @@ body.lightbox-open { overflow: hidden; }
 .toast.is-ok .icon { color: var(--green); }
 .toast.is-bad .icon { color: var(--red); }
 .toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.toast-action { height: 28px; padding: 0 10px; border: 1px solid var(--pop-border-strong); border-radius: var(--pop-control-radius); font-family: var(--font-mono); font-size: 11px; }
+.toast-action { height: 28px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 11.5px; }
 body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color: var(--on-accent); }
 
 @media (hover: hover) {
@@ -1176,7 +1232,6 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .power-btn.is-on:not(:disabled):hover { background: var(--fill-hover); }
   .timer-btn.is-on:not(:disabled):hover { background: rgba(255, 255, 255, 0.15); }
   .seg-btn:not(:disabled):not([aria-checked="true"]):hover { background: var(--surface-hover); color: var(--text); }
-  .machine:hover { background: var(--surface-2); border-color: var(--border-strong); }
   .switch-row:not(:disabled):hover { background: var(--surface-hover); }
   .pill:not([aria-pressed="true"]):hover { background: var(--fill-hover); color: var(--text); }
   .drop-to:hover { background: rgba(255, 255, 255, 0.06); }
@@ -1243,6 +1298,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
     -webkit-backdrop-filter: blur(20px);
     border-top: 1px solid var(--border);
   }
+  .nav::before { display: none; }
   .nav-brand, .nav-section, .nav-bottom, .nav-note, .nav-row { display: none; }
   .nav-item, .nav-item[aria-current="page"], body.keyboard-nav .nav-item:focus-visible { background: none; }
   .nav-item { flex: 1 1 0; width: auto; min-width: 0; height: var(--tab-bar-height); flex-direction: column; justify-content: center; gap: 3px; padding: 0; font-size: 10.5px; text-align: center; transition: none; }
@@ -1297,6 +1353,9 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   body, .pane { min-height: 100vh; }
 }
 
+@media (prefers-reduced-transparency: reduce) {
+  :root { --pane-bg: var(--surface); --float-bg: #1c1c1e; --float-blur: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
@@ -1550,6 +1609,7 @@ const state = {
   modeTarget: {},    // machine id -> { mode, at }
   lumexPending: {},  // machine id -> { kind: 'waking' | 'starting' | 'closing', at }
   servicePending: {}, // service id -> { kind, at }
+  terminalWake: {},  // machine id -> timestamp, to open a terminal once it's awake
   appEdit: null,     // { id, query, all, error } while editing a machine's app shortcuts
   machineText: {},   // machine id -> true while its drop box has text
   drop: null,            // { authorized, targets, items, stats, detectedDeviceId, detectedClient, webauthn }
@@ -1719,6 +1779,49 @@ const button = (act, id, label, { cls = '', busy = false, busyLabel, disabled = 
 const mobileRefreshButton = () => html`
   <button type="button" class="mobile-refresh-btn ${state.reloading ? 'is-reloading' : ''}" data-key="mobile-refresh" data-act="reload" aria-label="Refresh" title="Refresh" ${new Safe(state.reloading ? 'disabled' : '')}>${icon('refresh', 'icon-sm')}</button>`;
 
+/* Terminals open in the Rex app through the session's own link. A real link is used whenever the session
+   already exists, because iOS may block a page from opening another app after a wait. */
+const isRexLink = (url) => /^rex:\/\/session\/session:[0-9a-f-]{36}$/.test(url || '');
+const fleetSession = (m) => m.terminal?.sessions.find((s) => s.fleet && isRexLink(s.url));
+
+function terminalButton(m) {
+  if (!m.online || !m.terminal) return '';
+  const label = `Open terminal on ${m.name}`;
+  const session = fleetSession(m);
+  if (session) return html`<a class="power-btn" data-key="term-link-${m.id}" href="${session.url}" aria-label="${label}" title="${label}">${icon('terminal')}</a>`;
+  const busy = isBusy(m.id, 'terminal-open');
+  return html`<button type="button" class="power-btn" data-key="term-${m.id}" data-act="terminal-open" data-id="${m.id}" aria-label="${label}" title="${label}" ${new Safe(busy ? 'disabled' : '')}>${busy ? spinner() : icon('terminal')}</button>`;
+}
+
+function terminalGroup(m) {
+  if (!m.terminal || (!m.online && !m.macAddress)) return '';
+  const row = (key, name, status, on, control) => html`<div class="row is-tall app-row" data-key="${key}">
+    <span class="svc-icon app-tile" aria-hidden="true">${icon('terminal', 'icon-sm')}</span>
+    <span class="row-main"><span class="svc-name">${name}</span><span class="svc-status"><span class="dot ${on ? '' : 'is-off'}"></span>${status}</span></span>
+    <div class="svc-actions">${control}</div>
+  </div>`;
+  const link = (s) => html`<a class="btn" data-key="open" href="${s.url}" aria-label="Open ${s.label} in Rex">Open</a>`;
+  if (!m.online) {
+    const queued = Boolean(state.terminalWake[m.id]);
+    return group('terminal', 'Terminal', row('term-wake', 'Terminal', queued ? 'Opens when awake' : 'Offline', false,
+      button('terminal-wake', m.id, 'Wake & open', { busy: queued, busyLabel: 'Waking…' })));
+  }
+  const own = fleetSession(m);
+  const others = m.terminal.sessions.filter((s) => s !== own && isRexLink(s.url));
+  return group('terminal', 'Terminal', html`
+    ${own ? row('term-own', 'fleet', 'Running', true, link(own))
+      : row('term-own', 'New terminal', m.terminal.ready ? 'Opens in Rex' : 'Rex not answering', false,
+        button('terminal-open', m.id, 'Open', { busy: isBusy(m.id, 'terminal-open') || Boolean(state.terminalWake[m.id]), busyLabel: 'Opening…' }))}
+    ${others.map((s) => row(s.url, s.label, 'Running', true, link(s)))}`);
+}
+
+function openRex(url) {
+  if (!isRexLink(url)) return toast('Rex returned an unknown link.', 'bad');
+  const go = () => { location.href = url; };
+  if (isTouchDevice()) toast('Terminal ready.', 'ok', go, 'Open');
+  go();
+}
+
 function isMachineStreaming(m) {
   return fleetServices().some((s) => s.machineId === m.id && (s.streaming || /streaming/i.test(s.statusText || '')));
 }
@@ -1849,6 +1952,7 @@ function machineCard(m) {
       <div class="machine-top-right">
         ${m.online && m.sshReachable && html`<span class="machine-tag" title="SSH reachable">SSH</span>`}
         ${!isPc(m) && m.keepAwake && html`<span class="machine-tag">Awake</span>`}
+        ${terminalButton(m)}
         ${isPc(m) && timerControl(m)}
         ${isPc(m) && powerControl(m)}
       </div>
@@ -2572,6 +2676,7 @@ function machinePage(m) {
     </header>
     <div class="stack" data-key="stack-${m.id}">
       ${svcs.length > 0 && group('services', 'Services', svcs.map((svc) => fleetServiceRow(svc, { here: true })))}
+      ${terminalGroup(m)}
       ${m.apps && appsGroup(m)}
       ${machineDrop(m)}
       ${m.online && machineControls(m)}
@@ -3004,6 +3109,54 @@ function navServiceRow(svc, active) {
   </div>`;
 }
 
+/* Tells Fleet.app where to draw native glass. The phone layout has no pane or pill, so it sends none. */
+const usesNativeGlass = document.documentElement.classList.contains('native-glass');
+const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let navPill = null;
+
+// The hidden phone tabs can be current too; they have no size.
+const activeNavItem = () => [...$nav.querySelectorAll('.nav-item[aria-current="page"]')].find((el) => el.offsetWidth);
+
+/* Browser version of the pill: a quick slide to the new item. */
+function syncNavPill() {
+  if (usesNativeGlass) return syncNativeGlass();
+  const el = glassLayoutQuery.matches ? activeNavItem() : null;
+  $nav.style.setProperty('--pill-on', el ? 1 : 0);
+  if (!el) { navPill = null; return; }
+  const y = el.getBoundingClientRect().top - $nav.getBoundingClientRect().top + $nav.scrollTop;
+  const h = el.offsetHeight;
+  const href = el.dataset.href;
+  const from = navPill;
+  if (from && from.y === y && from.h === h) { from.href = href; return; }
+  navPill = { y, h, href };
+  $nav.style.setProperty('--pill-y', `${y}px`);
+  $nav.style.setProperty('--pill-h', `${h}px`);
+  if (!from || from.href === href || calmMotion.matches || document.hidden) return;
+  $nav.animate([{ transform: `translateY(${from.y}px)` }, { transform: `translateY(${y}px)` }],
+    { duration: 180, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', pseudoElement: '::before' });
+}
+
+const glassLayoutQuery = matchMedia('(min-width: 640.02px)');
+let lastGlassLayout = '';
+let lastGlassHref = null;
+function syncNativeGlass() {
+  if (!usesNativeGlass) return;
+  const frame = (el) => {
+    if (!el || !glassLayoutQuery.matches) return null;
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return width && height ? { x, y, width, height } : null;
+  };
+  const active = activeNavItem();
+  const layout = { viewport: document.documentElement.clientWidth, pane: frame($pane), pill: frame(active) };
+  const key = JSON.stringify(layout);
+  if (key === lastGlassLayout) return;
+  const href = active?.dataset.href ?? null;
+  const animated = lastGlassHref !== null && href !== lastGlassHref;
+  lastGlassLayout = key;
+  lastGlassHref = href;
+  try { window.webkit.messageHandlers.fleetApp.postMessage({ type: 'glass', animated, ...layout }); } catch { /* not in Fleet.app */ }
+}
+
 // `tab` is the section the route belongs to, so a machine page keeps the Machines tab lit.
 function renderNav(current, tab, currentSvc) {
   const hubName = state.data?.hubName || 'Home Fleet';
@@ -3089,6 +3242,7 @@ function render() {
   const listTab = id === 'machines' || id === 'services' ? id : null;
   const tab = isDrop ? 'drop' : listTab || (currentSvc ? 'services' : current ? 'machines' : 'overview');
   renderNav(current, tab, currentSvc);
+  syncNavPill();
 
   const routeKey = isDrop ? 'drop'
     : !state.data ? (state.error ? 'error' : 'loading')
@@ -3200,6 +3354,15 @@ function settle() {
     if (since && m.online) { delete state.waking[m.id]; toast(`${m.name} is on.`); }
     else if (since && now - since > WAKE_TIMEOUT_MS) { delete state.waking[m.id]; toast(`${m.name} didn't wake up.`, 'bad'); }
 
+    const term = state.terminalWake[m.id];
+    if (term && m.online && m.terminal?.ready) {
+      delete state.terminalWake[m.id];
+      setTimeout(() => actions['terminal-open'](m.id));
+    } else if (term && now - term > WAKE_TIMEOUT_MS + 60_000) {
+      delete state.terminalWake[m.id];
+      if (m.online) toast(`Rex isn't answering on ${m.name}.`, 'bad');
+    }
+
     const stop = state.stopping[m.id];
     if (stop && (!m.online || now - stop > STOP_TIMEOUT_MS)) delete state.stopping[m.id];
 
@@ -3265,6 +3428,15 @@ const actions = {
     if (!m.online) state.waking[id] = Date.now();
     toast(`Waking ${m.name}…`);
   } }),
+  'terminal-open': (id) => run(id, 'terminal-open', {}, { timeoutMs: 30_000, onDone: (res) => openRex(res.url) }),
+  'terminal-wake': (id) => {
+    state.terminalWake[id] = Date.now();
+    if (wakePhaseOf(machineById(id))) return render();
+    return run(id, 'wol', {}, {
+      onDone: () => { if (!machineById(id).online) state.waking[id] = Date.now(); },
+      onError: () => { delete state.terminalWake[id]; },
+    });
+  },
   mode: (id, mode) => {
     if (machineById(id).mode === mode) return;
     const label = MODES.find((x) => x.id === mode)?.name || mode;
@@ -4537,6 +4709,14 @@ async function uploadDropFiles(fileList, target = state.dropTarget || 'all') {
 const $nav = document.getElementById('nav');
 const $page = document.getElementById('page');
 const $pane = document.getElementById('pane');
+// Page zoom in Fleet.app changes these sizes without a resize event.
+const pillObserver = new ResizeObserver(syncNavPill);
+pillObserver.observe($nav);
+pillObserver.observe($pane);
+glassLayoutQuery.addEventListener('change', syncNavPill);
+if (usesNativeGlass) {
+  $nav.addEventListener('scroll', syncNativeGlass, { passive: true });
+}
 const $lightbox = document.getElementById('lightbox');
 const $toast = document.getElementById('toast');
 
