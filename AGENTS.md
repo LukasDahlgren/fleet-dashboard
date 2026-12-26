@@ -2,6 +2,18 @@
 
 Home-lab dashboard for a Mac and a Windows PC: a Node.js Hub with a PWA, a Windows agent, and a native macOS app. See `README.md` for features and setup.
 
+## Shorthand
+
+When the user says one of these names (with or without the `@`), they mean that part of the project:
+
+| Say | Means |
+| --- | --- |
+| @hub | `hub/`: the Hub server, excluding the web UI |
+| @web | `hub/public/`: the web UI / PWA, including on the phone |
+| @mac | `macos-app/`: `Fleet.app`, including the menu bar popover |
+| @agent | `agent-win/`: the PC agent |
+| @services | `hub/services/` and `services/`: service adapters, schema and templates |
+
 ## Parts
 
 - `hub/`: the Hub, port 8788, run by launchd as `com.lukasdahlgren.fleet-dashboard`. The web UI is `hub/public/index.html`.
