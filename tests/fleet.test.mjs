@@ -1,0 +1,1986 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
+import { buildMagicPacket, normalizeMac } from '../hub/wol.mjs';
+import { collectMacStatus } from '../hub/mac-metrics.mjs';
+import { aggregateProcesses, resolvePinned, topUnpinned } from '../hub/processes.mjs';
+import { bundleOf, closeMacApp, listMacApps, openMacApp, resolveApps } from '../hub/apps.mjs';
+import { MAX_NAME_LENGTH, MAX_PINS, createPrefsStore, validatePrefs } from '../hub/prefs.mjs';
+import { evaluateAutoShutdown, validateAutoShutdownInput } from '../hub/automation.mjs';
+import {
+  buildDropTargets,
+  createDropStore,
+  detectClientDevice,
+  parseTailscaleStatus,
+  sanitizeFileName,
+} from '../hub/drop.mjs';
+import {
+  createWebAuthnStore,
+  resolveWebAuthnOrigin,
+} from '../hub/webauthn.mjs';
+import {
+  createPushStore,
+  createVapidAuthHeader,
+  encryptWebPushPayload,
+  generateVapidKeys,
+  validatePushSubscription,
+} from '../hub/push.mjs';
+import {
+  sanitizeServiceOutput,
+  validateServiceConfig,
+  validateServicesConfig,
+} from '../hub/services/schema.mjs';
+import { evaluateDeclarativeService, runControl } from '../hub/services/drivers.mjs';
+import { createServiceRegistry } from '../hub/services/registry.mjs';
+
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function freePort() {
+  const srv = http.createServer().listen(0, '127.0.0.1');
+  await once(srv, 'listening');
+  const { port } = srv.address();
+  srv.close();
+  return port;
+}
+
+test('normalizeMac accepts colon and hyphen formats and rejects invalid input', () => {
+  assert.equal(normalizeMac('02-00-00-00-00-01'), '02:00:00:00:00:01');
+  assert.equal(normalizeMac('02:00:00:00:00:01'), '02:00:00:00:00:01');
+  assert.throws(() => normalizeMac('not-a-mac'));
+  assert.throws(() => normalizeMac('02:00:00:00:00'));
+});
+
+test('buildMagicPacket produces valid 102-byte WOL payload', () => {
+  const pkt = buildMagicPacket('02:00:00:00:00:01');
+  assert.equal(pkt.length, 102);
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal(pkt[i], 0xff);
+  }
+  const expectedMac = Buffer.from([0x02, 0x00, 0x00, 0x00, 0x00, 0x01]);
+  for (let rep = 0; rep < 16; rep += 1) {
+    const slice = pkt.subarray(6 + rep * 6, 12 + rep * 6);
+    assert.deepEqual(slice, expectedMac);
+  }
+});
+
+test('collectMacStatus returns populated Apple Silicon metrics', async () => {
+  const status = await collectMacStatus({ id: 'mac', name: 'Test Mac', role: 'Hub' });
+  assert.equal(status.online, true);
+  assert.equal(status.kind, 'mac');
+  assert.ok(status.cores >= 1);
+  assert.ok(status.ramTotalGb > 0);
+  assert.ok(status.diskTotalGb > 0);
+  assert.ok(status.diskFreeGb >= 0);
+  assert.ok(['Normal', 'Warn', 'Critical'].includes(status.memoryPressure));
+  assert.equal(typeof status.services.Tailscale, 'boolean');
+});
+
+test('aggregateProcesses sums same-named processes and keeps idle ones', () => {
+  const list = aggregateProcesses([
+    { name: 'svchost', pct: 0.9 },
+    { name: 'Lumex', pct: 0 },
+    { name: 'svchost', pct: 0.4 },
+    { name: '', pct: 5 },
+  ]);
+  assert.deepEqual(list, [
+    { name: 'svchost', pct: 1.3 },
+    { name: 'Lumex', pct: 0 },
+  ]);
+  assert.deepEqual(aggregateProcesses(null), []);
+});
+
+test('resolvePinned reports running, stopped and unknown in pin order', () => {
+  const processes = [{ name: 'Lumex', pct: 0 }, { name: 'caddy', pct: 1.2 }];
+  assert.deepEqual(resolvePinned(['steam', 'lumex.exe', 'Caddy', 'Lum'], processes), [
+    { name: 'steam', running: false, pct: null },
+    { name: 'lumex.exe', running: true, pct: 0 },
+    { name: 'Caddy', running: true, pct: 1.2 },
+    { name: 'Lum', running: false, pct: null }, // whole names only
+  ]);
+  // With only a partial list, a missing name is unknown rather than stopped.
+  assert.deepEqual(resolvePinned(['caddy', 'steam'], null, processes), [
+    { name: 'caddy', running: true, pct: 1.2 },
+    { name: 'steam', running: null, pct: null },
+  ]);
+});
+
+test('topUnpinned skips pinned and idle processes', () => {
+  const processes = [{ name: 'a', pct: 9 }, { name: 'B', pct: 5 }, { name: 'c', pct: 2 }, { name: 'd', pct: 0 }];
+  assert.deepEqual(topUnpinned(processes, ['b.exe']).map((p) => p.name), ['a', 'c']);
+  assert.equal(topUnpinned(processes, [], 1).length, 1);
+});
+
+test('collectMacStatus lists all running processes, including idle ones', async () => {
+  const { processes, topProcs } = await collectMacStatus({ id: 'mac' });
+  assert.ok(processes.length > topProcs.length);
+  assert.ok(processes.some((p) => p.pct === 0));
+  assert.equal(resolvePinned(['launchd'], processes)[0].running, true);
+});
+
+test('validatePrefs trims, removes duplicates and rejects bad input', () => {
+  const pins = (mac) => ({ pinnedProcesses: { mac } });
+  assert.deepEqual(validatePrefs(pins([' Lumex ', 'lumex.exe', 'caddy']), ['mac']), pins(['Lumex', 'caddy']));
+  assert.deepEqual(validatePrefs(pins([]), ['mac']), pins([]));
+  for (const bad of [null, [], {}, { pinnedProcesses: [] }, pins('Lumex'), pins([1]), pins(['  ']), pins(['a\nb']),
+    pins(['x'.repeat(MAX_NAME_LENGTH + 1)]), pins(Array.from({ length: MAX_PINS + 1 }, (_, i) => `p${i}`)),
+    { pinnedProcesses: { other: [] } }, JSON.parse('{"pinnedProcesses":{"__proto__":["x"]}}')]) {
+    assert.throws(() => validatePrefs(bad, ['mac']), undefined, JSON.stringify(bad));
+  }
+});
+
+test('prefs store persists, merges per machine and survives a damaged file', (t) => {
+  const file = path.join(tempDir(t), 'prefs.json');
+  const store = createPrefsStore(file, ['mac', 'pc']);
+  assert.deepEqual(store.get(), { pinnedProcesses: {}, apps: {} });
+  store.update({ pinnedProcesses: { mac: ['Lumex'] } });
+  store.update({ pinnedProcesses: { pc: ['caddy'] } });
+  const expected = { pinnedProcesses: { mac: ['Lumex'], pc: ['caddy'] }, apps: {} };
+  assert.deepEqual(createPrefsStore(file, ['mac', 'pc']).get(), expected);
+  assert.throws(() => store.update({ pinnedProcesses: { mac: [''] } }));
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), expected);
+  // A machine removed from config.json doesn't take the other pins with it.
+  assert.deepEqual(createPrefsStore(file, ['pc']).get(), { pinnedProcesses: { pc: ['caddy'] }, apps: {} });
+
+  t.mock.method(console, 'error', () => {});
+  fs.writeFileSync(file, '{ not json');
+  assert.deepEqual(createPrefsStore(file, ['mac']).get(), { pinnedProcesses: {}, apps: {} });
+});
+
+test('Hub API resolves pins for a Windows agent and guards POST /api/prefs', async (t) => {
+  const dir = tempDir(t);
+  let processes = [{ name: 'Lumex', pct: 0 }, { name: 'dwm', pct: 2.5 }];
+  const agent = http.createServer((req, res) => {
+    res.end(JSON.stringify({ agentVersion: 3, mode: 'Normal', sys: { cpuPct: 3, topProcs: [{ name: 'dwm', pct: 2.5 }], processes } }));
+  });
+  await new Promise((resolve) => agent.listen(0, '127.0.0.1', resolve));
+  t.after(() => agent.close());
+
+  const configPath = path.join(dir, 'config.json');
+  const prefsPath = path.join(dir, 'prefs.json');
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [{ id: 'pc', type: 'remote-win', name: 'PC', agentUrl: `http://127.0.0.1:${agent.address().port}` }],
+  }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: prefsPath, FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  const fleet = async () => (await fetch(`${base}/api/fleet?fresh=1`)).json();
+  const post = (body, headers = { 'X-Fleet-Action': '1' }) =>
+    fetch(`${base}/api/prefs`, { method: 'POST', headers, body: JSON.stringify(body) });
+  const pins = { pinnedProcesses: { pc: ['steam', 'lumex'] } };
+
+  assert.deepEqual((await fleet()).prefs, { pinnedProcesses: {}, apps: {} });
+  assert.equal((await post(pins, {})).status, 403);
+  assert.equal((await post(pins, { 'X-Fleet-Action': '1', Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await post({ pinnedProcesses: { nope: [] } })).status, 400);
+  assert.equal(fs.existsSync(prefsPath), false);
+
+  assert.deepEqual(await (await post(pins)).json(), { ok: true, prefs: { ...pins, apps: {} } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(prefsPath, 'utf8')), { ...pins, apps: {} });
+
+  const data = await fleet();
+  assert.deepEqual(data.prefs, { ...pins, apps: {} });
+  assert.deepEqual(data.machines[0].pinnedProcs, [
+    { name: 'steam', running: false, pct: null },
+    { name: 'lumex', running: true, pct: 0 },
+  ]);
+  assert.deepEqual(data.machines[0].topProcs, [{ name: 'dwm', pct: 2.5 }]);
+  assert.equal('processes' in data.machines[0], false);
+
+  const list = await (await fetch(`${base}/api/machines/pc/processes`)).json();
+  assert.deepEqual(list, { complete: true, processes: [{ name: 'dwm', pct: 2.5 }, { name: 'Lumex', pct: 0 }] });
+
+  processes = undefined; // agent older than v3
+  assert.equal((await fleet()).machines[0].pinnedProcs[0].running, null);
+});
+
+test('auto-shutdown countdown and idle guards work accurately', () => {
+  const t0 = 1_700_000_000_000;
+  const cd = validateAutoShutdownInput({ mode: 'countdown', minutes: 30 }, t0);
+  const onlineIdle = { online: true, sys: { locked: true, cpuPct: 3 }, gpu: { utilPct: 1, encPct: 0 }, lumex: { browserReady: false } };
+
+  let r = evaluateAutoShutdown(cd, onlineIdle, t0 + 10 * 60_000);
+  assert.equal(r.shouldShutdown, false);
+  assert.equal(r.view.remainingSec, 20 * 60);
+
+  r = evaluateAutoShutdown(r.nextRule, onlineIdle, t0 + 30 * 60_000);
+  assert.equal(r.shouldShutdown, true);
+  assert.equal(r.view.remainingSec, 0);
+
+  // Repeated evaluation after trigger does not re-trigger; going offline disarms.
+  const r2 = evaluateAutoShutdown(r.nextRule, onlineIdle, t0 + 30 * 60_000 + 5000);
+  assert.equal(r2.shouldShutdown, false);
+  const r3 = evaluateAutoShutdown(r2.nextRule, { online: false }, t0 + 31 * 60_000);
+  assert.equal(r3.nextRule.mode, 'off');
+
+  // Idle mode pauses when at desk, streaming, or busy, and triggers only after continuous idle.
+  const idleRule = validateAutoShutdownInput({ mode: 'idle', minutes: 30 }, t0);
+  const unlocked = { ...onlineIdle, sys: { locked: false, cpuPct: 3 } };
+  let ir = evaluateAutoShutdown(idleRule, unlocked, t0);
+  assert.equal(ir.view.pausedReason, 'At desk');
+  assert.equal(ir.shouldShutdown, false);
+
+  const streaming = { ...onlineIdle, gpu: { utilPct: 5, encPct: 18 }, lumex: { browserReady: true } };
+  ir = evaluateAutoShutdown(ir.nextRule, streaming, t0 + 5 * 60_000);
+  assert.equal(ir.view.pausedReason, 'Streaming');
+
+  // Becomes idle at t0 + 10m
+  ir = evaluateAutoShutdown(ir.nextRule, onlineIdle, t0 + 10 * 60_000);
+  assert.equal(ir.view.pausedReason, null);
+  assert.equal(ir.view.remainingSec, 30 * 60);
+  assert.equal(ir.shouldShutdown, false);
+
+  // Still idle 29m later
+  ir = evaluateAutoShutdown(ir.nextRule, onlineIdle, t0 + 39 * 60_000);
+  assert.equal(ir.view.remainingSec, 60);
+  assert.equal(ir.shouldShutdown, false);
+
+  // 30m idle reached -> triggers shutdown
+  ir = evaluateAutoShutdown(ir.nextRule, onlineIdle, t0 + 40 * 60_000);
+  assert.equal(ir.shouldShutdown, true);
+});
+
+test('Hub API supports restart, auto-shutdown, and Wake & Start Lumex flow', async (t) => {
+  const dir = tempDir(t);
+  let pcOnline = false;
+  let lumexLive = false;
+  const receivedPower = [];
+  const receivedLumex = [];
+
+  const agent = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const c of req) raw += c;
+    const body = raw ? JSON.parse(raw) : {};
+    if (!pcOnline) {
+      res.destroy();
+      return;
+    }
+    if (req.url.startsWith('/api/status')) {
+      res.end(JSON.stringify({
+        agentVersion: 3,
+        mode: 'RemoteLow',
+        sys: { locked: true, cpuPct: 4, ramUsedGb: 8, ramTotalGb: 32, diskFreeGb: 200, diskTotalGb: 500, topProcs: [], processes: [] },
+        gpu: { utilPct: 0, encPct: 0, tempC: 35, limitW: 100, powerW: 12 },
+        lumex: { appRunning: lumexLive, caddyRunning: true, gatewayRunning: true, browserListening: lumexLive, browserReady: lumexLive },
+      }));
+      return;
+    }
+    if (req.url === '/api/lumex' && req.method === 'POST') {
+      receivedLumex.push(body.action);
+      if (body.action === 'start-browser') lumexLive = true;
+      res.end(JSON.stringify({ ok: true, browserReady: lumexLive }));
+      return;
+    }
+    if (req.url === '/api/power' && req.method === 'POST') {
+      receivedPower.push(body.action);
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => agent.listen(0, '127.0.0.1', resolve));
+  t.after(() => agent.close());
+
+  const configPath = path.join(dir, 'config.json');
+  const prefsPath = path.join(dir, 'prefs.json');
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [{ id: 'pc', type: 'remote-win', name: 'PC', macAddress: '02:00:00:00:00:01', agentUrl: `http://127.0.0.1:${agent.address().port}` }],
+  }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: {
+      ...process.env,
+      FLEET_CONFIG: configPath,
+      FLEET_PREFS: prefsPath,
+      FLEET_PORT: String(port),
+      FLEET_WOL_DRY_RUN: '1',
+      FLEET_WAKE_POLL_MS: '60',
+      FLEET_WAKE_START_TIMEOUT_MS: '5000',
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  const getFleet = async () => (await fetch(`${base}/api/fleet?fresh=1`)).json();
+  const postAction = async (body) => fetch(`${base}/api/machines/pc/action`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
+    body: JSON.stringify(body),
+  });
+
+  // Offline PC exposes Wake & Start on Lumex
+  let f = await getFleet();
+  let lumexSvc = f.fleetServices.find((s) => s.id === 'pc:lumex-browser');
+  assert.equal(lumexSvc.startAction?.action, 'lumex-wake-start');
+  assert.equal(lumexSvc.startAction?.label, 'Wake & Start');
+  // SSH is a machine property, not a service
+  assert.deepEqual(f.fleetServices.map((s) => [s.name, s.machineName]), [['Lumex', 'PC']]);
+  assert.equal(typeof f.machines[0].sshReachable, 'boolean');
+
+  // A plain wake is visible to every client, and Lumex can be queued behind it
+  assert.equal(f.machines[0].waking, false);
+  assert.equal((await postAction({ action: 'wol' })).status, 200);
+  f = await getFleet();
+  lumexSvc = f.fleetServices.find((s) => s.id === 'pc:lumex-browser');
+  assert.equal(f.machines[0].waking, true);
+  assert.equal(lumexSvc.statusText, 'PC is waking…');
+  assert.deepEqual([lumexSvc.startAction?.action, lumexSvc.startAction?.label], ['lumex-wake-start', 'Start when ready']);
+
+  // Trigger Wake & Start -> enters waking phase, then boots PC and starts Lumex
+  const wsRes = await postAction({ action: 'lumex-wake-start' });
+  assert.equal(wsRes.status, 200);
+  f = await getFleet();
+  lumexSvc = f.fleetServices.find((s) => s.id === 'pc:lumex-browser');
+  assert.equal(lumexSvc.statusText, 'Waking PC…');
+  assert.equal(lumexSvc.transition, 'waking');
+
+  // Simulate PC coming online -> Hub automatically calls /api/lumex start-browser
+  pcOnline = true;
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 80));
+    if (lumexLive) break;
+  }
+  assert.deepEqual(receivedLumex, ['start-browser']);
+  f = await getFleet();
+  lumexSvc = f.fleetServices.find((s) => s.id === 'pc:lumex-browser');
+  assert.equal(lumexSvc.statusText, 'Browser on');
+  assert.ok(!f.machines[0].waking);
+
+  // Auto-shutdown set + clear
+  const setRes = await postAction({ action: 'auto-shutdown', mode: 'countdown', minutes: 60 });
+  assert.equal(setRes.status, 200);
+  f = await getFleet();
+  assert.equal(f.machines[0].autoShutdown.mode, 'countdown');
+  assert.ok(f.machines[0].autoShutdown.remainingSec > 3500);
+
+  // Restart forwards action='restart' and clears auto-shutdown
+  const restartRes = await postAction({ action: 'restart' });
+  assert.equal(restartRes.status, 200);
+  assert.deepEqual(receivedPower, ['restart']);
+  f = await getFleet();
+  assert.equal(f.machines[0].autoShutdown.mode, 'off');
+  assert.equal(f.machines[0].restarting, true);
+});
+
+test('drop store handles text, links, streaming files, expiry, extend, pin, and quota', async (t) => {
+  const dir = tempDir(t);
+  const targets = buildDropTargets({ machines: [{ id: 'mac', name: 'MacBook Air', type: 'local-mac' }, { id: 'pc', name: 'Windows PC', type: 'remote-win' }] });
+  assert.deepEqual(targets.map((x) => x.id), ['all', 'iphone', 'mac', 'pc']);
+  assert.equal(sanitizeFileName('../../evil/dir/photo.png'), 'photo.png');
+
+  const store = createDropStore({ dataDir: dir, targets, maxFileBytes: 1024, maxTotalBytes: 2048 });
+  const t0 = 1_700_000_000_000;
+  const linkItem = store.addText({ text: 'https://example.com/test', target: 'iphone', from: 'Mac', now: t0 });
+  assert.equal(linkItem.kind, 'link');
+  assert.equal(linkItem.target, 'iphone');
+
+  const noteItem = store.addText({ text: 'hello world', target: 'pc', from: 'iPhone', now: t0 + 1000 });
+  assert.equal(noteItem.kind, 'text');
+
+  // Filter by target returns targeted + all
+  assert.equal(store.list({ target: 'iphone', now: t0 + 2000 }).items.length, 1);
+  assert.equal(store.list({ target: 'pc', now: t0 + 2000 }).items.length, 1);
+
+  // Pin protects from expiry; unpinned expires after 24h
+  store.extend(linkItem.id, { pinned: true }, t0 + 2000);
+  store.extend(noteItem.id, { hours: 24 }, t0 + 2000);
+  const after25h = store.list({ now: t0 + 25 * 3600_000 });
+  assert.equal(after25h.items.length, 2); // note extended to 48h, link pinned
+  const after50h = store.list({ now: t0 + 50 * 3600_000 });
+  assert.equal(after50h.items.length, 1);
+  assert.equal(after50h.items[0].id, linkItem.id);
+
+  // Streaming file upload + delete removes blob
+  const { Readable } = await import('node:stream');
+  const img = await store.addFileStream(Readable.from([Buffer.from('fake-png-bytes')]), {
+    fileName: 'shot.png', mimeType: 'image/png', target: 'all', from: 'Mac', now: t0 + 51 * 3600_000,
+  });
+  assert.equal(img.kind, 'image');
+  assert.equal(fs.existsSync(store.filePathFor(img.id)), true);
+
+  // Oversize file rejected and .part cleaned up
+  await assert.rejects(() => store.addFileStream(Readable.from([Buffer.alloc(1500)]), {
+    fileName: 'huge.bin', mimeType: 'application/octet-stream', now: t0 + 51 * 3600_000,
+  }));
+
+  assert.equal(store.remove(img.id), true);
+  assert.equal(fs.existsSync(store.filePathFor(img.id)), false);
+});
+
+test('Hub Drop HTTP API streams files, guards mutations, and blocks inline SVG', async (t) => {
+  const dir = tempDir(t);
+  const configPath = path.join(dir, 'config.json');
+  const prefsPath = path.join(dir, 'prefs.json');
+  const dropDir = path.join(dir, 'drop');
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [{ id: 'mac', type: 'local-mac', name: 'Mac' }],
+  }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: prefsPath, FLEET_DROP_DIR: dropDir, FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  // Missing guard rejected
+  assert.equal((await fetch(`${base}/api/drop/text`, { method: 'POST', body: JSON.stringify({ text: 'hi' }) })).status, 403);
+  // Tailscale serve X-Forwarded-Host origin accepted on loopback, evil origin rejected
+  assert.equal((await fetch(`${base}/api/drop/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', Origin: 'https://evil.example', 'X-Forwarded-Host': 'm1pro.tailaab648.ts.net' },
+    body: JSON.stringify({ text: 'nope' }),
+  })).status, 403);
+  const fwdRes = await fetch(`${base}/api/drop/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', Origin: 'https://m1pro.tailaab648.ts.net', 'X-Forwarded-Host': 'm1pro.tailaab648.ts.net' },
+    body: JSON.stringify({ text: 'via tailscale serve', target: 'all', from: 'iPhone' }),
+  });
+  assert.equal(fwdRes.status, 201);
+  const { item: fwdItem } = await fwdRes.json();
+  assert.equal((await fetch(`${base}/api/drop/${fwdItem.id}`, { method: 'DELETE', headers: { 'X-Fleet-Action': '1' } })).status, 200);
+
+  // Text drop to all (visible to local mac)
+  const textRes = await fetch(`${base}/api/drop/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
+    body: JSON.stringify({ text: 'clipboard snippet', target: 'all', from: 'Spoofed' }),
+  });
+  assert.equal(textRes.status, 201);
+  const { item: textItem } = await textRes.json();
+  assert.equal(textItem.target, 'all');
+  // Sender name is stamped server-side from the authenticated device
+  assert.equal(textItem.from, 'Mac');
+  assert.equal(textItem.fromDeviceId, 'mac');
+
+  // Raster screenshots (PNG + non-standard image/jpg + AVIF) serve inline with ?inline=1 and attachment by default
+  const pngRes = await fetch(`${base}/api/drop/file`, {
+    method: 'POST',
+    headers: {
+      'X-Fleet-Action': '1',
+      'X-Drop-Name': encodeURIComponent('shot.png'),
+      'X-Drop-Target': 'all',
+      'Content-Type': 'image/png',
+    },
+    body: 'fake-png',
+  });
+  assert.equal(pngRes.status, 201);
+  const { item: pngItem } = await pngRes.json();
+  assert.equal(pngItem.kind, 'image');
+  const pngInline = await fetch(`${base}/api/drop/${pngItem.id}/file?inline=1`);
+  assert.equal(pngInline.status, 200);
+  assert.match(pngInline.headers.get('content-disposition'), /^inline;/);
+  assert.equal(pngInline.headers.get('content-type'), 'image/png');
+  const pngDl = await fetch(`${base}/api/drop/${pngItem.id}/file`);
+  assert.equal(pngDl.status, 200);
+  assert.match(pngDl.headers.get('content-disposition'), /^attachment;/);
+
+  const jpgAliasRes = await fetch(`${base}/api/drop/file`, {
+    method: 'POST',
+    headers: {
+      'X-Fleet-Action': '1',
+      'X-Drop-Name': encodeURIComponent('photo.jpg'),
+      'X-Drop-Target': 'all',
+      'Content-Type': 'image/jpg',
+    },
+    body: 'fake-jpg',
+  });
+  assert.equal(jpgAliasRes.status, 201);
+  const { item: jpgItem } = await jpgAliasRes.json();
+  assert.equal(jpgItem.kind, 'image');
+  assert.equal(jpgItem.mimeType, 'image/jpeg');
+  const jpgInline = await fetch(`${base}/api/drop/${jpgItem.id}/file?inline=1`);
+  assert.match(jpgInline.headers.get('content-disposition'), /^inline;/);
+
+  assert.equal((await fetch(`${base}/api/drop/${pngItem.id}`, { method: 'DELETE', headers: { 'X-Fleet-Action': '1' } })).status, 200);
+  assert.equal((await fetch(`${base}/api/drop/${jpgItem.id}`, { method: 'DELETE', headers: { 'X-Fleet-Action': '1' } })).status, 200);
+
+  // SVG upload -> forced attachment even with ?inline=1
+  const svgRes = await fetch(`${base}/api/drop/file`, {
+    method: 'POST',
+    headers: {
+      'X-Fleet-Action': '1',
+      'X-Drop-Name': encodeURIComponent('evil.svg'),
+      'X-Drop-Target': 'all',
+      'X-Drop-From': 'Mac',
+      'Content-Type': 'image/svg+xml',
+    },
+    body: '<svg><script>alert(1)</script></svg>',
+  });
+  assert.equal(svgRes.status, 201);
+  const { item: svgItem } = await svgRes.json();
+  assert.equal(svgItem.kind, 'file'); // NOT 'image'
+  const dl = await fetch(`${base}/api/drop/${svgItem.id}/file?inline=1`);
+  assert.equal(dl.status, 200);
+  assert.match(dl.headers.get('content-disposition'), /^attachment;/);
+  assert.equal(dl.headers.get('x-content-type-options'), 'nosniff');
+
+  // Extend + Delete
+  const extRes = await fetch(`${base}/api/drop/${textItem.id}/extend`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
+    body: JSON.stringify({ hours: 24 }),
+  });
+  assert.equal(extRes.status, 200);
+  const delRes = await fetch(`${base}/api/drop/${svgItem.id}`, {
+    method: 'DELETE',
+    headers: { 'X-Fleet-Action': '1' },
+  });
+  assert.equal(delRes.status, 200);
+  const list = await (await fetch(`${base}/api/drop`)).json();
+  assert.equal(list.items.length, 0);
+  assert.equal(list.sent.length, 1);
+  assert.equal(list.sent[0].id, textItem.id);
+  assert.equal(list.stats.count, 0);
+  assert.equal(list.stats.sentCount, 1);
+});
+
+test('drop multi-device registration, persistence, and client detection separate multiple Macs and phones', (t) => {
+  const dir = tempDir(t);
+  const targets = buildDropTargets({
+    machines: [
+      { id: 'mac', name: 'MacBook Air', type: 'local-mac' },
+      { id: 'pc', name: 'Windows PC', type: 'remote-win', agentUrl: 'http://100.108.87.46:8787' },
+    ],
+  });
+  assert.equal(targets.find((x) => x.id === 'pc')?.tailscaleIp, '100.108.87.46');
+
+  const store = createDropStore({ dataDir: dir, targets });
+  // Rename default iphone and register a 2nd phone + 2nd MacBook
+  const renamed = store.upsertDevice({ id: 'iphone', name: "Lukas's iPhone", kind: 'phone', tailscaleIp: '100.98.8.49' });
+  assert.equal(renamed.id, 'iphone');
+  assert.equal(renamed.name, "Lukas's iPhone");
+
+  const phone2 = store.upsertDevice({ name: 'Work Phone', kind: 'phone', tailscaleIp: '100.120.241.109' });
+  assert.equal(phone2.id, 'work-phone');
+
+  const mac2 = store.upsertDevice({ name: 'M1 Pro', kind: 'mac', tailscaleIp: '100.94.217.18' });
+  assert.equal(mac2.id, 'm1-pro');
+
+  assert.throws(() => store.upsertDevice({ id: 'all', name: 'Nope', kind: 'mac' }));
+  assert.throws(() => store.upsertDevice({ name: '   ', kind: 'phone' }));
+
+  // Dropping to newly registered devices works immediately
+  const item = store.addText({ text: 'for work phone', target: 'work-phone', from: 'MacBook Air' });
+  assert.equal(item.target, 'work-phone');
+
+  // Persists across store reload
+  const reloaded = createDropStore({ dataDir: dir, targets });
+  assert.deepEqual(
+    reloaded.getTargets().map((x) => x.id),
+    ['all', 'iphone', 'mac', 'pc', 'work-phone', 'm1-pro']
+  );
+  assert.equal(reloaded.getTargets().find((x) => x.id === 'iphone')?.name, "Lukas's iPhone");
+
+  const peers = parseTailscaleStatus({
+    Self: { HostName: 'MacBook Air', DNSName: 'macbook-tailscale.tailaab648.ts.net.', TailscaleIPs: ['100.67.29.74'], OS: 'macOS' },
+    Peer: {
+      p1: { HostName: 'localhost', DNSName: 'iphone-tailscale.tailaab648.ts.net.', TailscaleIPs: ['100.98.8.49'], OS: 'iOS' },
+      p2: { HostName: 'iphone-work', DNSName: 'iphone-work.tailaab648.ts.net.', TailscaleIPs: ['100.120.241.109'], OS: 'iOS' },
+      p3: { HostName: 'm1pro', DNSName: 'm1pro.tailaab648.ts.net.', TailscaleIPs: ['100.94.217.18'], OS: 'macOS' },
+      p4: { HostName: 'unknown-mac', DNSName: 'guest-mac.tailaab648.ts.net.', TailscaleIPs: ['100.99.99.99'], OS: 'macOS' },
+    },
+  });
+
+  const merged = reloaded.getTargets();
+  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'mac');
+  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.67.29.74', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'mac');
+  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.108.87.46', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'pc');
+  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.98.8.49', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'iphone');
+  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.120.241.109', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'work-phone');
+  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.94.217.18', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'm1-pro');
+  // Unknown second Mac never collides with local Mac
+  const unknownMac = detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.99.99.99', targets: merged, localMacId: 'mac', tailscalePeers: peers });
+  assert.equal(unknownMac.detectedDeviceId, null);
+  assert.equal(unknownMac.detectedClient?.kind, 'mac');
+
+  // Custom devices can be removed; built-in devices cannot
+  assert.equal(reloaded.removeDevice('mac'), false);
+  assert.equal(reloaded.removeDevice('work-phone'), true);
+});
+
+test('Hub Drop HTTP API enforces per-device Tailscale isolation, blocks spoofing, and authorizes new peers', async (t) => {
+  const dir = tempDir(t);
+  const configPath = path.join(dir, 'config.json');
+  const prefsPath = path.join(dir, 'prefs.json');
+  const dropDir = path.join(dir, 'drop');
+  const tsStatusPath = path.join(dir, 'ts-status.json');
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [
+      { id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.67.29.74', dnsName: 'macbook-tailscale.tailaab648.ts.net' },
+      { id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl: 'http://100.108.87.46:8787', dnsName: 'lukasdahlgren-tailscale.tailaab648.ts.net' },
+    ],
+    drop: {
+      devices: [
+        { id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.98.8.49', dnsName: 'iphone-tailscale.tailaab648.ts.net' },
+      ],
+    },
+  }));
+  fs.writeFileSync(tsStatusPath, JSON.stringify({
+    Self: { HostName: 'MacBook Air', DNSName: 'macbook-tailscale.tailaab648.ts.net.', TailscaleIPs: ['100.67.29.74', 'fd7a:115c:a1e0::4201:1db5'], OS: 'macOS', Online: true },
+    Peer: {
+      p1: { HostName: 'localhost', DNSName: 'iphone-tailscale.tailaab648.ts.net.', TailscaleIPs: ['100.98.8.49', 'fd7a:115c:a1e0::ef32:832'], OS: 'iOS', Online: true },
+      p2: { HostName: 'iphone-rex', DNSName: 'iphone-rex.tailaab648.ts.net.', TailscaleIPs: ['100.120.241.109'], OS: 'iOS', Online: false },
+      p3: { HostName: 'm1pro', DNSName: 'm1pro.tailaab648.ts.net.', TailscaleIPs: ['100.94.217.18'], OS: 'macOS', Online: true },
+    },
+  }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: {
+      ...process.env,
+      FLEET_CONFIG: configPath,
+      FLEET_PREFS: prefsPath,
+      FLEET_DROP_DIR: dropDir,
+      FLEET_TAILSCALE_STATUS_FILE: tsStatusPath,
+      FLEET_PORT: String(port),
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  const xff = (ip) => ({ 'X-Forwarded-For': ip });
+
+  // Loopback & Tailscale Self IP -> local mac
+  assert.equal((await (await fetch(`${base}/api/drop`)).json()).detectedDeviceId, 'mac');
+  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('100.67.29.74') })).json()).detectedDeviceId, 'mac');
+  // PC IP -> pc
+  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('100.108.87.46') })).json()).detectedDeviceId, 'pc');
+  // iPhone IPv4 & IPv6 -> iphone
+  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('100.98.8.49') })).json()).detectedDeviceId, 'iphone');
+  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('fd7a:115c:a1e0::ef32:832') })).json()).detectedDeviceId, 'iphone');
+  // X-Forwarded-For spoofing attempt (client prepended PC IP before proxy-appended iPhone IP) -> resolves to rightmost (iphone)
+  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('100.108.87.46, 100.98.8.49') })).json()).detectedDeviceId, 'iphone');
+
+  // Unregistered peer (iphone-rex) is unauthorized and gets empty targets/items
+  const unauthDrop = await (await fetch(`${base}/api/drop`, { headers: xff('100.120.241.109') })).json();
+  assert.equal(unauthDrop.authorized, false);
+  assert.equal(unauthDrop.detectedDeviceId, null);
+  assert.deepEqual(unauthDrop.targets, []);
+  assert.deepEqual(unauthDrop.items, []);
+
+  // Unauthorized peer cannot self-register, list peers, or upload
+  assert.equal((await fetch(`${base}/api/drop/peers`, { headers: xff('100.120.241.109') })).status, 403);
+  assert.equal((await fetch(`${base}/api/drop/devices`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.120.241.109') },
+    body: JSON.stringify({ name: 'Rogue', kind: 'phone', claimThisDevice: true }),
+  })).status, 403);
+  assert.equal((await fetch(`${base}/api/drop/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.120.241.109') },
+    body: JSON.stringify({ text: 'nope', target: 'pc' }),
+  })).status, 403);
+
+  // Mac sends a secret file to Windows PC and a shared text to All
+  const pcFileRes = await fetch(`${base}/api/drop/file`, {
+    method: 'POST',
+    headers: {
+      'X-Fleet-Action': '1',
+      'X-Drop-Name': encodeURIComponent('pc-secret.txt'),
+      'X-Drop-Target': 'pc',
+      'Content-Type': 'text/plain',
+    },
+    body: 'top-secret-for-pc-only',
+  });
+  assert.equal(pcFileRes.status, 201);
+  const { item: pcSecret } = await pcFileRes.json();
+
+  const allTextRes = await fetch(`${base}/api/drop/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    body: JSON.stringify({ text: 'for everyone', target: 'all' }),
+  });
+  assert.equal(allTextRes.status, 201);
+  const { item: allItem } = await allTextRes.json();
+  assert.equal(allItem.from, 'iPhone');
+
+  // Windows PC sees BOTH pcSecret and allItem in inbox (and nothing in sent), and can download pcSecret
+  const pcView = await (await fetch(`${base}/api/drop`, { headers: xff('100.108.87.46') })).json();
+  assert.deepEqual(pcView.items.map((x) => x.id).sort(), [pcSecret.id, allItem.id].sort());
+  assert.deepEqual(pcView.sent, []);
+  assert.equal(pcView.stats.count, 2);
+  assert.equal(pcView.stats.sentCount, 0);
+  const pcDl = await fetch(`${base}/api/drop/${pcSecret.id}/file`, { headers: xff('100.108.87.46') });
+  assert.equal(pcDl.status, 200);
+  assert.equal(await pcDl.text(), 'top-secret-for-pc-only');
+
+  // iPhone sees allItem in Sent (not duplicated in inbox) and pcSecret is completely hidden (404 on file/extend/delete, even with ?target=pc)
+  const phoneView = await (await fetch(`${base}/api/drop?target=pc`, { headers: xff('100.98.8.49') })).json();
+  assert.deepEqual(phoneView.items, []);
+  assert.deepEqual(phoneView.sent.map((x) => x.id), [allItem.id]);
+  assert.equal(phoneView.stats.count, 0);
+  assert.equal(phoneView.stats.sentCount, 1);
+  assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}/file`, { headers: xff('100.98.8.49') })).status, 404);
+  assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}/extend`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    body: JSON.stringify({ hours: 24 }),
+  })).status, 404);
+  assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}`, {
+    method: 'DELETE',
+    headers: { 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+  })).status, 404);
+
+  // Unregistered peer cannot see even 'all' items or sent items or download files
+  const unauthView = await (await fetch(`${base}/api/drop`, { headers: xff('100.120.241.109') })).json();
+  assert.equal(unauthView.items.length, 0);
+  assert.equal(unauthView.sent.length, 0);
+  assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}/file`, { headers: xff('100.120.241.109') })).status, 403);
+
+  // Sender (Mac) sees allItem in inbox and pcSecret in Sent; can preview/download, extend, and delete pcSecret
+  const macView = await (await fetch(`${base}/api/drop`)).json();
+  assert.deepEqual(macView.items.map((x) => x.id), [allItem.id]);
+  assert.deepEqual(macView.sent.map((x) => x.id), [pcSecret.id]);
+  assert.equal(macView.stats.count, 1);
+  assert.equal(macView.stats.sentCount, 1);
+  const macSentDl = await fetch(`${base}/api/drop/${pcSecret.id}/file`);
+  assert.equal(macSentDl.status, 200);
+  assert.equal(await macSentDl.text(), 'top-secret-for-pc-only');
+  assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}/extend`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
+    body: JSON.stringify({ pinned: true }),
+  })).status, 200);
+  assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}`, { method: 'DELETE', headers: { 'X-Fleet-Action': '1' } })).status, 200);
+
+  // Authorized Mac lists unregistered Tailscale peers and authorizes M1 Pro
+  const peersRes = await (await fetch(`${base}/api/drop/peers`)).json();
+  assert.deepEqual(peersRes.peers.map((p) => p.tailscaleIp).sort(), ['100.120.241.109', '100.94.217.18']);
+  const regMac = await fetch(`${base}/api/drop/devices`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
+    body: JSON.stringify({ name: 'M1 Pro', kind: 'mac', tailscaleIp: '100.94.217.18', dnsName: 'm1pro.tailaab648.ts.net' }),
+  });
+  assert.equal(regMac.status, 200);
+  assert.equal((await regMac.json()).device.id, 'm1-pro');
+
+  // M1 Pro is now authorized and sees drops sent to m1-pro and all
+  const toM1 = await fetch(`${base}/api/drop/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
+    body: JSON.stringify({ text: 'hello m1 pro', target: 'm1-pro' }),
+  });
+  assert.equal(toM1.status, 201);
+  const m1View = await (await fetch(`${base}/api/drop`, { headers: xff('100.94.217.18') })).json();
+  assert.equal(m1View.authorized, true);
+  assert.equal(m1View.detectedDeviceId, 'm1-pro');
+  assert.equal(m1View.items.length, 2);
+});
+
+function decryptWebPushAes128Gcm(body, uaEcdh, authSecret) {
+  const salt = body.subarray(0, 16);
+  const rs = body.readUInt32BE(16);
+  const idlen = body.readUInt8(20);
+  const asPublic = body.subarray(21, 21 + idlen);
+  const encrypted = body.subarray(21 + idlen);
+  assert.ok(rs >= 4096);
+  assert.equal(idlen, 65);
+
+  const ecdhSecret = uaEcdh.computeSecret(asPublic);
+  const keyInfo = Buffer.concat([Buffer.from('WebPush: info\0', 'ascii'), uaEcdh.getPublicKey(), asPublic]);
+  const ikm = Buffer.from(crypto.hkdfSync('sha256', ecdhSecret, authSecret, keyInfo, 32));
+  const cek = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0', 'ascii'), 16));
+  const nonce = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\0', 'ascii'), 12));
+
+  const ciphertext = encrypted.subarray(0, encrypted.length - 16);
+  const tag = encrypted.subarray(encrypted.length - 16);
+  const decipher = crypto.createDecipheriv('aes-128-gcm', cek, nonce);
+  decipher.setAuthTag(tag);
+  const padded = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  let end = padded.length - 1;
+  while (end >= 0 && padded[end] === 0) end -= 1;
+  assert.equal(padded[end], 0x02);
+  return padded.subarray(0, end);
+}
+
+test('Web Push crypto matches RFC 8291 Appendix A and signs verifiable VAPID ES256 JWTs', () => {
+  // RFC 8291 Appendix A test vector
+  const plaintext = 'When I grow up, I want to be a watermelon';
+  const uaPublic = 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4';
+  const asPrivate = 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw';
+  const authSecret = 'BTBZMqHH6r4Tts7J_aSIgg';
+  const salt = 'DGv6ra1nlYgDCS1FRnbzlw';
+  const expectedB64 =
+    'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN';
+
+  const encrypted = encryptWebPushPayload(plaintext, { p256dh: uaPublic, auth: authSecret }, {
+    salt,
+    asPrivateKey: asPrivate,
+  });
+  assert.equal(encrypted.toString('base64url'), expectedB64);
+
+  // VAPID ES256 JWT verification
+  const vapid = generateVapidKeys();
+  const header = createVapidAuthHeader({
+    endpoint: 'https://web.push.apple.com/Q12345',
+    subject: 'mailto:fleet@home-fleet.app',
+    vapidKeys: vapid,
+    nowSec: 1_700_000_000,
+  });
+  const m = header.match(/^vapid t=([^,]+), k=([A-Za-z0-9_-]+)$/);
+  assert.ok(m);
+  assert.equal(m[2], vapid.publicKey);
+  const [h, p, s] = m[1].split('.');
+  assert.deepEqual(JSON.parse(Buffer.from(h, 'base64url').toString('utf8')), { typ: 'JWT', alg: 'ES256' });
+  const claims = JSON.parse(Buffer.from(p, 'base64url').toString('utf8'));
+  assert.equal(claims.aud, 'https://web.push.apple.com');
+  assert.equal(claims.sub, 'mailto:fleet@home-fleet.app');
+  assert.equal(claims.exp, 1_700_000_000 + 12 * 3600);
+  assert.equal(
+    crypto.verify('sha256', Buffer.from(`${h}.${p}`), { key: vapid.publicKeyObject, dsaEncoding: 'ieee-p1363' }, Buffer.from(s, 'base64url')),
+    true
+  );
+
+  // SSRF and malformed subscription validation
+  const ua = crypto.createECDH('prime256v1');
+  ua.generateKeys();
+  const validKeys = { p256dh: ua.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') };
+  assert.doesNotThrow(() => validatePushSubscription({ endpoint: 'https://web.push.apple.com/abc', keys: validKeys }));
+  for (const badEndpoint of [
+    'http://web.push.apple.com/abc',
+    'https://127.0.0.1/push',
+    'https://localhost/push',
+    'https://100.67.29.74/push',
+    'https://192.168.1.5/push',
+  ]) {
+    assert.throws(() => validatePushSubscription({ endpoint: badEndpoint, keys: validKeys }), undefined, badEndpoint);
+  }
+  assert.throws(() => validatePushSubscription({ endpoint: 'https://web.push.apple.com/abc', keys: { p256dh: 'short', auth: validKeys.auth } }));
+});
+
+test('Hub Web Push API subscribes per device, delivers encrypted pushes on Drop, and prunes 410s', async (t) => {
+  const dir = tempDir(t);
+  const configPath = path.join(dir, 'config.json');
+  const prefsPath = path.join(dir, 'prefs.json');
+  const dropDir = path.join(dir, 'drop');
+  const tsStatusPath = path.join(dir, 'ts-status.json');
+
+  const receivedPushes = [];
+  const pushServer = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = Buffer.concat(chunks);
+    receivedPushes.push({ url: req.url, headers: req.headers, body });
+    if (req.url === '/push/gone') {
+      res.writeHead(410);
+      res.end('Gone');
+      return;
+    }
+    res.writeHead(201);
+    res.end();
+  });
+  await new Promise((resolve) => pushServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => pushServer.close());
+  const pushBase = `http://127.0.0.1:${pushServer.address().port}`;
+
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [
+      { id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.67.29.74' },
+      { id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl: 'http://100.108.87.46:8787' },
+    ],
+    drop: {
+      devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.98.8.49' }],
+    },
+  }));
+  fs.writeFileSync(tsStatusPath, JSON.stringify({
+    Self: { HostName: 'MacBook Air', DNSName: 'macbook-tailscale.tailaab648.ts.net.', TailscaleIPs: ['100.67.29.74'], OS: 'macOS', Online: true },
+    Peer: {
+      p1: { HostName: 'localhost', DNSName: 'iphone-tailscale.tailaab648.ts.net.', TailscaleIPs: ['100.98.8.49'], OS: 'iOS', Online: true },
+      p2: { HostName: 'rogue', DNSName: 'rogue.tailaab648.ts.net.', TailscaleIPs: ['100.120.241.109'], OS: 'iOS', Online: true },
+    },
+  }));
+
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: {
+      ...process.env,
+      FLEET_CONFIG: configPath,
+      FLEET_PREFS: prefsPath,
+      FLEET_DROP_DIR: dropDir,
+      FLEET_TAILSCALE_STATUS_FILE: tsStatusPath,
+      FLEET_PORT: String(port),
+      FLEET_ALLOW_LOCAL_PUSH: '1',
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  const xff = (ip) => ({ 'X-Forwarded-For': ip });
+
+  // Service worker served properly
+  const swRes = await fetch(`${base}/sw.js`);
+  assert.equal(swRes.status, 200);
+  assert.match(swRes.headers.get('content-type'), /javascript/);
+  assert.equal(swRes.headers.get('service-worker-allowed'), '/');
+
+  // Unauthorized device blocked from push config/subscribe
+  assert.equal((await fetch(`${base}/api/push/config`, { headers: xff('100.120.241.109') })).status, 403);
+
+  const cfgRes = await fetch(`${base}/api/push/config`, { headers: xff('100.98.8.49') });
+  assert.equal(cfgRes.status, 200);
+  const cfg = await cfgRes.json();
+  assert.equal(cfg.deviceId, 'iphone');
+  assert.ok(cfg.vapidPublicKey.length >= 80);
+
+  // Subscribe iPhone (live + stale 410) and PC
+  const makeClientKeys = () => {
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.generateKeys();
+    const auth = crypto.randomBytes(16);
+    return { ecdh, auth, keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: auth.toString('base64url') } };
+  };
+  const iphone = makeClientKeys();
+  const pc = makeClientKeys();
+
+  assert.equal((await fetch(`${base}/api/push/subscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    body: JSON.stringify({ subscription: { endpoint: `${pushBase}/push/iphone`, keys: iphone.keys } }),
+  })).status, 200);
+  assert.equal((await fetch(`${base}/api/push/subscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    body: JSON.stringify({ subscription: { endpoint: `${pushBase}/push/gone`, keys: iphone.keys } }),
+  })).status, 200);
+  assert.equal((await fetch(`${base}/api/push/subscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.108.87.46') },
+    body: JSON.stringify({ subscription: { endpoint: `${pushBase}/push/pc`, keys: pc.keys } }),
+  })).status, 200);
+
+  // Mac sends text targeted to iPhone -> only iPhone endpoints receive it, and /push/gone is pruned
+  assert.equal((await fetch(`${base}/api/drop/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
+    body: JSON.stringify({ text: 'Check this link https://example.com', target: 'iphone' }),
+  })).status, 201);
+
+  for (let i = 0; i < 20 && receivedPushes.length < 2; i += 1) {
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  assert.deepEqual(receivedPushes.map((p) => p.url).sort(), ['/push/gone', '/push/iphone']);
+  const iphonePush = receivedPushes.find((p) => p.url === '/push/iphone');
+  assert.equal(iphonePush.headers['content-encoding'], 'aes128gcm');
+  assert.equal(iphonePush.headers.urgency, 'high');
+  assert.match(iphonePush.headers.authorization, /^vapid t=/);
+
+  const decrypted = JSON.parse(decryptWebPushAes128Gcm(iphonePush.body, iphone.ecdh, iphone.auth).toString('utf8'));
+  assert.equal(decrypted.title, 'Drop from MacBook Air');
+  assert.equal(decrypted.body, 'New text');
+  assert.equal(decrypted.url, '/#/drop');
+  assert.equal(decrypted.badge, 1);
+
+  // Stale 410 subscription was automatically pruned
+  const cfgAfter = await (await fetch(`${base}/api/push/config`, { headers: xff('100.98.8.49') })).json();
+  assert.equal(cfgAfter.subscribedCount, 1);
+
+  // iPhone sends file to All -> PC receives it, iPhone (sender) does NOT
+  receivedPushes.length = 0;
+  assert.equal((await fetch(`${base}/api/drop/file`, {
+    method: 'POST',
+    headers: {
+      'X-Fleet-Action': '1',
+      'X-Drop-Name': encodeURIComponent('photo.png'),
+      'X-Drop-Target': 'all',
+      'Content-Type': 'image/png',
+      ...xff('100.98.8.49'),
+    },
+    body: Buffer.from('fake-png-body'),
+  })).status, 201);
+
+  for (let i = 0; i < 20 && receivedPushes.length < 1; i += 1) {
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(receivedPushes.map((p) => p.url), ['/push/pc']);
+  const pcDecrypted = JSON.parse(decryptWebPushAes128Gcm(receivedPushes[0].body, pc.ecdh, pc.auth).toString('utf8'));
+  assert.equal(pcDecrypted.title, 'Drop from iPhone');
+  assert.equal(pcDecrypted.body, 'New image');
+
+  // Test notification endpoint + unsubscribe
+  receivedPushes.length = 0;
+  const testRes = await fetch(`${base}/api/push/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    body: JSON.stringify({ endpoint: `${pushBase}/push/iphone` }),
+  });
+  assert.equal(testRes.status, 200);
+  assert.equal((await testRes.json()).sent, 1);
+  assert.equal(receivedPushes.length, 1);
+
+  const unsubRes = await fetch(`${base}/api/push/unsubscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    body: JSON.stringify({ endpoint: `${pushBase}/push/iphone` }),
+  });
+  assert.equal(unsubRes.status, 200);
+  assert.equal((await unsubRes.json()).subscribedCount, 0);
+});
+
+test('web Drop UI script parses cleanly and stages dropped, pasted, and picked files for confirmation', () => {
+  const htmlText = fs.readFileSync(fileURLToPath(new URL('../hub/public/index.html', import.meta.url)), 'utf8');
+  const scriptMatch = htmlText.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'expected inline <script> in hub/public/index.html');
+  assert.doesNotThrow(() => new Function(scriptMatch[1]));
+
+  const js = scriptMatch[1];
+  assert.match(js, /if \(e\.target\.id === 'dropFileInput'[\s\S]*?stageDropFiles\(files\);/);
+  assert.match(js, /document\.addEventListener\('paste'[\s\S]*?stageDropFiles\(named\);/);
+  assert.match(js, /document\.addEventListener\('drop'[\s\S]*?stageDropFiles\(files\);/);
+  assert.match(js, /'drop-staged-send': \(\) => void sendStagedDrop\(\)/);
+  assert.match(js, /'drop-staged-cancel': \(\) => clearStagedDrop\(\)/);
+  assert.match(js, /'drop-staged-remove': \(id\) => removeStagedDrop\(id\)/);
+  assert.match(js, /data-act="drop-staged-send"/);
+  assert.match(js, /id="dropTargetSelect"/);
+  assert.match(js, /function sortedSentDropItems\(\)/);
+  assert.match(js, /data-key="drop-sec-sent"/);
+  assert.match(js, /data-key="drop-sent-list"/);
+  assert.match(js, /function findDropItem\(id\)/);
+  assert.match(js, /'drop-secret-toggle':/);
+  assert.match(js, /'drop-secret-reveal':/);
+  assert.match(js, /'drop-secret-copy':/);
+  assert.match(js, /function clearAllRevealedSecrets\(\)/);
+  assert.match(js, /function isBrowserWebAuthnContext\(\)/);
+  assert.match(js, /'drop-webauthn-enable':/);
+  assert.match(js, /'drop-webauthn-disable':/);
+
+  // Confirmations, power/timer controls, and Drop devices do not push layout down.
+  assert.doesNotMatch(htmlText, /class="head-confirm"/);
+  assert.doesNotMatch(htmlText, /class="machine-confirm"/);
+  assert.match(js, /function powerControl\(m\)/);
+  assert.match(js, /function timerControl\(m\)/);
+  assert.match(js, /class="pop-menu"/);
+  assert.match(js, /class="pop-panel"/);
+  assert.match(js, /class="confirm-inline"/);
+  assert.match(js, /class="card-foot-confirm"/);
+  assert.match(htmlText, /\.device-panel\s*\{[\s\S]*?position:\s*absolute;/);
+});
+
+function listAllFilesRecursive(dir) {
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listAllFilesRecursive(full));
+    else out.push(full);
+  }
+  return out;
+}
+
+function makeWebAuthnAuthenticatorData({ rpId, flags = 0x05, signCount = 0, credentialIdBuf = null }) {
+  const rpIdHash = crypto.createHash('sha256').update(rpId, 'utf8').digest();
+  const header = Buffer.alloc(37);
+  rpIdHash.copy(header, 0);
+  header.writeUInt8(flags, 32);
+  header.writeUInt32BE(signCount, 33);
+  if (credentialIdBuf) {
+    const aaguid = Buffer.alloc(16, 0);
+    const lenBuf = Buffer.alloc(2);
+    lenBuf.writeUInt16BE(credentialIdBuf.length, 0);
+    return Buffer.concat([header, aaguid, lenBuf, credentialIdBuf]);
+  }
+  return header;
+}
+
+function makeWebAuthnAssertion({ credentialId, privateKey, alg, challenge, origin, rpId, flags = 0x05, signCount = 0, type = 'webauthn.get' }) {
+  const clientDataBuf = Buffer.from(JSON.stringify({ type, challenge, origin }), 'utf8');
+  const authDataBuf = makeWebAuthnAuthenticatorData({ rpId, flags, signCount });
+  const clientDataHash = crypto.createHash('sha256').update(clientDataBuf).digest();
+  const signedData = Buffer.concat([authDataBuf, clientDataHash]);
+  const signature = alg === -257
+    ? crypto.sign('sha256', signedData, { key: privateKey, padding: crypto.constants.RSA_PKCS1_PADDING })
+    : crypto.sign('sha256', signedData, privateKey);
+  return {
+    id: credentialId,
+    clientDataJSON: clientDataBuf.toString('base64url'),
+    authenticatorData: authDataBuf.toString('base64url'),
+    signature: signature.toString('base64url'),
+  };
+}
+
+test('Drop Secret mode enforces memory-only storage, isolation, retry/ack, expiry, restart loss, revoke, and device removal', async (t) => {
+  const dir = tempDir(t);
+  const configPath = path.join(dir, 'config.json');
+  const prefsPath = path.join(dir, 'prefs.json');
+  const dropDir = path.join(dir, 'drop');
+  const tsStatusPath = path.join(dir, 'ts-status.json');
+
+  const receivedPushes = [];
+  const pushServer = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    receivedPushes.push({ url: req.url, body: Buffer.concat(chunks) });
+    res.writeHead(201);
+    res.end();
+  });
+  await new Promise((resolve) => pushServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => pushServer.close());
+  const pushBase = `http://127.0.0.1:${pushServer.address().port}`;
+
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [
+      { id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.67.29.74' },
+      { id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl: 'http://100.108.87.46:8787' },
+    ],
+    drop: {
+      devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.98.8.49' }],
+    },
+  }));
+  fs.writeFileSync(tsStatusPath, JSON.stringify({
+    Self: { HostName: 'MacBook Air', DNSName: 'macbook.tailaab648.ts.net.', TailscaleIPs: ['100.67.29.74'], OS: 'macOS', Online: true },
+    Peer: {
+      p1: { HostName: 'iPhone', DNSName: 'iphone.tailaab648.ts.net.', TailscaleIPs: ['100.98.8.49'], OS: 'iOS', Online: true },
+      p2: { HostName: 'PC', DNSName: 'pc.tailaab648.ts.net.', TailscaleIPs: ['100.108.87.46'], OS: 'Windows', Online: true },
+    },
+  }));
+
+  const spawnHub = async (port, extraEnv = {}) => {
+    const proc = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+      env: {
+        ...process.env,
+        FLEET_CONFIG: configPath,
+        FLEET_PREFS: prefsPath,
+        FLEET_DROP_DIR: dropDir,
+        FLEET_TAILSCALE_STATUS_FILE: tsStatusPath,
+        FLEET_PORT: String(port),
+        FLEET_ALLOW_LOCAL_PUSH: '1',
+        ...extraEnv,
+      },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    await once(proc.stdout, 'data');
+    return proc;
+  };
+
+  const port = await freePort();
+  let hub = await spawnHub(port, { FLEET_MAX_PENDING_SECRETS: '3' });
+  t.after(() => { try { hub.kill(); } catch {} });
+
+  const base = `http://127.0.0.1:${port}`;
+  const xff = (ip) => ({ 'X-Forwarded-For': ip });
+  const headersMac = { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' };
+  const headersIphone = { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') };
+  const headersPc = { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.108.87.46') };
+
+  // Subscribe iPhone to Web Push to verify secret push payload leaks nothing
+  const iphoneEcdh = crypto.createECDH('prime256v1');
+  iphoneEcdh.generateKeys();
+  const iphoneAuth = crypto.randomBytes(16);
+  assert.equal((await fetch(`${base}/api/push/subscribe`, {
+    method: 'POST',
+    headers: headersIphone,
+    body: JSON.stringify({
+      subscription: {
+        endpoint: `${pushBase}/push/iphone`,
+        keys: { p256dh: iphoneEcdh.getPublicKey().toString('base64url'), auth: iphoneAuth.toString('base64url') },
+      },
+    }),
+  })).status, 200);
+
+  // Target validation: all, missing, unknown, self, empty/whitespace, >16KB all rejected
+  for (const badBody of [
+    { text: 'abc', target: 'all', secret: true },
+    { text: 'abc', secret: true },
+    { text: 'abc', target: 'unknown-device', secret: true },
+    { text: 'abc', target: 'mac', secret: true }, // self
+    { text: '   \n\t  ', target: 'iphone', secret: true },
+    { text: '', target: 'iphone', secret: true },
+  ]) {
+    const r = await fetch(`${base}/api/drop/text`, { method: 'POST', headers: headersMac, body: JSON.stringify(badBody) });
+    assert.equal(r.status, 400, `expected 400 for ${JSON.stringify(badBody)}`);
+  }
+  const tooBigRes = await fetch(`${base}/api/drop/text`, {
+    method: 'POST',
+    headers: headersMac,
+    body: JSON.stringify({ text: 'A'.repeat(16 * 1024 + 1), target: 'iphone', secret: true }),
+  });
+  assert.equal(tooBigRes.status, 413);
+
+  // Open SSE stream for iPhone to verify SSE contains no text or size
+  const sseCtrl = new AbortController();
+  const sseRes = await fetch(`${base}/api/drop/events`, { headers: xff('100.98.8.49'), signal: sseCtrl.signal });
+  const sseReader = sseRes.body.getReader();
+  const sseDecoder = new TextDecoder();
+  await sseReader.read(); // initial snapshot
+
+  // Send a secret with leading/trailing spaces and newlines (must be preserved verbatim!)
+  const secretPlaintext = '  s3cr3t-token-XYZ-98765\nsecond line  ';
+  const postRes = await fetch(`${base}/api/drop/text`, {
+    method: 'POST',
+    headers: headersMac,
+    body: JSON.stringify({ text: secretPlaintext, target: 'iphone', secret: true }),
+  });
+  assert.equal(postRes.status, 201);
+  const postRaw = await postRes.text();
+  assert.ok(!postRaw.includes('s3cr3t-token-XYZ-98765'));
+  const { item: secretMeta } = JSON.parse(postRaw);
+  assert.equal(secretMeta.kind, 'secret');
+  assert.equal(secretMeta.text, null);
+  assert.equal(secretMeta.size, null);
+  assert.equal(secretMeta.target, 'iphone');
+  assert.equal(secretMeta.fromDeviceId, 'mac');
+
+  // Verify SSE event has metadata only (no secret text, no size, totalBytes == 0)
+  const { value: sseChunk } = await sseReader.read();
+  const sseText = sseDecoder.decode(sseChunk);
+  sseCtrl.abort();
+  assert.ok(sseText.includes(secretMeta.id));
+  assert.ok(!sseText.includes('s3cr3t-token-XYZ-98765'));
+  const sseDataLine = sseText.split('\n').find((l) => l.startsWith('data: '));
+  const ssePayload = JSON.parse(sseDataLine.slice(6));
+  assert.equal(ssePayload.items[0].text, null);
+  assert.equal(ssePayload.items[0].size, null);
+  assert.equal(ssePayload.stats.totalBytes, 0);
+
+  // Verify push payload says "New secret" and leaks no plaintext or size
+  for (let i = 0; i < 20 && receivedPushes.length < 1; i += 1) {
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  assert.equal(receivedPushes.length, 1);
+  const pushPlain = decryptWebPushAes128Gcm(receivedPushes[0].body, iphoneEcdh, iphoneAuth).toString('utf8');
+  assert.ok(!pushPlain.includes('s3cr3t-token-XYZ-98765'));
+  const pushJson = JSON.parse(pushPlain);
+  assert.equal(pushJson.body, 'New secret');
+  assert.equal(pushJson.kind, 'secret');
+
+  // Verify NO plaintext exists anywhere under dropDir on disk
+  for (const filePath of listAllFilesRecursive(dropDir)) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    assert.ok(!content.includes('s3cr3t-token-XYZ-98765'), `secret leaked into ${filePath}`);
+    assert.ok(!content.includes(secretMeta.id), `secret metadata leaked into ${filePath}`);
+  }
+
+  // Verify GET /api/drop for recipient (iPhone), sender (Mac), and third device (PC)
+  const iphoneListRaw = await (await fetch(`${base}/api/drop`, { headers: xff('100.98.8.49') })).text();
+  assert.ok(!iphoneListRaw.includes('s3cr3t-token-XYZ-98765'));
+  const iphoneList = JSON.parse(iphoneListRaw);
+  assert.equal(iphoneList.items.length, 1);
+  assert.equal(iphoneList.items[0].id, secretMeta.id);
+  assert.equal(iphoneList.items[0].text, null);
+  assert.equal(iphoneList.items[0].size, null);
+  assert.equal(iphoneList.stats.totalBytes, 0);
+
+  const macList = await (await fetch(`${base}/api/drop`)).json();
+  assert.equal(macList.items.length, 0);
+  assert.equal(macList.sent.length, 1);
+  assert.equal(macList.sent[0].id, secretMeta.id);
+  assert.equal(macList.sent[0].text, null);
+  assert.equal(macList.sent[0].size, null);
+  assert.equal(macList.stats.totalBytes, 0);
+
+  const pcList = await (await fetch(`${base}/api/drop`, { headers: xff('100.108.87.46') })).json();
+  assert.equal(pcList.items.length, 0);
+  assert.equal(pcList.sent.length, 0);
+
+  // Extend and Pin return 400 for secrets (for sender and recipient)
+  assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/extend`, { method: 'POST', headers: headersIphone, body: JSON.stringify({ hours: 24 }) })).status, 400);
+  assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/extend`, { method: 'POST', headers: headersMac, body: JSON.stringify({ pinned: true }) })).status, 400);
+  // Third device gets 404 on extend/reveal/ack/delete
+  assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/extend`, { method: 'POST', headers: headersPc, body: JSON.stringify({ hours: 24 }) })).status, 404);
+  assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/reveal`, { method: 'POST', headers: headersPc, body: '{}' })).status, 404);
+  assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/ack`, { method: 'POST', headers: headersPc })).status, 404);
+  // Sender CANNOT reveal or ack their own sent secret
+  assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/reveal`, { method: 'POST', headers: headersMac, body: '{}' })).status, 404);
+  assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/ack`, { method: 'POST', headers: headersMac })).status, 404);
+  // Missing X-Fleet-Action guard -> 403
+  assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/reveal`, { method: 'POST', headers: xff('100.98.8.49'), body: '{}' })).status, 403);
+
+  // Recipient reveal is retryable before ack and preserves exact whitespace + sets Cache-Control: no-store
+  const rev1 = await fetch(`${base}/api/drop/${secretMeta.id}/reveal`, { method: 'POST', headers: headersIphone, body: '{}' });
+  assert.equal(rev1.status, 200);
+  assert.match(rev1.headers.get('cache-control') || '', /no-store/);
+  assert.equal((await rev1.json()).text, secretPlaintext);
+
+  const rev2 = await fetch(`${base}/api/drop/${secretMeta.id}/reveal`, { method: 'POST', headers: headersIphone, body: '{}' });
+  assert.equal(rev2.status, 200);
+  assert.equal((await rev2.json()).text, secretPlaintext);
+
+  // Ack deletes it; subsequent reveal returns 404
+  const ackRes = await fetch(`${base}/api/drop/${secretMeta.id}/ack`, { method: 'POST', headers: headersIphone });
+  assert.equal(ackRes.status, 200);
+  assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/reveal`, { method: 'POST', headers: headersIphone, body: '{}' })).status, 404);
+  assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/ack`, { method: 'POST', headers: headersIphone })).status, 404);
+
+  // Revoke (DELETE) works for sender
+  const { item: revokeItem } = await (await fetch(`${base}/api/drop/text`, {
+    method: 'POST', headers: headersMac, body: JSON.stringify({ text: 'revoke-me', target: 'iphone', secret: true }),
+  })).json();
+  assert.equal((await fetch(`${base}/api/drop/${revokeItem.id}`, { method: 'DELETE', headers: { 'X-Fleet-Action': '1' } })).status, 200);
+  assert.equal((await fetch(`${base}/api/drop/${revokeItem.id}/reveal`, { method: 'POST', headers: headersIphone, body: '{}' })).status, 404);
+
+  // Pending cap (maxPendingSecrets = 3)
+  const capIds = [];
+  for (let i = 0; i < 3; i += 1) {
+    const r = await fetch(`${base}/api/drop/text`, {
+      method: 'POST', headers: headersMac, body: JSON.stringify({ text: `cap-${i}`, target: 'iphone', secret: true }),
+    });
+    assert.equal(r.status, 201);
+    capIds.push((await r.json()).item.id);
+  }
+  const overCap = await fetch(`${base}/api/drop/text`, {
+    method: 'POST', headers: headersMac, body: JSON.stringify({ text: 'cap-overflow', target: 'iphone', secret: true }),
+  });
+  assert.equal(overCap.status, 429);
+  for (const id of capIds) {
+    await fetch(`${base}/api/drop/${id}`, { method: 'DELETE', headers: { 'X-Fleet-Action': '1' } });
+  }
+
+  // Removing a custom device drops its pending secrets
+  const addDevRes = await fetch(`${base}/api/drop/devices`, {
+    method: 'POST', headers: headersMac,
+    body: JSON.stringify({ name: 'Temp Tablet', kind: 'tablet', tailscaleIp: '100.99.88.77' }),
+  });
+  const { device: tempDev } = await addDevRes.json();
+  const { item: devSecret } = await (await fetch(`${base}/api/drop/text`, {
+    method: 'POST', headers: headersMac, body: JSON.stringify({ text: 'for-temp-tablet', target: tempDev.id, secret: true }),
+  })).json();
+  assert.equal((await fetch(`${base}/api/drop/devices/${tempDev.id}`, { method: 'DELETE', headers: { 'X-Fleet-Action': '1' } })).status, 200);
+  // Even if re-created with same id, old secret is gone
+  await fetch(`${base}/api/drop/devices`, {
+    method: 'POST', headers: headersMac,
+    body: JSON.stringify({ id: tempDev.id, name: 'Temp Tablet 2', kind: 'tablet', tailscaleIp: '100.99.88.77' }),
+  });
+  assert.equal((await fetch(`${base}/api/drop/${devSecret.id}/reveal`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.99.88.77') }, body: '{}',
+  })).status, 404);
+
+  // Pointing a device id at another machine drops the secrets waiting for it
+  const { item: rebindSecret } = await (await fetch(`${base}/api/drop/secret`, {
+    method: 'POST', headers: headersMac, body: JSON.stringify({ text: 'for-old-machine', target: tempDev.id }),
+  })).json();
+  assert.equal(rebindSecret.kind, 'secret'); // /secret never stores a normal item, even without the flag
+  assert.equal(rebindSecret.text, null);
+  assert.equal((await fetch(`${base}/api/drop/devices`, {
+    method: 'POST', headers: headersMac,
+    body: JSON.stringify({ id: tempDev.id, name: 'Temp Tablet 2', kind: 'tablet', tailscaleIp: '100.99.88.78' }),
+  })).status, 200);
+  assert.equal((await fetch(`${base}/api/drop/${rebindSecret.id}/reveal`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.99.88.78') }, body: '{}',
+  })).status, 404);
+
+  // Send a regular text AND a secret, then restart Hub -> regular survives, secret is lost!
+  const { item: normalItem } = await (await fetch(`${base}/api/drop/text`, {
+    method: 'POST', headers: headersMac, body: JSON.stringify({ text: 'persisted-normal', target: 'iphone' }),
+  })).json();
+  const { item: restartSecret } = await (await fetch(`${base}/api/drop/text`, {
+    method: 'POST', headers: headersMac, body: JSON.stringify({ text: 'ephemeral-secret', target: 'iphone', secret: true }),
+  })).json();
+
+  hub.kill();
+  await once(hub, 'exit');
+  hub = await spawnHub(port, { FLEET_SECRET_TTL_MS: '180' });
+
+  const afterRestart = await (await fetch(`${base}/api/drop`, { headers: xff('100.98.8.49') })).json();
+  assert.deepEqual(afterRestart.items.map((x) => x.id), [normalItem.id]);
+  assert.equal((await fetch(`${base}/api/drop/${restartSecret.id}/reveal`, { method: 'POST', headers: headersIphone, body: '{}' })).status, 404);
+
+  // Prompt expiry at short TTL (180ms)
+  const { item: expSecret } = await (await fetch(`${base}/api/drop/text`, {
+    method: 'POST', headers: headersMac, body: JSON.stringify({ text: 'short-lived', target: 'iphone', secret: true }),
+  })).json();
+  assert.equal((await fetch(`${base}/api/drop/${expSecret.id}/reveal`, { method: 'POST', headers: headersIphone, body: '{}' })).status, 200);
+  await new Promise((r) => setTimeout(r, 260));
+  assert.equal((await fetch(`${base}/api/drop/${expSecret.id}/reveal`, { method: 'POST', headers: headersIphone, body: '{}' })).status, 404);
+});
+
+test('Drop WebAuthn enforces ES256 and RS256 verification, rejects attacks, and requires assertion to unenroll', async (t) => {
+  // Unit check: resolveWebAuthnOrigin rejects non-loopback forwarded headers, IP hosts, and http
+  assert.equal(resolveWebAuthnOrigin({
+    socket: { remoteAddress: '100.98.8.49' },
+    headers: { 'x-forwarded-host': 'm1pro.tailaab648.ts.net', 'x-forwarded-proto': 'https' },
+  }), null);
+  assert.equal(resolveWebAuthnOrigin({
+    socket: { remoteAddress: '127.0.0.1' },
+    headers: { 'x-forwarded-host': '100.67.29.74', 'x-forwarded-proto': 'https' },
+  }), null);
+  assert.equal(resolveWebAuthnOrigin({
+    socket: { remoteAddress: '127.0.0.1' },
+    headers: { 'x-forwarded-host': 'm1pro.tailaab648.ts.net', 'x-forwarded-proto': 'http' },
+  }), null);
+  assert.deepEqual(resolveWebAuthnOrigin({
+    socket: { remoteAddress: '127.0.0.1' },
+    headers: { 'x-forwarded-host': 'm1pro.tailaab648.ts.net', 'x-forwarded-proto': 'https' },
+  }), { origin: 'https://m1pro.tailaab648.ts.net', rpId: 'm1pro.tailaab648.ts.net' });
+
+  const dir = tempDir(t);
+  const configPath = path.join(dir, 'config.json');
+  const prefsPath = path.join(dir, 'prefs.json');
+  const dropDir = path.join(dir, 'drop');
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [
+      { id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.67.29.74' },
+      { id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl: 'http://100.108.87.46:8787' },
+    ],
+    drop: {
+      devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.98.8.49' }],
+    },
+  }));
+
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: prefsPath, FLEET_DROP_DIR: dropDir, FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  const rpId = 'm1pro.tailaab648.ts.net';
+  const origin = `https://${rpId}`;
+  const proxyHeaders = (ip) => ({
+    'Content-Type': 'application/json',
+    'X-Fleet-Action': '1',
+    'X-Forwarded-For': ip,
+    'X-Forwarded-Host': rpId,
+    'X-Forwarded-Proto': 'https',
+    Origin: origin,
+  });
+  const macHeaders = { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' };
+  const iphoneHttps = proxyHeaders('100.98.8.49');
+  const pcHttps = proxyHeaders('100.108.87.46');
+
+  // Local Hub Mac is NOT allowed to enroll in browser WebAuthn
+  assert.equal((await fetch(`${base}/api/drop/webauthn/register/options`, {
+    method: 'POST', headers: proxyHeaders('100.67.29.74'), body: '{}',
+  })).status, 400);
+  // Plain HTTP (no X-Forwarded-Host) cannot enroll
+  assert.equal((await fetch(`${base}/api/drop/webauthn/register/options`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', 'X-Forwarded-For': '100.98.8.49' }, body: '{}',
+  })).status, 400);
+
+  // 1. Register iPhone with ES256 (P-256)
+  const ecPair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const ecCredIdBuf = crypto.randomBytes(32);
+  const ecCredId = ecCredIdBuf.toString('base64url');
+  const regOptRes = await fetch(`${base}/api/drop/webauthn/register/options`, { method: 'POST', headers: iphoneHttps, body: '{}' });
+  assert.equal(regOptRes.status, 200);
+  const { options: regOpts } = await regOptRes.json();
+  assert.equal(regOpts.rp.id, rpId);
+  assert.equal(regOpts.authenticatorSelection.userVerification, 'required');
+
+  const regVerifyRes = await fetch(`${base}/api/drop/webauthn/register/verify`, {
+    method: 'POST',
+    headers: iphoneHttps,
+    body: JSON.stringify({
+      credential: {
+        id: ecCredId,
+        clientDataJSON: Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: regOpts.challenge, origin })).toString('base64url'),
+        authenticatorData: makeWebAuthnAuthenticatorData({ rpId, flags: 0x45, signCount: 0, credentialIdBuf: ecCredIdBuf }).toString('base64url'),
+        publicKey: ecPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+        publicKeyAlgorithm: -7,
+      },
+    }),
+  });
+  assert.equal(regVerifyRes.status, 200);
+  // A second credential cannot be added without turning the first one off
+  assert.equal((await fetch(`${base}/api/drop/webauthn/register/options`, { method: 'POST', headers: iphoneHttps, body: '{}' })).status, 409);
+
+  // Check webauthn.json permissions (0600) and public-only storage
+  const webauthnPath = path.join(dropDir, 'webauthn.json');
+  assert.equal(fs.statSync(webauthnPath).mode & 0o777, 0o600);
+  const storedText = fs.readFileSync(webauthnPath, 'utf8');
+  assert.ok(!storedText.includes('PRIVATE'));
+
+  // 2. Register PC with RS256 (Windows Hello)
+  const rsaPair = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const rsaCredIdBuf = crypto.randomBytes(32);
+  const rsaCredId = rsaCredIdBuf.toString('base64url');
+  const pcRegOpts = (await (await fetch(`${base}/api/drop/webauthn/register/options`, { method: 'POST', headers: pcHttps, body: '{}' })).json()).options;
+  const pcRegVerify = await fetch(`${base}/api/drop/webauthn/register/verify`, {
+    method: 'POST',
+    headers: pcHttps,
+    body: JSON.stringify({
+      credential: {
+        id: rsaCredId,
+        clientDataJSON: Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: pcRegOpts.challenge, origin })).toString('base64url'),
+        authenticatorData: makeWebAuthnAuthenticatorData({ rpId, flags: 0x45, signCount: 1, credentialIdBuf: rsaCredIdBuf }).toString('base64url'),
+        publicKey: rsaPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+        publicKeyAlgorithm: -257,
+      },
+    }),
+  });
+  assert.equal(pcRegVerify.status, 200);
+
+  // Send two secrets to iPhone and one to PC
+  const { item: secA } = await (await fetch(`${base}/api/drop/text`, {
+    method: 'POST', headers: macHeaders, body: JSON.stringify({ text: 'secret-A-es256', target: 'iphone', secret: true }),
+  })).json();
+  const { item: secB } = await (await fetch(`${base}/api/drop/text`, {
+    method: 'POST', headers: macHeaders, body: JSON.stringify({ text: 'secret-B-es256', target: 'iphone', secret: true }),
+  })).json();
+  const { item: secPc } = await (await fetch(`${base}/api/drop/text`, {
+    method: 'POST', headers: macHeaders, body: JSON.stringify({ text: 'secret-PC-rs256', target: 'pc', secret: true }),
+  })).json();
+
+  // Reveal without assertion fails with 403 WEBAUTHN_REQUIRED
+  const noAssert = await fetch(`${base}/api/drop/${secA.id}/reveal`, { method: 'POST', headers: iphoneHttps, body: '{}' });
+  assert.equal(noAssert.status, 403);
+  assert.equal((await noAssert.json()).code, 'WEBAUTHN_REQUIRED');
+
+  const getChallenge = async (secretId, headers) => {
+    const r = await fetch(`${base}/api/drop/${secretId}/challenge`, { method: 'POST', headers, body: '{}' });
+    assert.equal(r.status, 200);
+    return (await r.json()).options.challenge;
+  };
+
+  // Failure: wrong challenge
+  const wrongChal = makeWebAuthnAssertion({ credentialId: ecCredId, privateKey: ecPair.privateKey, alg: -7, challenge: 'not-a-real-challenge', origin, rpId });
+  assert.equal((await fetch(`${base}/api/drop/${secA.id}/reveal`, { method: 'POST', headers: iphoneHttps, body: JSON.stringify({ assertion: wrongChal }) })).status, 403);
+
+  // Failure: wrong secret id (challenge bound to secA used for secB)
+  const chForA = await getChallenge(secA.id, iphoneHttps);
+  const wrongSecretAssert = makeWebAuthnAssertion({ credentialId: ecCredId, privateKey: ecPair.privateKey, alg: -7, challenge: chForA, origin, rpId });
+  assert.equal((await fetch(`${base}/api/drop/${secB.id}/reveal`, { method: 'POST', headers: iphoneHttps, body: JSON.stringify({ assertion: wrongSecretAssert }) })).status, 403);
+
+  // Failure: wrong origin in clientDataJSON
+  const chOrigin = await getChallenge(secA.id, iphoneHttps);
+  const badOriginAssert = makeWebAuthnAssertion({ credentialId: ecCredId, privateKey: ecPair.privateKey, alg: -7, challenge: chOrigin, origin: 'https://evil.example', rpId });
+  assert.equal((await fetch(`${base}/api/drop/${secA.id}/reveal`, { method: 'POST', headers: iphoneHttps, body: JSON.stringify({ assertion: badOriginAssert }) })).status, 403);
+
+  // Failure: missing UV flag (UP=1, UV=0 -> 0x01)
+  const chNoUv = await getChallenge(secA.id, iphoneHttps);
+  const noUvAssert = makeWebAuthnAssertion({ credentialId: ecCredId, privateKey: ecPair.privateKey, alg: -7, challenge: chNoUv, origin, rpId, flags: 0x01 });
+  assert.equal((await fetch(`${base}/api/drop/${secA.id}/reveal`, { method: 'POST', headers: iphoneHttps, body: JSON.stringify({ assertion: noUvAssert }) })).status, 403);
+
+  // Failure: wrong device credential (PC's credential used by iPhone)
+  const chWrongDev = await getChallenge(secA.id, iphoneHttps);
+  const wrongDevAssert = makeWebAuthnAssertion({ credentialId: rsaCredId, privateKey: rsaPair.privateKey, alg: -257, challenge: chWrongDev, origin, rpId });
+  assert.equal((await fetch(`${base}/api/drop/${secA.id}/reveal`, { method: 'POST', headers: iphoneHttps, body: JSON.stringify({ assertion: wrongDevAssert }) })).status, 403);
+
+  // Failure: PC cannot get challenge for iPhone's secret (404)
+  assert.equal((await fetch(`${base}/api/drop/${secA.id}/challenge`, { method: 'POST', headers: pcHttps, body: '{}' })).status, 404);
+
+  // Success: ES256 reveal + Replay rejected!
+  const chOk = await getChallenge(secA.id, iphoneHttps);
+  const okAssert = makeWebAuthnAssertion({ credentialId: ecCredId, privateKey: ecPair.privateKey, alg: -7, challenge: chOk, origin, rpId });
+  const revOk = await fetch(`${base}/api/drop/${secA.id}/reveal`, { method: 'POST', headers: iphoneHttps, body: JSON.stringify({ assertion: okAssert }) });
+  assert.equal(revOk.status, 200);
+  assert.equal((await revOk.json()).text, 'secret-A-es256');
+  // Replaying the exact same assertion fails (single-use challenge consumed)
+  const replay = await fetch(`${base}/api/drop/${secA.id}/reveal`, { method: 'POST', headers: iphoneHttps, body: JSON.stringify({ assertion: okAssert }) });
+  assert.equal(replay.status, 403);
+
+  // Success: RS256 (Windows Hello) reveal on PC
+  const chPc = await getChallenge(secPc.id, pcHttps);
+  const pcAssert = makeWebAuthnAssertion({ credentialId: rsaCredId, privateKey: rsaPair.privateKey, alg: -257, challenge: chPc, origin, rpId, signCount: 2 });
+  const pcRev = await fetch(`${base}/api/drop/${secPc.id}/reveal`, { method: 'POST', headers: pcHttps, body: JSON.stringify({ assertion: pcAssert }) });
+  assert.equal(pcRev.status, 200);
+  assert.equal((await pcRev.json()).text, 'secret-PC-rs256');
+
+  // Enrollment removal requires a valid WebAuthn assertion
+  assert.equal((await fetch(`${base}/api/drop/webauthn/unenroll/verify`, { method: 'POST', headers: iphoneHttps, body: '{}' })).status, 403);
+  const unenrollOptRes = await fetch(`${base}/api/drop/webauthn/unenroll/options`, { method: 'POST', headers: iphoneHttps, body: '{}' });
+  assert.equal(unenrollOptRes.status, 200);
+  const unenrollChallenge = (await unenrollOptRes.json()).options.challenge;
+  // Invalid (missing UV) unenroll fails and leaves enrollment intact
+  const badUnenroll = makeWebAuthnAssertion({ credentialId: ecCredId, privateKey: ecPair.privateKey, alg: -7, challenge: unenrollChallenge, origin, rpId, flags: 0x01 });
+  assert.equal((await fetch(`${base}/api/drop/webauthn/unenroll/verify`, { method: 'POST', headers: iphoneHttps, body: JSON.stringify({ assertion: badUnenroll }) })).status, 403);
+  assert.equal((await (await fetch(`${base}/api/drop/webauthn/status`, { headers: iphoneHttps })).json()).enrolled, true);
+
+  // Valid unenroll succeeds
+  const unenrollChallenge2 = (await (await fetch(`${base}/api/drop/webauthn/unenroll/options`, { method: 'POST', headers: iphoneHttps, body: '{}' })).json()).options.challenge;
+  const goodUnenroll = makeWebAuthnAssertion({ credentialId: ecCredId, privateKey: ecPair.privateKey, alg: -7, challenge: unenrollChallenge2, origin, rpId });
+  const unenrollOk = await fetch(`${base}/api/drop/webauthn/unenroll/verify`, { method: 'POST', headers: iphoneHttps, body: JSON.stringify({ assertion: goodUnenroll }) });
+  assert.equal(unenrollOk.status, 200);
+  assert.equal((await unenrollOk.json()).enrolled, false);
+
+  // After unenroll, iPhone can reveal secB without WebAuthn
+  const revAfterUnenroll = await fetch(`${base}/api/drop/${secB.id}/reveal`, { method: 'POST', headers: iphoneHttps, body: '{}' });
+  assert.equal(revAfterUnenroll.status, 200);
+  assert.equal((await revAfterUnenroll.json()).text, 'secret-B-es256');
+});
+
+test('service schema enforces guardrails, port uniqueness, and safe URLs', () => {
+  const machines = [{ id: 'mac', type: 'local-mac' }, { id: 'pc', type: 'remote-win' }];
+
+  const valid = validateServiceConfig({
+    id: 'notes-app',
+    name: 'Notes App',
+    machineId: 'mac',
+    icon: 'sparkles',
+    url: 'https://m1pro.tailnet.ts.net:8443',
+    port: 8101,
+    probes: [
+      {
+        type: 'http',
+        url: 'http://127.0.0.1:8101/api/health',
+        extract: [{ path: 'mode', label: 'Mode' }],
+      },
+      { type: 'file', path: '/tmp/notes.db', label: 'Database', showSize: true },
+    ],
+    control: { type: 'launchd', label: 'com.lukasdahlgren.notes', allowRestart: true },
+  }, { machineIds: new Set(['mac', 'pc']) });
+
+  assert.equal(valid.id, 'notes-app');
+  assert.equal(valid.control.confirmStop, true);
+  assert.equal(valid.probes.length, 2);
+
+  // Rejects raw shell fields, unsafe URLs, unknown fields, and bad IDs
+  for (const bad of [
+    { id: 'Bad ID', name: 'X', machineId: 'mac', probe: { type: 'tcp', port: 8000 } },
+    { id: 'x', name: 'X', machineId: 'nope', probe: { type: 'tcp', port: 8000 } },
+    { id: 'x', name: 'X', machineId: 'mac', url: 'file:///etc/passwd', probe: { type: 'tcp', port: 8000 } },
+    { id: 'x', name: 'X', machineId: 'mac', url: 'https://user:pass@example.com', probe: { type: 'tcp', port: 8000 } },
+    { id: 'x', name: 'X', machineId: 'mac', startCmd: 'rm -rf /', probe: { type: 'tcp', port: 8000 } },
+    { id: 'x', name: 'X', machineId: 'mac', control: { type: 'launchd', label: 'com.a', command: 'echo hi' }, probe: { type: 'tcp', port: 8000 } },
+    { id: 'x', name: 'X', machineId: 'mac', probe: { type: 'http', url: 'http://127.0.0.1:8000/h', extract: [{ path: '__proto__.polluted', label: 'Bad' }] } },
+    { id: 'x', name: 'X', machineId: 'mac', probe: { type: 'file', path: 'relative/path.db' } },
+    { id: 'x', name: 'X', machineId: 'mac', unknownKey: 123, probe: { type: 'tcp', port: 8000 } },
+  ]) {
+    assert.throws(() => validateServiceConfig(bad, { machineIds: new Set(['mac', 'pc']) }), undefined, JSON.stringify(bad));
+  }
+
+  // Rejects port collisions on the same machine, allows same port on different machines
+  assert.throws(() => validateServicesConfig([
+    { id: 'svc-a', name: 'A', machineId: 'mac', port: 8100, probe: { type: 'tcp', port: 8100 } },
+    { id: 'svc-b', name: 'B', machineId: 'mac', port: 8100, probe: { type: 'tcp', port: 8100 } },
+  ], { machines }), /Port collision/);
+
+  const multiHost = validateServicesConfig([
+    { id: 'svc-a', name: 'A', machineId: 'mac', port: 8100, probe: { type: 'tcp', port: 8100 } },
+    { id: 'svc-b', name: 'B', machineId: 'pc', port: 8100, probe: { type: 'tcp', port: 8100 } },
+  ], { machines });
+  assert.equal(multiHost.services.length, 2);
+
+  // Output sanitizer strips bad URLs and unknown row kinds
+  const sanitized = sanitizeServiceOutput({
+    id: 'x',
+    name: 'X',
+    machineId: 'mac',
+    url: 'javascript:alert(1)',
+    sections: [
+      {
+        id: 's1',
+        title: 'Details',
+        rows: [
+          { kind: 'kv', label: 'Version', value: '1.2.3' },
+          { kind: 'raw_html', label: 'Evil', value: '<script>' },
+          { kind: 'action', label: 'Bad link', buttonLabel: 'Open', url: 'file:///etc/hosts' },
+        ],
+      },
+    ],
+  });
+  assert.equal(sanitized.url, null);
+  assert.equal(sanitized.sections[0].rows.length, 1);
+  assert.equal(sanitized.sections[0].rows[0].label, 'Version');
+});
+
+test('declarative service probes compute running, degraded, extracted details, and safe controls', async (t) => {
+  const dir = tempDir(t);
+  const dbPath = path.join(dir, 'app.db');
+  fs.writeFileSync(dbPath, 'sqlite-bytes-here');
+
+  let healthStatus = 200;
+  let healthBody = { ok: true, mode: 'live', queue: { active: 2 } };
+  const srv = http.createServer((req, res) => {
+    res.writeHead(healthStatus, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(healthBody));
+  });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => srv.close());
+  const port = srv.address().port;
+
+  const spec = validateServiceConfig({
+    id: 'demo-svc',
+    name: 'Demo Service',
+    machineId: 'mac',
+    url: `http://127.0.0.1:${port}`,
+    port,
+    probes: [
+      {
+        type: 'http',
+        label: 'API health',
+        url: `http://127.0.0.1:${port}/health`,
+        extract: [
+          { path: 'mode', label: 'Mode', section: 'Runtime' },
+          { path: 'queue.active', label: 'Active jobs', section: 'Runtime' },
+        ],
+      },
+      { type: 'process', name: 'demo-daemon', label: 'Process' },
+      { type: 'file', path: dbPath, label: 'Database', showSize: true, showMtime: true },
+    ],
+    control: { type: 'launchd', label: 'com.example.demo', allowRestart: true },
+  }, { machineIds: new Set(['mac']) });
+
+  // All checks pass -> Running + extracted sections + Stop/Restart actions
+  const runningOut = await evaluateDeclarativeService(spec, {
+    machine: { id: 'mac', name: 'M1 Pro', kind: 'mac', online: true, processes: [{ name: 'demo-daemon', pct: 0.4 }] },
+  });
+  assert.equal(runningOut.running, true);
+  assert.equal(runningOut.degraded, false);
+  assert.equal(runningOut.statusText, 'Running');
+  assert.equal(runningOut.startAction, null);
+  assert.equal(runningOut.stopAction.action, 'service:demo-svc:stop');
+  assert.equal(runningOut.stopAction.confirm, true);
+  assert.equal(runningOut.actions[0].action, 'service:demo-svc:restart');
+  const runtimeSec = runningOut.sections.find((s) => s.title === 'Runtime');
+  assert.ok(runtimeSec);
+  assert.deepEqual(runtimeSec.rows.map((r) => [r.label, r.value]), [['Mode', 'live'], ['Active jobs', '2']]);
+  const detailsSec = runningOut.sections.find((s) => s.title === 'Details');
+  assert.ok(detailsSec.rows.some((r) => r.label === 'Database size'));
+
+  // HTTP fails while process & file still exist -> Degraded
+  healthStatus = 503;
+  const degradedOut = await evaluateDeclarativeService(spec, {
+    machine: { id: 'mac', name: 'M1 Pro', kind: 'mac', online: true, processes: [{ name: 'demo-daemon', pct: 0.1 }] },
+  });
+  assert.equal(degradedOut.running, false);
+  assert.equal(degradedOut.degraded, true);
+  assert.equal(degradedOut.statusText, 'Degraded');
+  assert.equal(degradedOut.startAction.action, 'service:demo-svc:start');
+  assert.equal(degradedOut.stopAction.action, 'service:demo-svc:stop');
+
+  // Whitelisted control runner calls launchctl with fixed argument array (no shell)
+  const calls = [];
+  const ctrlRes = await runControl(spec.control, 'restart', {
+    run: async (cmd, args) => {
+      calls.push([cmd, args]);
+      return { ok: true, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(ctrlRes.ok, true);
+  assert.equal(calls[0][0], 'launchctl');
+  assert.equal(calls[0][1][0], 'kickstart');
+  assert.equal(calls[0][1][1], '-k');
+});
+
+test('auto-shutdown respects generic blocksAutoShutdown services', () => {
+  const t0 = 1_700_000_000_000;
+  const idleRule = validateAutoShutdownInput({ mode: 'idle', minutes: 30 }, t0);
+  const idlePc = { id: 'pc', online: true, sys: { locked: true, cpuPct: 2 }, gpu: { utilPct: 1, encPct: 0 }, lumex: { browserReady: false } };
+
+  const blocked = evaluateAutoShutdown(idleRule, idlePc, t0, [
+    { id: 'render-worker', machineId: 'pc', name: 'Blender Render', blocksAutoShutdown: true, active: true, activeReason: 'Rendering' },
+  ]);
+  assert.equal(blocked.view.pausedReason, 'Rendering');
+  assert.equal(blocked.shouldShutdown, false);
+});
+
+test('Hub serves declarative services + Lumex sections and validates via scripts/validate-service.mjs', async (t) => {
+  const dir = tempDir(t);
+  const svcServer = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ status: 'ok', version: '2.4.0' }));
+  });
+  await new Promise((resolve) => svcServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => svcServer.close());
+  const svcPort = svcServer.address().port;
+
+  const agent = http.createServer((req, res) => {
+    res.end(JSON.stringify({
+      agentVersion: 3,
+      mode: 'Normal',
+      sys: { cpuPct: 4, topProcs: [], processes: [] },
+      lumex: { appRunning: true, caddyRunning: true, gatewayRunning: true, browserListening: true, browserReady: true },
+    }));
+  });
+  await new Promise((resolve) => agent.listen(0, '127.0.0.1', resolve));
+  t.after(() => agent.close());
+
+  const configPath = path.join(dir, 'config.json');
+  const prefsPath = path.join(dir, 'prefs.json');
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [
+      { id: 'mac', type: 'local-mac', name: 'Test Mac' },
+      { id: 'pc', type: 'remote-win', name: 'Test PC', agentUrl: `http://127.0.0.1:${agent.address().port}`, lumexUrl: 'https://lumex.example.com' },
+    ],
+    services: [
+      {
+        id: 'sample-api',
+        name: 'Sample API',
+        machineId: 'mac',
+        icon: 'globe',
+        url: `http://127.0.0.1:${svcPort}`,
+        port: svcPort,
+        probes: [
+          {
+            type: 'http',
+            label: 'Health endpoint',
+            url: `http://127.0.0.1:${svcPort}/health`,
+            extract: [{ path: 'version', label: 'Version', section: 'Info' }],
+          },
+        ],
+      },
+    ],
+  }));
+
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: prefsPath, FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const data = await (await fetch(`http://127.0.0.1:${port}/api/fleet?fresh=1`)).json();
+  const lumex = data.fleetServices.find((s) => s.id === 'pc:lumex-browser');
+  const sample = data.fleetServices.find((s) => s.id === 'sample-api');
+
+  assert.ok(lumex);
+  assert.equal(lumex.running, true);
+  assert.ok(lumex.sections.some((s) => s.title === 'Browser sharing'));
+  assert.ok(lumex.sections.some((s) => s.title === 'Stream'));
+
+  assert.ok(sample);
+  assert.equal(sample.running, true);
+  assert.equal(sample.stopAction, null); // read-only by default
+  assert.equal(sample.sections.find((s) => s.title === 'Info')?.rows[0]?.value, '2.4.0');
+
+  // Read-only service rejects control action cleanly with 400
+  const roRes = await fetch(`http://127.0.0.1:${port}/api/services/sample-api/action`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
+    body: JSON.stringify({ action: 'stop' }),
+  });
+  assert.equal(roRes.status, 400);
+
+  // Guardrail CLI validates both the test config and TEMPLATE.service.json
+  const validateScript = fileURLToPath(new URL('../scripts/validate-service.mjs', import.meta.url));
+  const templatePath = fileURLToPath(new URL('../services/TEMPLATE.service.json', import.meta.url));
+  const runCli = (args) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [validateScript, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { out += d; });
+    child.on('close', (code) => resolve({ code, out }));
+  });
+
+  const cli1 = await runCli(['--config', configPath, '--probe']);
+  assert.equal(cli1.code, 0, cli1.out);
+  assert.match(cli1.out, /sample-api/);
+
+  const cli2 = await runCli(['--config', configPath, '--file', templatePath]);
+  assert.equal(cli2.code, 0, cli2.out);
+});
+
+test('app shortcuts: bundle names, Mac app scan and live state', async (t) => {
+  assert.equal(bundleOf('/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari'), 'Safari.app');
+  assert.equal(bundleOf('/usr/sbin/cfprefsd'), null);
+
+  const dir = tempDir(t);
+  fs.mkdirSync(path.join(dir, 'Zed.app/Contents'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'Suite/Alpha.app'), { recursive: true });
+  assert.deepEqual((await listMacApps([dir, path.join(dir, 'missing')])).map((a) => [a.name, a.process]), [['Alpha', 'Alpha.app'], ['Zed', 'Zed.app']]);
+
+  const saved = [{ id: '/x', name: 'Steam', process: 'steam' }];
+  const running = (live) => resolveApps(saved, live)[0].running;
+  assert.equal(running({ online: true, processes: [{ name: 'Steam.exe', pct: 0 }] }), true);
+  assert.equal(running({ online: true, processes: [{ name: 'other', pct: 0 }] }), false);
+  assert.equal(running({ online: true, processes: null }), null);
+  assert.equal(running({ online: false, processes: [] }), null);
+});
+
+test('app shortcuts: Tailscale on Windows counts as running from its service, without the tray app', () => {
+  const saved = [{ id: 'ts', name: 'Tailscale', process: 'tailscale-ipn' }];
+  const running = (...names) => resolveApps(saved, { online: true, processes: names.map((name) => ({ name, pct: 0 })) })[0].running;
+  assert.equal(running('tailscaled'), true);
+  assert.equal(running('tailscale-ipn'), true);
+  assert.equal(running('rex-net-tailscale'), false);
+});
+
+test('app shortcuts: opens and quits a real, windowless Mac app', { skip: process.platform !== 'darwin' }, async (t) => {
+  const bundle = path.join(tempDir(t), 'FleetTestApp.app');
+  fs.mkdirSync(path.join(bundle, 'Contents/MacOS'), { recursive: true });
+  fs.writeFileSync(path.join(bundle, 'Contents/Info.plist'), `<?xml version="1.0"?><plist version="1.0"><dict>
+    <key>CFBundleExecutable</key><string>FleetTestApp</string><key>CFBundleIdentifier</key><string>test.fleet.app</string>
+    <key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`);
+  const source = path.join(bundle, 'main.swift');
+  fs.writeFileSync(source, 'import AppKit\nNSApplication.shared.run()\n');
+  const build = spawn('swiftc', [source, '-o', path.join(bundle, 'Contents/MacOS/FleetTestApp')], { stdio: 'ignore' });
+  const [code] = await once(build, 'exit').catch(() => [1]);
+  if (code !== 0) return t.skip('swiftc is not available');
+
+  const app = { id: bundle, name: 'FleetTestApp', process: 'FleetTestApp.app' };
+  const isRunning = async () => (await collectMacStatus({ id: 'mac' })).runningApps.includes(app.process);
+  assert.equal((await closeMacApp(app)).message, "FleetTestApp isn't running.");
+  await openMacApp(app);
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.equal(await isRunning(), true);
+  assert.equal((await closeMacApp(app)).message, 'Closed FleetTestApp.');
+  assert.equal(await isRunning(), false);
+});
+
+test('Hub API only opens and closes apps that were added from the PC\'s own list', async (t) => {
+  const dir = tempDir(t);
+  const steam = { id: 'C:\\Menu\\Steam.lnk', name: 'Steam', process: 'steam' };
+  const received = [];
+  let hasApps = true;
+  const agent = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const c of req) raw += c;
+    if (req.url.startsWith('/api/status')) {
+      return res.end(JSON.stringify({ agentVersion: 4, mode: 'Normal', sys: { cpuPct: 3, topProcs: [], processes: [{ name: 'steam', pct: 0 }] } }));
+    }
+    if (req.url === '/api/apps' && hasApps) {
+      if (req.method === 'GET') return res.end(JSON.stringify({ apps: [steam] }));
+      received.push(JSON.parse(raw));
+      return res.end(JSON.stringify({ ok: true, message: 'Done.' }));
+    }
+    res.writeHead(404);
+    res.end('Not found');
+  });
+  await new Promise((resolve) => agent.listen(0, '127.0.0.1', resolve));
+  t.after(() => agent.close());
+  const configPath = path.join(dir, 'config.json');
+  const prefsPath = path.join(dir, 'prefs.json');
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [{ id: 'pc', type: 'remote-win', name: 'PC', agentUrl: `http://127.0.0.1:${agent.address().port}` }],
+  }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: prefsPath, FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  const act = (action, app, headers = { 'X-Fleet-Action': '1' }) =>
+    fetch(`${base}/api/machines/pc/action`, { method: 'POST', headers, body: JSON.stringify({ action, app }) });
+  const apps = async () => (await (await fetch(`${base}/api/fleet?fresh=1`)).json()).machines[0].apps;
+
+  assert.deepEqual(await (await fetch(`${base}/api/machines/pc/apps`)).json(), { apps: [{ id: steam.id, name: 'Steam' }] });
+  assert.equal((await act('app-add', steam.id, {})).status, 403);
+  assert.equal((await act('app-add', 'C:\\evil.exe')).status, 404);
+  assert.equal((await act('app-open', steam.id)).status, 404); // installed, but not added
+  assert.deepEqual(received, []);
+
+  assert.equal((await act('app-add', steam.id)).status, 200);
+  assert.deepEqual(await apps(), [{ id: steam.id, name: 'Steam', running: true }]);
+  assert.deepEqual(createPrefsStore(prefsPath, ['pc']).get().apps, { pc: [steam] });
+  assert.equal((await act('app-open', steam.id)).status, 200);
+  assert.equal((await act('app-close', steam.id)).status, 200);
+  assert.deepEqual(received, [{ action: 'open', id: steam.id }, { action: 'close', id: steam.id }]);
+
+  assert.equal((await act('app-remove', steam.id)).status, 200);
+  assert.deepEqual(await apps(), []);
+
+  hasApps = false; // agent older than v4
+  const old = await fetch(`${base}/api/machines/pc/apps`);
+  assert.equal(old.status, 502);
+  assert.match((await old.json()).error, /Update the agent/);
+});

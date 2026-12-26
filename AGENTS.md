@@ -1,0 +1,40 @@
+# Fleet Dashboard
+
+Home-lab dashboard for a Mac and a Windows PC: a Node.js Hub with a PWA, a Windows agent, and a native macOS app. See `README.md` for features and setup.
+
+## Parts
+
+- `hub/`: the Hub, port 8788, run by launchd as `com.lukasdahlgren.fleet-dashboard`. The web UI is `hub/public/index.html`.
+- `hub/services/`: generic service schema, probe/control drivers, registry, and adapters (see `docs/SERVICE_ONBOARDING.md`).
+- `services/`: baseline service manifest (`TEMPLATE.service.json`) and adapter (`ADAPTER_TEMPLATE.mjs`) templates.
+- `macos-app/`: `Fleet.app`, Swift 6 built with `swiftc` (no Xcode project). It talks to the Hub over HTTP.
+- `agent-win/`: the PC agent, port 8787. It runs from `C:\Users\lukas\Scripts\pc-dashboard` on the PC, so edits here do nothing until copied there.
+- `tests/`: Hub tests. They start their own Hub on a free port.
+
+## Commands
+
+```bash
+build-fleet         # build, install and restart Fleet.app
+build-fleet --hub   # same, and restart the Hub
+node --test tests/fleet.test.mjs
+node scripts/validate-service.mjs --probe
+```
+
+| Changed | To see it live |
+| --- | --- |
+| `macos-app/` | `build-fleet` |
+| `hub/*.mjs` or `config.json` | `build-fleet --hub` |
+| `hub/public/` | Reload the page |
+
+`build-fleet` replaces and restarts the running app, so agents should only run it when asked. To check a Swift change without touching the installed app:
+
+```bash
+./macos-app/build.sh && macos-app/build/Fleet.app/Contents/MacOS/Fleet --self-test
+```
+
+## Rules
+
+- No npm dependencies. Use Node built-ins only.
+- The Hub binds to `127.0.0.1` and the Tailscale IP only. Never bind it to `0.0.0.0`.
+- `config.json`, `prefs.json` and `data/` are gitignored local state. Put new config keys in `config.example.json` too.
+- To onboard a new service, follow `docs/SERVICE_ONBOARDING.md` (inspect the service, ask the user what details/controls they want, stay inside the manifest/adapter guardrails, and validate with `scripts/validate-service.mjs`).

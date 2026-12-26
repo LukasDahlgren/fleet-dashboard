@@ -1,0 +1,20 @@
+{
+  "id": "my-service",
+  "name": "My Service",
+  "machineId": "mac",
+  "icon": "server",
+  "description": "Short one-line summary shown on the service page",
+  "url": "https://m1pro.tailnet.ts.net:8443",
+  "port": 8100,
+  "probes": [
+    {
+      "type": "http",
+      "label": "Health",
+      "url": "http://127.0.0.1:8100/health",
+      "expectStatus": 200,
+      "timeoutMs": 1500
+    }
+  ],
+  "control": null,
+  "blocksAutoShutdown": false
+}

@@ -1,0 +1,56 @@
+{
+  "ts": "2026-12-26T14:40:24.961Z",
+  "hubName": "Home Fleet",
+  "summary": {
+    "onlineCount": 1,
+    "totalCount": 2,
+    "totalWallW": 14
+  },
+  "fleetServices": [
+    {
+      "id": "pc:lumex-browser",
+      "name": "Lumex",
+      "icon": "lumex",
+      "machineId": "pc",
+      "machineName": "Windows PC",
+      "running": false,
+      "streaming": false,
+      "degraded": false,
+      "available": true,
+      "statusText": "Offline",
+      "transition": null,
+      "lastStreamAt": null,
+      "url": "https://lumex.example.com",
+      "busy": false,
+      "startAction": {
+        "action": "lumex-wake-start",
+        "label": "Wake & Start"
+      },
+      "stopAction": null
+    }
+  ],
+  "machines": [
+    {
+      "id": "mac",
+      "kind": "mac",
+      "name": "MacBook Air",
+      "online": true,
+      "cpuPct": 39,
+      "ramUsedGb": 10.8,
+      "ramTotalGb": 16,
+      "diskFreeGb": 66.5,
+      "diskTotalGb": 245,
+      "keepAwake": false,
+      "sshReachable": false
+    },
+    {
+      "id": "pc",
+      "kind": "windows",
+      "name": "Windows PC",
+      "online": false,
+      "sshReachable": false,
+      "lumexUrl": "https://lumex.example.com",
+      "mode": "Offline"
+    }
+  ]
+}

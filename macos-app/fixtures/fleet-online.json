@@ -1,0 +1,72 @@
+{
+  "ts": "2026-12-26T14:40:24.961Z",
+  "hubName": "Home Fleet",
+  "summary": {
+    "onlineCount": 2,
+    "totalCount": 2,
+    "totalWallW": 74
+  },
+  "fleetServices": [
+    {
+      "id": "pc:lumex-browser",
+      "name": "Lumex",
+      "icon": "lumex",
+      "machineId": "pc",
+      "machineName": "Windows PC",
+      "running": true,
+      "streaming": false,
+      "degraded": false,
+      "available": true,
+      "statusText": "Browser on",
+      "transition": null,
+      "lastStreamAt": "2026-12-26T14:29:31.793Z",
+      "url": "https://lumex.example.com",
+      "busy": false,
+      "startAction": null,
+      "stopAction": {
+        "action": "lumex-stop",
+        "label": "Quit",
+        "confirm": true
+      }
+    }
+  ],
+  "machines": [
+    {
+      "id": "mac",
+      "kind": "mac",
+      "name": "MacBook Air",
+      "online": true,
+      "cpuPct": 39,
+      "ramUsedGb": 10.8,
+      "ramTotalGb": 16,
+      "diskFreeGb": 66.5,
+      "diskTotalGb": 245,
+      "keepAwake": false,
+      "sshReachable": false
+    },
+    {
+      "id": "pc",
+      "kind": "windows",
+      "name": "Windows PC",
+      "online": true,
+      "lumexUrl": "https://lumex.example.com",
+      "mode": "RemoteLow",
+      "modeBusy": false,
+      "modeTarget": null,
+      "lumexBusy": false,
+      "lumexTransition": null,
+      "gpu": {
+        "utilPct": 0,
+        "encPct": 0
+      },
+      "sys": {
+        "cpuPct": 1,
+        "ramUsedGb": 9.6,
+        "ramTotalGb": 31.9,
+        "diskFreeGb": 157,
+        "diskTotalGb": 465
+      },
+      "sshReachable": true
+    }
+  ]
+}

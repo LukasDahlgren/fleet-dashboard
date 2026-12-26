@@ -1,0 +1,74 @@
+# Home Fleet Dashboard (v1)
+
+Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Mac (testing on MacBook Air now, ready to move straight onto the M1 Pro).
+
+## Layout
+
+- `hub/` — Always-on macOS hub & PWA UI (binds strictly to `127.0.0.1` + Tailscale IPv4, port `8788`)
+  - `hub/mac-metrics.mjs` — Apple Silicon CPU, load, memory pressure, swap, APFS SSD free, battery/AC state, thermal state, net RX/TX, Keep Awake (`caffeinate`)
+  - `hub/wol.mjs` — Pure Node.js UDP Wake-on-LAN magic packet broadcaster (no `wakeonlan` binary needed)
+  - `hub/processes.mjs` — Process aggregation and pinned-process matching (whole name, ignoring case and `.exe`)
+  - `hub/apps.mjs` — App shortcuts on the machine pages: lists installed Mac apps, opens and quits them. Only apps from a machine's own list can be added or opened
+  - `hub/prefs.mjs` — App shortcuts and pinned processes per machine, saved to the gitignored `prefs.json` so every browser shares them
+  - `hub/services/` — Guardrailed service registry, declarative probe/control drivers (`http`, `tcp`, `process`, `launchd`, `docker`, `file`), and pluggable adapters (e.g. `adapters/lumex.mjs`)
+  - `hub/public/` — The PWA in one static file, styled after Lumex (`design.md` in the Lumex repo): Overview plus a page per machine and per service
+- `services/` & `docs/SERVICE_ONBOARDING.md` — Baseline service templates, onboarding guide, and `scripts/validate-service.mjs` guardrail validator
+- `agent-win/` — Drop-in upgraded Windows PC agent (`C:\Users\lukas\Scripts\pc-dashboard`) supporting:
+  - `Remote -Low`, `Remote -High`, and `Normal` modes (`energy-mode.ps1`)
+  - Lumex Browser Access status (`LumexWebShareCaddy`, `LumexWebShareGateway`, `:47102`) + start/stop controls
+  - Confirmed PC Shutdown (`shutdown /s /t 5`)
+  - App shortcuts (agent v4): lists Start menu desktop apps (`apps.ps1`), opens them, and closes their windows politely
+  - Every running process with its CPU share (agent v3), so pinned processes resolve to running or stopped
+  - Background status cache so `/api/status` responds immediately
+- `macos-app/` — `Fleet.app`, the unified native macOS desktop app (Lumex-style main window + menu bar popover + `⌘Ö` Drop)
+- `scripts/install-mac-launchd.sh` — Install/uninstall the hub as a macOS `LaunchAgent` on the M1 Pro
+- `scripts/install-fleet-launchd.sh` — Install/uninstall `Fleet.app` as a macOS login item (starts in menu bar on login)
+
+## Run locally on Mac
+
+```bash
+node hub/server.mjs
+```
+
+- Local browser: `http://127.0.0.1:8788`
+- Over Tailscale (phone / other devices): `http://<mac-tailscale-ip>:8788`
+
+## macOS app (`Fleet.app`)
+
+Unified native macOS app combining the full Lumex-style desktop window (Dock, Spotlight, dark under-window vibrancy, traffic lights, keyboard shortcuts) with the menu bar popover, drag-and-drop Drop tray, and global `⌘Ö` Drop shortcut. Needs only the Xcode Command Line Tools.
+
+```bash
+./macos-app/build.sh            # builds macos-app/build/Fleet.app
+./macos-app/build.sh --install  # also copies it to /Applications/Fleet.app
+open /Applications/Fleet.app
+```
+
+To build, install and restart in one go, run `build-fleet` from any folder. Add `--hub` to restart the Hub too, needed after changes to `hub/*.mjs`. It is `scripts/build-fleet.sh`; on a new Mac, link it once from the repo root with `ln -s "$PWD/scripts/build-fleet.sh" ~/.local/bin/build-fleet`.
+
+- Closing the main window (`⌘W`) keeps `Fleet.app` running in the menu bar and Dock; clicking the Dock icon or **Open Fleet** in the menu bar reopens the window.
+- Pass `--background` (used by `./scripts/install-fleet-launchd.sh --install`) to start silently in the menu bar at login.
+- Uses `http://127.0.0.1:8788` until changed via Settings (`⌘,` or the gear icon in the popover), e.g. to `http://m1pro:8788`.
+- Menu bar polls every 3 s while open and every 30 s while closed.
+- Headless checks (read-only, no windows), with an optional Hub address: `macos-app/build/Fleet.app/Contents/MacOS/Fleet --self-test [address]`. `--render <folder>` draws the popover and offline fallback states to PNGs.
+
+## Move to the M1 Pro later
+
+1. Copy/clone this repo to `~/code/fleet-dashboard` on the M1 Pro.
+2. Copy `config.example.json` → `config.json` (set `mac.name` to `"M1 Pro"`, verify PC `agentUrl` and `macAddress`).
+3. Run `./scripts/install-mac-launchd.sh --install`.
+4. *(Optional)* Expose clean HTTPS over your tailnet only: `tailscale serve --bg http://127.0.0.1:8788`.
+
+## Drop Secret mode
+
+Drop includes a **Secret** toggle for sending one-off passwords or tokens (text only, up to 16 KB) to a single registered device:
+
+- **Memory-only on the Hub**: secret text lives only in Hub process memory for 10 minutes, never in `data/drop/items.json`, logs, or push payloads (`New secret` only). Restarting the Hub clears pending secrets.
+- **One-time reveal**: the sender can see metadata in Sent and revoke it, but cannot read it back. The recipient reveals the secret (masked by default, auto-hides after 30 s, tab hide, or navigation) and acknowledges receipt so the Hub deletes it. Secrets cannot be pinned or extended.
+- **Per-device biometrics**:
+  - **macOS (`Fleet.app`)**: *Require Touch ID to reveal secrets* is on by default (with Mac password fallback) and covers both the popover and main window. Copying a secret marks the pasteboard as concealed, transient, and host-local (off Universal Clipboard), and clears it after 60 s or on quit if unchanged.
+  - **Browsers**: the page asks you to set up biometric unlock before opening the first secret, wherever the browser supports it; after that the Hub enforces it. Over plain HTTP, or without a platform authenticator, secrets open without it until then. Uses a WebAuthn platform authenticator (Face ID, Touch ID, Windows Hello; ES256 & RS256) when opened over HTTPS on a Tailscale DNS hostname (e.g. `https://<name>.ts.net`). Public credentials are stored in `data/drop/webauthn.json` (`0600`). Removing enrollment requires a successful WebAuthn assertion.
+  - **Manual WebAuthn recovery**: if a device loses its authenticator, delete `data/drop/webauthn.json` on the Hub Mac (or remove that device's entry) and restart the Hub.
+- **Honest limits**:
+  - Not end-to-end encrypted: the Hub holds the plaintext in memory until it is revealed/acknowledged or expires.
+  - Any program running on the Hub Mac can impersonate a device through loopback (`127.0.0.1`).
+  - Browsers use the ordinary clipboard and cannot clear copied secrets automatically. On iPhone, Drop shows a **Clear clipboard** button after you copy one.

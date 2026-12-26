@@ -1,0 +1,771 @@
+import SwiftUI
+
+enum Fixture {
+    static func load(_ name: String) throws -> FleetSnapshot {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "json") else {
+            throw HubError(message: "Missing fixture \(name).json. Run the binary inside Fleet.app.")
+        }
+        return try JSONDecoder().decode(FleetSnapshot.self, from: Data(contentsOf: url))
+    }
+}
+
+/// `Fleet --self-test [hub address]`: checks decoding, state logic and request building without
+/// any UI. Only ever sends GET requests.
+@MainActor
+enum SelfTest {
+    private static var failures = 0
+
+    static func run(hub: URL) async -> Bool {
+        do {
+            try online()
+            try offline()
+            try transitions()
+            try dropIdentity()
+            dropComposer()
+            try dropNotifications()
+            try dropPayloads()
+            try await dropSecretsAndSecurity()
+            try requests()
+            addresses()
+            mainWindowAndRouting()
+            try await live(hub)
+        } catch {
+            check("\(error)", false)
+        }
+        print(failures == 0 ? "All checks passed" : "\(failures) failed")
+        return failures == 0
+    }
+
+    private static func check(_ name: String, _ passed: Bool) {
+        print("\(passed ? "ok  " : "FAIL") \(name)")
+        if !passed { failures += 1 }
+    }
+
+    private static func online() throws {
+        let store = FleetStore(defaults: nil)
+        check("starts as Connecting", store.connectionBadge == "Connecting…")
+        let fleet = try Fixture.load("fleet-online")
+        store.apply(.success(fleet))
+        check("online: clean title", store.title == "Home Fleet" && store.connectionBadge == nil)
+        let mac = fleet.machines[0], pc = fleet.machines[1]
+        check("online: Mac metrics", mac.cpuText == "39%" && mac.ramText == "10.8/16 GB" && mac.keepAwake == false)
+        check("online: PC metrics", pc.cpuText == "1%" && pc.gpuText == "0%" && pc.ramText == "9.6/31.9 GB")
+        check("online: PC mode", pc.energyMode == .low)
+        check("online: SSH tag only where reachable", !mac.showsSSHTag && pc.showsSSHTag)
+        check("online: no disk warning", mac.diskWarning == nil && pc.diskWarning == nil)
+        let lumex = fleet.services.first { $0.id == "pc:lumex-browser" }
+        check("online: Lumex icon and actions",
+              lumex?.icon == "lumex" && lumex?.openURL != nil && lumex?.stopAction?.action == "lumex-stop" && lumex?.startAction == nil)
+        check("online: only Lumex in services", fleet.services.map(\.displayName) == ["Lumex"] && lumex?.statusLine == "Browser on · Windows PC")
+        check("online: Lumex icon bundled", Bundle.main.url(forResource: "lumex-icon", withExtension: "png") != nil)
+
+        var full = pc
+        full.sys?.diskFreeGb = 40
+        check("disk warning under 10%", full.diskWarning == DiskWarning(text: "Low disk: 40 GB free", critical: false))
+        full.sys?.diskFreeGb = 10
+        check("disk critical under 5%", full.diskWarning?.critical == true)
+
+        store.apply(.failure(HubError(message: "down")))
+        check("unreachable: badge + last state kept", store.connectionBadge == "Offline" && store.snapshot == fleet)
+        store.apply(.success(fleet))
+        check("recovers", store.connectionBadge == nil)
+    }
+
+    private static func offline() throws {
+        let store = FleetStore(defaults: nil)
+        let fleet = try Fixture.load("fleet-pc-offline")
+        store.apply(.success(fleet))
+        check("offline: clean title", store.title == "Home Fleet" && store.connectionBadge == nil)
+        let pc = fleet.machines[1]
+        check("offline: PC state", !pc.isOnline && pc.energyMode == nil)
+        var agentDown = pc
+        agentDown.sshReachable = true
+        check("offline: says when SSH still answers",
+              pc.offlineText == "Offline" && agentDown.offlineText == "Offline · SSH reachable" && !agentDown.showsSSHTag)
+        check("offline: missing metrics are dashes", pc.cpuText == "–" && pc.gpuText == "–" && pc.ramText == "–")
+        let lumex = fleet.services.first { $0.id == "pc:lumex-browser" }
+        check("offline: Lumex exposes Wake & Start",
+              lumex != nil && lumex?.openURL == nil && lumex?.startAction?.action == "lumex-wake-start" && lumex?.stopAction == nil)
+
+        let odd = #"{"machines":[{"id":"a","online":true},{"name":"no id"}],"fleetServices":[{"id":"x","running":true,"url":"file:///etc"}]}"#
+        let decoded = try JSONDecoder().decode(FleetSnapshot.self, from: Data(odd.utf8))
+        check("skips malformed entries", decoded.machines.map(\.id) == ["a"])
+        check("only opens web links", decoded.services[0].openURL == nil)
+        let error = Data(#"{"error":"boom"}"#.utf8)
+        check("rejects non-fleet JSON", (try? JSONDecoder().decode(FleetSnapshot.self, from: error)) == nil)
+    }
+
+    private static func transitions() throws {
+        let on = try Fixture.load("fleet-online"), off = try Fixture.load("fleet-pc-offline")
+        let start = Date()
+
+        let waking = FleetStore(defaults: nil)
+        waking.markForTesting(waking: "pc", at: start)
+        waking.apply(.success(off), now: start.addingTimeInterval(20))
+        check("wake: still waiting", waking.waking["pc"] != nil)
+        check("wake: service start is queued at once", waking.queuesBehindWake(off.services[0]))
+        waking.apply(.success(on), now: start.addingTimeInterval(40))
+        check("wake: done when online", waking.waking["pc"] == nil && waking.notice?.isError == false)
+        waking.markForTesting(waking: "pc", at: start)
+        waking.apply(.success(off), now: start.addingTimeInterval(200))
+        check("wake: gives up", waking.waking["pc"] == nil && waking.notice?.isError == true)
+
+        let wakeStart = FleetStore(defaults: nil)
+        wakeStart.apply(.success(off), now: start)
+        check("power: free when idle", wakeStart.wakePhase(for: off.machines[1]) == nil)
+        wakeStart.markForTesting(serviceTransition: "pc:lumex-browser", kind: "waking", at: start)
+        check("power: locked as soon as Wake & Start is pressed", wakeStart.wakePhase(for: off.machines[1]) == .waking)
+        var bootedPC = on.machines[1]
+        bootedPC.wakeStartPhase = "starting"
+        let otherClient = FleetStore(defaults: nil)
+        check("power: locked until the service is up", otherClient.wakePhase(for: bootedPC) == .starting)
+        var wakingPC = off.machines[1]
+        wakingPC.waking = true
+        check("power: locked when another device woke the PC", otherClient.wakePhase(for: wakingPC) == .waking)
+
+        let stopping = FleetStore(defaults: nil)
+        stopping.markForTesting(stopping: "pc", at: start)
+        stopping.apply(.success(on), now: start.addingTimeInterval(5))
+        check("shutdown: still on", stopping.stopping["pc"] != nil)
+        stopping.confirming = .service(id: "pc:lumex-browser")
+        stopping.apply(.success(on), now: start.addingTimeInterval(6))
+        check("confirm survives a poll", stopping.confirming != nil)
+        stopping.apply(.success(off), now: start.addingTimeInterval(15))
+        check("shutdown: done when offline", stopping.stopping["pc"] == nil)
+        check("confirm dropped with its target", stopping.confirming == nil)
+
+        let switching = FleetStore(defaults: nil)
+        switching.markForTesting(modeSwitching: "pc", to: .high, at: start)
+        switching.apply(.success(on), now: start.addingTimeInterval(3))
+        check("mode switch: holds until PC reports new mode", switching.pendingMode(for: on.machines[1]) == .high)
+        var switched = on
+        switched.machines[1].mode = "RemoteHigh"
+        switching.apply(.success(switched), now: start.addingTimeInterval(8))
+        check("mode switch: clears once PC matches", switching.pendingMode(for: switched.machines[1]) == nil)
+
+        let closing = FleetStore(defaults: nil)
+        closing.markForTesting(serviceTransition: "pc:lumex-browser", kind: "closing", at: start)
+        closing.apply(.success(on), now: start.addingTimeInterval(3))
+        check("lumex close: stays closing while still running", closing.transitionKind(for: on.services[0]) == "closing")
+        var closed = on
+        closed.services[0].running = false
+        closed.services[0].stopAction = nil
+        closed.services[0].statusText = "Off"
+        closing.apply(.success(closed), now: start.addingTimeInterval(8))
+        check("lumex close: clears once stopped", closing.transitionKind(for: closed.services[0]) == nil)
+    }
+
+    private static func dropIdentity() throws {
+        let json = """
+        {
+          "detectedDeviceId": "mac",
+          "targets": [
+            {"id": "all", "name": "All", "kind": "all"},
+            {"id": "iphone", "name": "Lukas's iPhone", "kind": "phone"},
+            {"id": "work-phone", "name": "Work Phone", "kind": "phone"},
+            {"id": "mac", "name": "MacBook Air", "kind": "mac"},
+            {"id": "m1pro", "name": "M1 Pro", "kind": "mac"},
+            {"id": "pc", "name": "Windows PC", "kind": "pc"}
+          ],
+          "items": [],
+          "sent": [
+            {"id": "drp_9_sent", "kind": "text", "target": "iphone", "from": "MacBook Air", "fromDeviceId": "mac", "text": "hello phone", "size": 11}
+          ],
+          "stats": {"count": 0, "sentCount": 1, "totalBytes": 11}
+        }
+        """
+        let snap = try JSONDecoder().decode(DropSnapshot.self, from: Data(json.utf8))
+        let store = FleetStore(defaults: nil)
+        store.selectedDropTarget = "mac"
+        store.applyDropForTesting(snap)
+        check("drop: detectedDeviceId decoded", snap.detectedDeviceId == "mac")
+        check("drop: sent items decoded without affecting inbox badge count",
+              snap.sentItems.map(\.id) == ["drp_9_sent"] && store.dropCount == 0 && snap.stats?.sentCount == 1)
+        check("drop: current Mac excluded from send targets",
+              !store.dropTargets.contains(where: { $0.id == "mac" })
+                  && store.dropTargets.map(\.id) == ["all", "iphone", "work-phone", "m1pro", "pc"])
+        check("drop: selectedDropTarget resets from self to all", store.selectedDropTarget == "all")
+        check("drop: thisDeviceName uses matched target", store.thisDeviceName == "MacBook Air")
+        let fleet = try JSONDecoder().decode(FleetSnapshot.self, from: Data("""
+        {"machines": [{"id": "mac", "name": "MacBook Air"}, {"id": "pc", "name": "Windows PC"}],
+         "fleetServices": []}
+        """.utf8))
+        check("machines: current one is labelled This machine",
+              fleet.machines.map(store.machineLabel) == ["This machine", "Windows PC"])
+        check("drop: targetName still resolves hidden self", store.dropTargetName(for: "mac") == "MacBook Air")
+
+        // Unauthorized peer receives empty targets/items and authorized=false
+        let unauthJson = """
+        {"authorized":false,"detectedDeviceId":null,"targets":[],"items":[],"stats":{"count":0,"totalBytes":0}}
+        """
+        let unauthSnap = try JSONDecoder().decode(DropSnapshot.self, from: Data(unauthJson.utf8))
+        let unauthStore = FleetStore(defaults: nil)
+        unauthStore.applyDropForTesting(unauthSnap)
+        check("drop: unauthorized snapshot sets isDropAuthorized=false",
+              !unauthStore.isDropAuthorized && unauthStore.dropTargets.isEmpty)
+
+        // Staged confirmation state (clipboard text / image / files / receiver switch / cancel)
+        store.stageDrop(text: "https://example.com/check")
+        check("drop: stage text sets hasStagedDrop",
+              store.hasStagedDrop && store.stagedText == "https://example.com/check" && store.stagedImage == nil)
+        store.stageDrop(imageData: Data([0x89, 0x50, 0x4E, 0x47]), fileName: "shot.png")
+        check("drop: stage image replaces staged text",
+              store.hasStagedDrop && store.stagedImage?.fileName == "shot.png" && store.stagedText == nil && store.stagedFiles.isEmpty)
+        let sampleFile = Bundle.main.url(forResource: "lumex-icon", withExtension: "png")!
+        let sampleDir = Bundle.main.bundleURL
+        store.stageDrop(files: [sampleDir, sampleFile])
+        check("drop: stage files skips folders and creates thumbnail for image file",
+              store.hasStagedDrop && store.stagedFiles == [sampleFile] && store.stagedImage == nil && store.stagedThumbnail != nil)
+        store.selectedDropTarget = "iphone"
+        check("drop: receiver can be changed while files are staged",
+              store.hasStagedDrop && store.selectedDropTarget == "iphone" && store.stagedFiles == [sampleFile])
+        store.clearStagedDrop()
+        check("drop: removing files brings back the typed text",
+              store.stagedText == "https://example.com/check" && !store.hasStagedAttachment)
+        store.clearStagedDrop()
+        check("drop: clearStagedDrop resets staged state",
+              !store.hasStagedDrop && store.stagedImage == nil && store.stagedText == nil && store.stagedFiles.isEmpty && store.stagedThumbnail == nil)
+    }
+
+    private static func dropComposer() {
+        let store = FleetStore(defaults: nil)
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+
+        store.stagedText = "  \n"
+        check("compose: blank text cannot be sent", !store.canSendStaged)
+        store.stagedText = "hello"
+        check("compose: typed text can be sent", store.canSendStaged)
+
+        pb.clearContents()
+        pb.setString("from clipboard", forType: .string)
+        check("compose: ordinary text paste is left to the field",
+              !store.pasteIntoDrop(from: pb, fieldFocused: true) && store.stagedText == "hello")
+        check("compose: text paste outside the field fills it",
+              store.pasteIntoDrop(from: pb, fieldFocused: false) && store.stagedText == "from clipboard")
+        store.stagedSecret = true
+        pb.clearContents()
+        pb.setString("line1\nline2 ", forType: .string)
+        check("compose: secret paste keeps every line",
+              store.pasteIntoDrop(from: pb, fieldFocused: true) && store.stagedText == "line1\nline2 " && store.stagedSecret)
+        store.clearStagedDrop()
+        pb.clearContents()
+        pb.setData(Data([0x89, 0x50, 0x4E, 0x47]), forType: .png)
+        check("compose: image paste is staged", store.pasteIntoDrop(from: pb, fieldFocused: true) && store.stagedImage != nil)
+    }
+
+    private static func dropNotifications() throws {
+        let targets = [
+            DropTarget(id: "all", name: "All", kind: "all"),
+            DropTarget(id: "iphone", name: "iPhone", kind: "phone"),
+            DropTarget(id: "mac", name: "MacBook Air", kind: "mac"),
+        ]
+        let existing = DropItem(
+            id: "drp_1_old", kind: "text", target: "all", from: "iPhone", fromDeviceId: "iphone",
+            createdAt: 1000, expiresAt: 9000, pinned: false, text: "already there", fileName: nil, mimeType: nil, size: 13
+        )
+        let fromSelf = DropItem(
+            id: "drp_2_self", kind: "text", target: "all", from: "MacBook Air", fromDeviceId: "mac",
+            createdAt: 2000, expiresAt: 9000, pinned: false, text: "sent by me", fileName: nil, mimeType: nil, size: 10
+        )
+        let incomingImg = DropItem(
+            id: "drp_3_img", kind: "image", target: "mac", from: "iPhone", fromDeviceId: "iphone",
+            createdAt: 3000, expiresAt: 9000, pinned: false, text: nil, fileName: "photo.png", mimeType: "image/png", size: 2048
+        )
+        let incomingLink = DropItem(
+            id: "drp_4_lnk", kind: "link", target: "all", from: "iPhone", fromDeviceId: "iphone",
+            createdAt: 4000, expiresAt: 9000, pinned: false, text: "https://www.example.com/demo", fileName: nil, mimeType: nil, size: 28
+        )
+
+        var tracker = DropNotificationTracker()
+        let first = tracker.process(DropSnapshot(authorized: true, targets: targets, items: [existing], stats: nil, detectedDeviceId: "mac"))
+        check("notify: initial snapshot does not spam existing items", first.isEmpty)
+
+        let second = tracker.process(DropSnapshot(
+            authorized: true, targets: targets,
+            items: [incomingLink, incomingImg, fromSelf, existing],
+            stats: nil, detectedDeviceId: "mac"
+        ))
+        check("notify: fires only for new items from other devices in order",
+              second.map(\.id) == ["drp_3_img", "drp_4_lnk"])
+
+        let third = tracker.process(DropSnapshot(
+            authorized: true, targets: targets,
+            items: [incomingLink, incomingImg, fromSelf, existing],
+            stats: nil, detectedDeviceId: "mac"
+        ))
+        check("notify: duplicate snapshot does not re-notify", third.isEmpty)
+
+        let imgMsg = DropNotificationContent.make(for: incomingImg)
+        check("notify: image notification shows type only",
+              imgMsg.title == "Drop from iPhone" && imgMsg.body == "New image")
+        let linkMsg = DropNotificationContent.make(for: incomingLink)
+        check("notify: link notification shows type only",
+              linkMsg.title == "Drop from iPhone" && linkMsg.body == "New link")
+        let textMsg = DropNotificationContent.make(for: existing)
+        check("notify: text notification shows type only",
+              textMsg.title == "Drop from iPhone" && textMsg.body == "New text")
+        let incomingSecret = DropItem(
+            id: "drp_5_sec", kind: "secret", target: "mac", from: "iPhone", fromDeviceId: "iphone",
+            createdAt: 5000, expiresAt: 9000, pinned: false, text: nil, fileName: nil, mimeType: nil, size: nil
+        )
+        let secretMsg = DropNotificationContent.make(for: incomingSecret)
+        check("notify: secret notification says New secret only",
+              secretMsg.title == "Drop from iPhone" && secretMsg.body == "New secret")
+    }
+
+    private static func dropSecretsAndSecurity() async throws {
+        // 1. Decoding: secret metadata + older Hub snapshot (no webauthn/sent) + newer Hub snapshot
+        let oldHubJson = """
+        {
+          "targets": [{"id": "all", "name": "All", "kind": "all"}, {"id": "iphone", "name": "iPhone", "kind": "phone"}, {"id": "mac", "name": "Mac", "kind": "mac"}],
+          "items": [{"id": "drp_1_a", "kind": "text", "target": "mac", "from": "iPhone", "text": "hi", "size": 2}],
+          "stats": {"count": 1, "totalBytes": 2},
+          "detectedDeviceId": "mac"
+        }
+        """
+        let oldSnap = try JSONDecoder().decode(DropSnapshot.self, from: Data(oldHubJson.utf8))
+        check("secret: older Hub snapshot decodes without webauthn or sent",
+              oldSnap.webauthn == nil && !oldSnap.isWebAuthnEnrolled && oldSnap.sentItems.isEmpty)
+
+        let secretSnapJson = """
+        {
+          "authorized": true,
+          "detectedDeviceId": "mac",
+          "webauthn": {"enrolled": true, "eligible": false},
+          "targets": [
+            {"id": "all", "name": "All", "kind": "all"},
+            {"id": "iphone", "name": "iPhone", "kind": "phone"},
+            {"id": "mac", "name": "MacBook Air", "kind": "mac"},
+            {"id": "pc", "name": "Windows PC", "kind": "pc"}
+          ],
+          "items": [
+            {"id": "drp_9_sec", "kind": "secret", "target": "mac", "from": "iPhone", "fromDeviceId": "iphone", "createdAt": 1000, "expiresAt": 601000, "pinned": false, "text": null, "fileName": null, "mimeType": null, "size": null}
+          ],
+          "sent": [],
+          "stats": {"count": 1, "sentCount": 0, "totalBytes": 0}
+        }
+        """
+        let secretSnap = try JSONDecoder().decode(DropSnapshot.self, from: Data(secretSnapJson.utf8))
+        check("secret: secret item and webauthn status decode cleanly",
+              secretSnap.isWebAuthnEnrolled
+                  && secretSnap.items.count == 1
+                  && secretSnap.items[0].isSecret
+                  && secretSnap.items[0].text == nil
+                  && secretSnap.items[0].size == nil
+                  && secretSnap.items[0].symbolName == "lock"
+                  && secretSnap.items[0].displayTitle == "Secret")
+
+        let revealJson = #"{"ok":true,"id":"drp_9_sec","text":"  keep-spaces\nline2  ","expiresAt":601000}"#
+        let reveal = try JSONDecoder().decode(DropSecretReveal.self, from: Data(revealJson.utf8))
+        check("secret: reveal response decodes exact text", reveal.id == "drp_9_sec" && reveal.text == "  keep-spaces\nline2  ")
+
+        // 2. Target rules & staged secret text
+        let unavailableAuth = SecretAuthenticator { _ in .unavailable("No biometrics") }
+        let store = FleetStore(defaults: nil, authenticator: unavailableAuth)
+        store.applyDropForTesting(secretSnap)
+        check("secret: Touch ID setting defaults to true", store.requireTouchIDForSecrets == true)
+        check("secret: secretDropTargets excludes all and self",
+              store.secretDropTargets.map(\.id) == ["iphone", "pc"])
+        store.selectedDropTarget = "all"
+        store.stageDrop(text: "  my secret  ")
+        check("secret: stagedText preserves exact whitespace", store.stagedText == "  my secret  ")
+        store.stagedSecret = true
+        check("secret: Send disabled when target is Everyone/all",
+              store.effectiveStagedTarget == nil && !store.canSendStaged)
+        store.selectedDropTarget = "iphone"
+        check("secret: Send enabled once specific recipient selected",
+              store.effectiveStagedTarget == "iphone" && store.canSendStaged)
+        store.stageDrop(imageData: Data([0x89, 0x50, 0x4E, 0x47]))
+        check("secret: staging non-text resets stagedSecret", !store.stagedSecret)
+
+        // 3. Touch ID requirement refuses to silently skip when unavailable, unless turned off
+        let deniedRes = await store.authenticateForSecret(reason: "test")
+        if case .unavailable = deniedRes {
+            check("secret: unavailable Touch ID returns error rather than skipping", true)
+        } else {
+            check("secret: unavailable Touch ID returns error rather than skipping", false)
+        }
+        store.requireTouchIDForSecrets = false
+        check("secret: turning off Touch ID setting allows reveal without biometrics",
+              await store.authenticateForSecret(reason: "test") == .authenticated)
+
+        // 4. WKWebView bridge origin & main-frame enforcement
+        let hub = URL(string: "http://127.0.0.1:8788")!
+        check("bridge: allows main frame on Hub origin",
+              MainWindowPolicy.isTrustedBridgeMessage(isMainFrame: true, frameURL: URL(string: "http://127.0.0.1:8788/#/drop"), hubURL: hub))
+        check("bridge: rejects subframe on Hub origin",
+              !MainWindowPolicy.isTrustedBridgeMessage(isMainFrame: false, frameURL: URL(string: "http://127.0.0.1:8788/#/drop"), hubURL: hub))
+        check("bridge: rejects cross-origin frame",
+              !MainWindowPolicy.isTrustedBridgeMessage(isMainFrame: true, frameURL: URL(string: "https://evil.example"), hubURL: hub))
+        check("bridge: rejects nil frameURL",
+              !MainWindowPolicy.isTrustedBridgeMessage(isMainFrame: true, frameURL: nil, hubURL: hub))
+
+        // 5. Concealed pasteboard behaviour using a private NSPasteboard (never touching general)
+        let privatePB = NSPasteboard.withUniqueName()
+        defer { privatePB.releaseGlobally() }
+        let concealed = ConcealedPasteboard(pasteboard: privatePB, clearDelay: .milliseconds(120))
+        concealed.copySecret("pw-12345")
+        let types = Set(privatePB.types ?? [])
+        check("pasteboard: sets string, ConcealedType, and TransientType",
+              privatePB.string(forType: .string) == "pw-12345"
+                  && types.contains(ConcealedPasteboard.concealedType)
+                  && types.contains(ConcealedPasteboard.transientType))
+        // Auto-clears after delay when changeCount is unchanged
+        try await Task.sleep(for: .milliseconds(220))
+        check("pasteboard: auto-clears after timer when unchanged",
+              privatePB.string(forType: .string) == nil)
+
+        // Does NOT clear when user copied something else (changeCount changed)
+        concealed.copySecret("pw-overwrite")
+        privatePB.clearContents()
+        privatePB.setString("user-text", forType: .string)
+        let clearedChanged = concealed.clearIfUnchanged()
+        check("pasteboard: preserves newer clipboard content when changeCount changed",
+              !clearedChanged && privatePB.string(forType: .string) == "user-text")
+
+        // Clears on quit/manual call when unchanged
+        concealed.copySecret("pw-quit")
+        let clearedQuit = concealed.clearIfUnchanged()
+        check("pasteboard: clearIfUnchanged clears secret on quit",
+              clearedQuit && privatePB.string(forType: .string) == nil)
+    }
+
+    private static func dropPayloads() throws {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        func payload(_ objects: [any NSPasteboardWriting]) -> DropPayload? {
+            pb.clearContents()
+            pb.writeObjects(objects)
+            return DropPayload.read(pb)
+        }
+
+        let promise = NSFilePromiseProvider(fileType: "public.png", delegate: PromiseStub.shared)
+        if case .promises(let receivers)? = payload([promise]) {
+            check("drop: promised screenshot is accepted", receivers.count == 1)
+        } else {
+            check("drop: promised screenshot is accepted", false)
+        }
+        let accepted = Set(DropPayload.draggedTypes)
+        check("drop: promise types are registered", promise.writableTypes(for: pb).contains(where: accepted.contains))
+
+        let file = Bundle.main.bundleURL
+        if case .files(let urls)? = payload([file as NSURL]) {
+            check("drop: existing file is read as a file", urls.map(\.path) == [file.path])
+        } else {
+            check("drop: existing file is read as a file", false)
+        }
+        check("drop: missing file is ignored", payload([URL(fileURLWithPath: "/nonexistent/shot.png") as NSURL]) == nil)
+
+        let image = NSPasteboardItem()
+        image.setData(Data([0x89, 0x50, 0x4E, 0x47]), forType: .png)
+        if case .image(let data)? = payload([image]) {
+            check("drop: raw image data is accepted", data.count == 4)
+        } else {
+            check("drop: raw image data is accepted", false)
+        }
+        if case .text(let text)? = payload(["hello" as NSString]) {
+            check("drop: text still works", text == "hello")
+        } else {
+            check("drop: text still works", false)
+        }
+    }
+
+    private static func requests() throws {
+        let client = HubClient(baseURL: URL(string: "http://m1pro:8788")!)
+        let cases: [(FleetAction, String)] = [
+            (.wake, #"{"action":"wol"}"#),
+            (.mode(.low), #"{"action":"mode","mode":"RemoteLow"}"#),
+            (.mode(.high), #"{"action":"mode","mode":"RemoteHigh"}"#),
+            (.mode(.normal), #"{"action":"mode","mode":"Normal"}"#),
+            (.shutdown, #"{"action":"shutdown"}"#),
+            (.restart, #"{"action":"restart"}"#),
+            (.autoShutdown(mode: "countdown", minutes: 60), #"{"action":"auto-shutdown","mode":"countdown","minutes":60}"#),
+            (.autoShutdown(mode: "idle", minutes: 30), #"{"action":"auto-shutdown","mode":"idle","minutes":30}"#),
+            (.keepAwake(true), #"{"action":"keep-awake","enabled":true}"#),
+            (.keepAwake(false), #"{"action":"keep-awake","enabled":false}"#),
+            (.service("lumex-start"), #"{"action":"lumex-start"}"#),
+            (.service("lumex-wake-start"), #"{"action":"lumex-wake-start"}"#),
+        ]
+        for (action, expected) in cases {
+            let request = try client.actionRequest(action, machineId: "pc")
+            let sent = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? NSDictionary
+            let wanted = try JSONSerialization.jsonObject(with: Data(expected.utf8)) as? NSDictionary
+            check("request \(expected)",
+                  request.httpMethod == "POST"
+                      && request.url?.absoluteString == "http://m1pro:8788/api/machines/pc/action"
+                      && request.value(forHTTPHeaderField: "X-Fleet-Action") == "1"
+                      && sent != nil && sent == wanted)
+        }
+        check("fleet URLs",
+              client.fleetRequest(fresh: false).url?.absoluteString == "http://m1pro:8788/api/fleet"
+                  && client.fleetRequest(fresh: true).url?.absoluteString == "http://m1pro:8788/api/fleet?fresh=1")
+        let dtReq = try client.dropTextRequest(text: "hello", target: "iphone", from: "Mac")
+        let dtBody = try JSONSerialization.jsonObject(with: dtReq.httpBody ?? Data()) as? NSDictionary
+        check("drop text request", dtReq.httpMethod == "POST"
+            && dtReq.url?.absoluteString == "http://m1pro:8788/api/drop/text"
+            && dtReq.value(forHTTPHeaderField: "X-Fleet-Action") == "1"
+            && dtBody?["secret"] == nil)
+        let dsReq = try client.dropTextRequest(text: "  pw  ", target: "iphone", from: "Mac", secret: true)
+        let dsBody = try JSONSerialization.jsonObject(with: dsReq.httpBody ?? Data()) as? NSDictionary
+        check("drop secret text request", dsReq.httpMethod == "POST"
+            && dsReq.url?.absoluteString == "http://m1pro:8788/api/drop/secret"
+            && dsReq.value(forHTTPHeaderField: "X-Fleet-Action") == "1"
+            && dsBody?["secret"] as? Bool == true
+            && dsBody?["text"] as? String == "  pw  "
+            && dsBody?["target"] as? String == "iphone")
+        let revReq = client.dropRevealRequest(id: "drp_1_aaaa")
+        check("drop reveal request", revReq.httpMethod == "POST"
+            && revReq.url?.absoluteString == "http://m1pro:8788/api/drop/drp_1_aaaa/reveal"
+            && revReq.value(forHTTPHeaderField: "X-Fleet-Action") == "1")
+        let ackReq = client.dropAckRequest(id: "drp_1_aaaa")
+        check("drop ack request", ackReq.httpMethod == "POST"
+            && ackReq.url?.absoluteString == "http://m1pro:8788/api/drop/drp_1_aaaa/ack"
+            && ackReq.value(forHTTPHeaderField: "X-Fleet-Action") == "1")
+        let dfReq = client.dropFileRequest(fileName: "shot 1.png", mimeType: "image/png", target: "pc", from: "Mac")
+        check("drop file request", dfReq.httpMethod == "POST"
+            && dfReq.url?.absoluteString == "http://m1pro:8788/api/drop/file"
+            && dfReq.value(forHTTPHeaderField: "X-Drop-Target") == "pc"
+            && dfReq.value(forHTTPHeaderField: "X-Drop-Name") == "shot%201.png")
+        let evReq = client.dropEventsRequest()
+        check("drop events request", evReq.url?.absoluteString == "http://m1pro:8788/api/drop/events"
+            && evReq.value(forHTTPHeaderField: "Accept") == "text/event-stream")
+    }
+
+    private static func addresses() {
+        let cases: [(String, String?)] = [
+            ("http://127.0.0.1:8788", "http://127.0.0.1:8788"),
+            (" http://m1pro:8788/ ", "http://m1pro:8788"),
+            ("m1pro", "http://m1pro:8788"),
+            ("m1pro:9000", "http://m1pro:9000"),
+            ("https://m1pro.example.ts.net", "https://m1pro.example.ts.net"),
+            ("", nil), ("ftp://m1pro", nil), ("http://", nil), ("not a url", nil),
+        ]
+        for (input, expected) in cases {
+            check("address '\(input)'", HubClient.parseURL(input)?.absoluteString == expected)
+        }
+    }
+
+    private static func mainWindowAndRouting() {
+        check("bundle: AppIcon.icns bundled", Bundle.main.url(forResource: "AppIcon", withExtension: "icns") != nil)
+
+        let hub = URL(string: "http://127.0.0.1:8788")!
+        check("route: overview", MainWindowPolicy.targetURL(base: hub, route: "/").absoluteString == "http://127.0.0.1:8788")
+        check("route: drop", MainWindowPolicy.targetURL(base: hub, route: "/drop").absoluteString == "http://127.0.0.1:8788#/drop")
+        check("route: machine", MainWindowPolicy.targetURL(base: hub, route: "machine/pc").absoluteString == "http://127.0.0.1:8788#/machine/pc")
+
+        check("link: same origin allowed",
+              MainWindowPolicy.classify(url: URL(string: "http://127.0.0.1:8788/#/drop")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .allow)
+        check("link: target=_blank opens externally",
+              MainWindowPolicy.classify(url: URL(string: "https://lumex.lukasdahlgren.com")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: true) == .openExternal)
+        check("link: external domain opens externally",
+              MainWindowPolicy.classify(url: URL(string: "https://example.com")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .openExternal)
+        check("link: same-origin download downloads",
+              MainWindowPolicy.classify(url: URL(string: "http://127.0.0.1:8788/api/drop/1/file")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false, shouldPerformDownload: true) == .download)
+        check("link: file:// cancelled",
+              MainWindowPolicy.classify(url: URL(string: "file:///etc/passwd")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .cancel)
+
+        check("url scheme: fleet:// opens window", AppURLRouter.parse(URL(string: "fleet://")!) == .window(route: "/"))
+        check("url scheme: fleet://drop opens Drop in window", AppURLRouter.parse(URL(string: "fleet://drop")!) == .window(route: "/drop"))
+        check("url scheme: fleet://machine/pc opens PC in window", AppURLRouter.parse(URL(string: "fleet://machine/pc")!) == .window(route: "/machine/pc"))
+        check("url scheme: fleet://popover/drop opens Drop popover", AppURLRouter.parse(URL(string: "fleet://popover/drop")!) == .popover(tab: .drop, pinned: true))
+        check("url scheme: fleetbar://drop stays compatible", AppURLRouter.parse(URL(string: "fleetbar://drop")!) == .popover(tab: .drop, pinned: true))
+    }
+
+    private static func live(_ hub: URL) async throws {
+        do {
+            let fleet = try await HubClient(baseURL: hub).fetchFleet()
+            let store = FleetStore(defaults: nil)
+            store.apply(.success(fleet))
+            check("live \(hub.absoluteString): \(store.title)", !fleet.machines.isEmpty)
+            for m in fleet.machines {
+                print("     \(m.displayName): online=\(m.isOnline), CPU \(m.cpuText), GPU \(m.gpuText), RAM \(m.ramText)")
+            }
+            for s in fleet.services { print("     \(s.displayName) [\(s.icon ?? "-")]: \(s.statusText ?? "")") }
+        } catch let error as HubError {
+            check("live \(hub.absoluteString): \(error.message)", false)
+        }
+    }
+}
+
+/// `Fleet --render <folder>`: draws the popover and main-window offline state to PNGs from the
+/// fixtures, in a window that is never shown, so layout can be checked headlessly.
+@MainActor
+enum Render {
+    static func run(folder: String) -> Bool {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        do {
+            let on = try Fixture.load("fleet-online"), off = try Fixture.load("fleet-pc-offline")
+            var streaming = on
+            streaming.services[0].statusText = "Streaming"
+            var results = [draw("online", folder) { $0.apply(.success(on)) }]
+            results.append(draw("switching-closing", folder) {
+                $0.apply(.success(on))
+                $0.markForTesting(modeSwitching: "pc", to: .high, at: Date())
+                $0.markForTesting(serviceTransition: "pc:lumex-browser", kind: "closing", at: Date())
+            })
+            results.append(draw("confirm-service", folder) {
+                $0.apply(.success(streaming))
+                $0.confirming = .service(id: "pc:lumex-browser")
+            })
+            results.append(draw("settings-overlay", folder, settings: true) {
+                $0.apply(.success(on))
+            })
+            results.append(draw("timer-active", folder) {
+                var withTimer = on
+                withTimer.machines[1].autoShutdown = Machine.AutoShutdown(mode: "countdown", minutes: 60, remainingSec: 3480, pausedReason: nil)
+                $0.apply(.success(withTimer))
+            })
+            results.append(draw("pc-offline", folder) { $0.apply(.success(off)) })
+            results.append(draw("waking", folder) {
+                $0.markForTesting(waking: "pc", at: Date())
+                $0.apply(.success(off))
+            })
+            results.append(draw("drop-panel", folder) {
+                $0.apply(.success(on))
+                $0.activeTab = .drop
+                let nowMs = Date().timeIntervalSince1970 * 1000
+                $0.applyDropForTesting(DropSnapshot(
+                    authorized: true,
+                    targets: [
+                        DropTarget(id: "all", name: "All", kind: "all"),
+                        DropTarget(id: "iphone", name: "iPhone", kind: "phone"),
+                        DropTarget(id: "mac", name: "MacBook Air", kind: "mac"),
+                        DropTarget(id: "m1pro", name: "M1 Pro", kind: "mac"),
+                        DropTarget(id: "pc", name: "Windows PC", kind: "pc"),
+                    ],
+                    items: [
+                        DropItem(id: "drp_1_aaaa", kind: "image", target: "mac", from: "iPhone", createdAt: nowMs, expiresAt: nowMs + 86_400_000, pinned: false, text: nil, fileName: "screenshot.png", mimeType: "image/png", size: 412_000),
+                        DropItem(id: "drp_2_bbbb", kind: "link", target: "all", from: "Windows PC", createdAt: nowMs, expiresAt: nil, pinned: true, text: "https://lumex.lukasdahlgren.com", fileName: nil, mimeType: nil, size: 31),
+                    ],
+                    sent: [
+                        DropItem(id: "drp_3_cccc", kind: "text", target: "iphone", from: "MacBook Air", fromDeviceId: "mac", createdAt: nowMs - 120_000, expiresAt: nowMs + 86_400_000, pinned: false, text: "hejsan svejsan", fileName: nil, mimeType: nil, size: 14),
+                    ],
+                    stats: DropStats(count: 2, sentCount: 1, totalBytes: 412_045, maxTotalBytes: nil),
+                    detectedDeviceId: "mac"
+                ))
+            })
+            results.append(draw("drop-staged", folder) {
+                $0.apply(.success(on))
+                $0.isPinnedOpen = true
+                $0.applyDropForTesting(DropSnapshot(
+                    targets: [
+                        DropTarget(id: "all", name: "All", kind: "all"),
+                        DropTarget(id: "iphone", name: "iPhone", kind: "phone"),
+                        DropTarget(id: "mac", name: "MacBook Air", kind: "mac"),
+                        DropTarget(id: "m1pro", name: "M1 Pro", kind: "mac"),
+                        DropTarget(id: "pc", name: "Windows PC", kind: "pc"),
+                    ],
+                    items: [],
+                    stats: DropStats(count: 0, totalBytes: 0, maxTotalBytes: nil),
+                    detectedDeviceId: "mac"
+                ))
+                $0.selectedDropTarget = "iphone"
+                $0.stageDrop(text: "https://lumex.lukasdahlgren.com/watch/demo")
+            })
+            results.append(draw("drop-staged-files", folder) {
+                $0.apply(.success(on))
+                $0.isPinnedOpen = true
+                $0.applyDropForTesting(DropSnapshot(
+                    targets: [
+                        DropTarget(id: "all", name: "All", kind: "all"),
+                        DropTarget(id: "iphone", name: "iPhone", kind: "phone"),
+                        DropTarget(id: "mac", name: "MacBook Air", kind: "mac"),
+                        DropTarget(id: "m1pro", name: "M1 Pro", kind: "mac"),
+                        DropTarget(id: "pc", name: "Windows PC", kind: "pc"),
+                    ],
+                    items: [],
+                    stats: DropStats(count: 0, totalBytes: 0, maxTotalBytes: nil),
+                    detectedDeviceId: "mac"
+                ))
+                $0.selectedDropTarget = "pc"
+                if let iconURL = Bundle.main.url(forResource: "lumex-icon", withExtension: "png") {
+                    $0.stageDrop(files: [iconURL])
+                }
+            })
+            results.append(draw("drop-secret", folder) {
+                $0.apply(.success(on))
+                $0.isPinnedOpen = true
+                let nowMs = Date().timeIntervalSince1970 * 1000
+                $0.applyDropForTesting(DropSnapshot(
+                    authorized: true,
+                    targets: [
+                        DropTarget(id: "all", name: "All", kind: "all"),
+                        DropTarget(id: "iphone", name: "iPhone", kind: "phone"),
+                        DropTarget(id: "mac", name: "MacBook Air", kind: "mac"),
+                        DropTarget(id: "pc", name: "Windows PC", kind: "pc"),
+                    ],
+                    items: [
+                        DropItem(id: "drp_9_sec1", kind: "secret", target: "mac", from: "iPhone", fromDeviceId: "iphone", createdAt: nowMs, expiresAt: nowMs + 600_000, pinned: false, text: nil, fileName: nil, mimeType: nil, size: nil),
+                    ],
+                    sent: [
+                        DropItem(id: "drp_9_sec2", kind: "secret", target: "pc", from: "MacBook Air", fromDeviceId: "mac", createdAt: nowMs - 60_000, expiresAt: nowMs + 540_000, pinned: false, text: nil, fileName: nil, mimeType: nil, size: nil),
+                    ],
+                    stats: DropStats(count: 1, sentCount: 1, totalBytes: 0, maxTotalBytes: nil),
+                    detectedDeviceId: "mac"
+                ))
+                $0.selectedDropTarget = "all"
+                $0.stageDrop(text: "super-secret-value")
+                $0.stagedSecret = true
+            })
+            results.append(drawOfflineWindow("window-offline", folder))
+            return results.allSatisfy { $0 }
+        } catch {
+            print("\(error)")
+            return false
+        }
+    }
+
+    private static func draw(
+        _ name: String, _ folder: String, settings: Bool = false, setUp: (FleetStore) -> Void
+    ) -> Bool {
+        let store = FleetStore(defaults: nil)
+        setUp(store)
+        let view = NSHostingView(rootView: PopoverView(store: store, showsSettings: settings))
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = view
+        window.setContentSize(view.fittingSize)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        view.layoutSubtreeIfNeeded()
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let file = URL(filePath: folder).appending(path: "\(name).png")
+        guard (try? bitmap.representation(using: .png, properties: [:])?.write(to: file)) != nil else { return false }
+        print("\(file.path) \(Int(view.bounds.width))x\(Int(view.bounds.height))")
+        return true
+    }
+
+    private static func drawOfflineWindow(_ name: String, _ folder: String) -> Bool {
+        let store = FleetStore(defaults: nil)
+        let view = NSHostingView(rootView: MainWindowOfflineView(
+            store: store,
+            message: "Could not connect to the server.",
+            onRetry: {},
+            onOpenBrowser: {}
+        ))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = view
+        window.setContentSize(NSSize(width: 900, height: 600))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        view.layoutSubtreeIfNeeded()
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let file = URL(filePath: folder).appending(path: "\(name).png")
+        guard (try? bitmap.representation(using: .png, properties: [:])?.write(to: file)) != nil else { return false }
+        print("\(file.path) \(Int(view.bounds.width))x\(Int(view.bounds.height))")
+        return true
+    }
+}
+
+private final class PromiseStub: NSObject, NSFilePromiseProviderDelegate {
+    @MainActor static let shared = PromiseStub()
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String { "shot.png" }
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL) async throws {}
+}
