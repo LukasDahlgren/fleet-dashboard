@@ -533,6 +533,7 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
 .hero h1, .head h1 { font-size: 24px; font-weight: 650; letter-spacing: -0.018em; line-height: 1.2; text-wrap: balance; }
 .hero-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .head-actions, .drop-head-right { display: flex; align-items: center; gap: 8px; flex: none; }
+.back-btn { display: none; }
 .mobile-refresh-btn {
   display: none;
   place-items: center;
@@ -1335,6 +1336,11 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .machine h2 { font-size: 16px; }
   .power-btn, .timer-btn { min-width: 36px; height: 36px; }
   .mobile-refresh-btn { display: grid; width: 36px; height: 36px; }
+  .back-btn { display: grid; place-items: center; position: relative; width: 38px; height: 38px; border-radius: 50%; background: var(--fill-active); color: var(--text); }
+  .back-btn::after { content: ""; position: absolute; inset: -5px; }
+  .back-btn:active { background: var(--surface-active); }
+  .back-btn .icon { width: 22px; height: 22px; margin-right: 2px; }
+  .hero .back-btn { margin-bottom: 12px; }
   .seg-btn { min-height: 36px; font-size: 13px; }
   .svc-icon { width: 34px; height: 34px; }
   .svc-actions .btn { min-height: 34px; padding: 0 13px; font-size: 13px; }
@@ -1438,6 +1444,7 @@ function patchChildren(parent, next) {
 
 /* ==================== Icons ==================== */
 const PATHS = {
+  back: html`<path d="M14.5 5.5 8 12l6.5 6.5"/>`,
   home: html`<path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/>`,
   inbox: html`<path d="M4 13.5 6.4 6a1.5 1.5 0 0 1 1.4-1h8.4a1.5 1.5 0 0 1 1.4 1L20 13.5V18a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z"/><path d="M4 13.5h4.5l1.5 2h4l1.5-2H20"/>`,
   file: html`<path d="M7 3.5h6.5L18 8v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M13.5 3.5V8H18"/>`,
@@ -1812,6 +1819,12 @@ const statusRow = (label, on, sub, texts = ['Running', 'Stopped']) => html`
   <span class="proc-state">${on === null || on === undefined ? '–' : html`<span class="dot ${on ? '' : 'is-off'}"></span>${on ? texts[0] : texts[1]}`}</span></div>`;
 const button = (act, id, label, { cls = '', busy = false, busyLabel, disabled = false } = {}) => html`
   <button type="button" class="btn ${cls}" data-key="${act}" data-act="${act}" data-id="${id}" ${new Safe(busy || disabled ? 'disabled' : '')}>${busy ? html`${spinner()}${busyLabel || label}` : label}</button>`;
+/** Phone only. Goes to the page that linked here, or to `parent` when the page was opened directly.
+    Without a parent, the button only shows when another page linked here. */
+function backButton(parent = '') {
+  if (!history.state?.from && !parent) return '';
+  return html`<button type="button" class="back-btn" data-key="back" data-act="back" data-arg="${parent}" aria-label="Back">${icon('back')}</button>`;
+}
 const mobileRefreshButton = () => html`
   <button type="button" class="mobile-refresh-btn ${state.reloading ? 'is-reloading' : ''}" data-key="mobile-refresh" data-act="reload" aria-label="Refresh" title="Refresh" ${new Safe(state.reloading ? 'disabled' : '')}>${icon('refresh', 'icon-sm')}</button>`;
 
@@ -2637,6 +2650,7 @@ function dropPage() {
     const identity = [hint?.suggestedName, hint?.dnsName, hint?.ip].filter(Boolean).join(' · ');
     return html`
       <header class="hero" data-key="drop-hero">
+      ${backButton()}
         <div class="drop-head">
           <h1>Drop</h1>
           <div class="drop-head-right">${mobileRefreshButton()}</div>
@@ -2670,6 +2684,7 @@ function dropPage() {
 
   return html`
     <header class="hero" data-key="drop-hero">
+      ${backButton()}
       <div class="drop-head ${state.dropDeviceOpen ? 'is-open' : ''}">
         <h1>Drop</h1>
         <div class="drop-head-right">
@@ -2877,6 +2892,7 @@ function machinePage(m) {
   const svcs = fleetServices().filter((svc) => svc.machineId === m.id);
   return html`
     <header class="head is-narrow" data-key="head-${m.id}">
+      ${backButton('#/machines')}
       <div class="head-bar">
         <h1>${machineLabel(m)}</h1>
         <div class="head-actions">
@@ -3149,6 +3165,7 @@ function servicePage(svc) {
 
   return html`
     <header class="head" data-key="head-svc-${svc.id}">
+      ${backButton('#/services')}
       <div class="head-bar">
         <div class="head-title">${serviceLogoLarge(svc)}<h1>${svc.name}</h1></div>
         <div class="head-actions">
@@ -3639,6 +3656,10 @@ async function run(id, action, body, { key = action, timeoutMs, onStart, onDone,
 // The same drop can be on the Drop page and a machine page, so look only in the open one.
 const dropMenuButton = (id) => routeViews.get(lastRouteKey)?.el.querySelector(`[data-act="drop-menu"][data-id="${CSS.escape(id)}"]`);
 const actions = {
+  back: (_id, parent) => {
+    if (history.state?.from) history.back();
+    else navigateToHash(parent || '#/', { replace: true });
+  },
   'accounts-toggle': () => { state.accountsAll = !state.accountsAll; render(); },
   'account-new': () => openAccountEditor('new'),
   'account-import': () => openAccountEditor('import'),
@@ -4957,7 +4978,7 @@ function navigateToHash(href, { replace = false } = {}) {
   }
   try {
     if (replace) history.replaceState(null, '', href);
-    else history.pushState(null, '', href);
+    else history.pushState({ from: current }, '', href);
   } catch {
     location.hash = href;
     return;
@@ -5162,6 +5183,63 @@ document.addEventListener('pointerdown', () => document.body.classList.remove('k
 window.addEventListener('hashchange', onRouteChange);
 window.addEventListener('popstate', onRouteChange);
 PHONE_MQ.addEventListener?.('change', () => render());
+
+/* Drag right anywhere on a page with a back button to go back. Where the browser has its own edge swipe,
+   it takes the touch over and sends touchcancel, so the page never goes back twice. */
+function setupSwipeBack() {
+  let drag = null;
+  const scrollsSideways = (el) => {
+    for (; el && el !== $pane; el = el.parentElement) {
+      if (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
+    }
+    return false;
+  };
+  const slide = (view, x, animate) => {
+    view.style.transition = animate ? 'transform 0.18s ease-out' : 'none';
+    view.style.transform = x ? `translateX(${x}px)` : '';
+  };
+  const release = () => {
+    if (drag?.active) slide(drag.view, 0, true);
+    drag = null;
+  };
+  $pane.addEventListener('touchstart', (e) => {
+    release();
+    if (e.touches.length !== 1 || e.target.closest('input, textarea, select') || scrollsSideways(e.target)) return;
+    const view = $page.querySelector('.route-view:not([hidden])');
+    const button = view?.querySelector('.back-btn');
+    if (!button?.offsetParent) return;
+    const t = e.touches[0];
+    drag = { view, x: t.clientX, y: t.clientY, dx: 0, at: e.timeStamp, active: false };
+  }, { passive: true });
+  $pane.addEventListener('touchmove', (e) => {
+    if (!drag) return;
+    if (e.touches.length !== 1) { release(); return; }
+    const dx = e.touches[0].clientX - drag.x;
+    const dy = Math.abs(e.touches[0].clientY - drag.y);
+    if (!drag.active) {
+      if (dy > 10 || dx < -10) { drag = null; return; }
+      if (dx < 10 || dx < dy * 1.5) return;
+      drag.active = true;
+    }
+    if (e.cancelable) e.preventDefault();
+    drag.dx = Math.max(0, dx);
+    slide(drag.view, drag.dx, false);
+  }, { passive: false });
+  $pane.addEventListener('touchend', (e) => {
+    if (!drag?.active) { drag = null; return; }
+    const { view, dx, at } = drag;
+    const flick = dx > 50 && dx / (e.timeStamp - at) > 0.4;
+    if (dx < window.innerWidth * 0.35 && !flick) { release(); return; }
+    drag = null;
+    slide(view, window.innerWidth, true);
+    setTimeout(() => {
+      if (!view.hidden) view.querySelector('.back-btn')?.click();
+      setTimeout(() => slide(view, 0, false), 300);
+    }, 180);
+  }, { passive: true });
+  $pane.addEventListener('touchcancel', release, { passive: true });
+}
+setupSwipeBack();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearTimeout(pollTimer);
