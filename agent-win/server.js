@@ -7,8 +7,9 @@ const path = require('node:path');
 const os = require('node:os');
 const { execFile, spawn } = require('node:child_process');
 const { createWslMonitor } = require('./wsl.js');
+const { readAccessMode, setAccessMode } = require('./lumex-access.js');
 
-const AGENT_VERSION = 5;
+const AGENT_VERSION = 6;
 const PORT = Number(process.env.PC_DASH_PORT || 8787);
 const LOCAL_ONLY = process.argv.includes('--local');
 const STATIC_DIR = __dirname;
@@ -222,12 +223,13 @@ function estimateWallWatts(gpu, sys, mode) {
 }
 
 async function collectStatus({ fresh = false } = {}) {
-  const [gpu, sys, portListening, lastStream, wslStatus] = await Promise.all([
+  const [gpu, sys, portListening, lastStream, wslStatus, accessMode] = await Promise.all([
     queryGpu(),
     querySystem(),
     isTcpPortOpen('127.0.0.1', LUMEX_BROWSER_PORT),
     readLatestLumexStream(),
     fresh ? wsl.refresh() : wsl.current(),
+    readAccessMode(),
   ]);
   const now = Date.now();
   let rxKBs = 0;
@@ -286,6 +288,7 @@ async function collectStatus({ fresh = false } = {}) {
       gatewayRunning,
       browserListening,
       browserReady: caddyRunning && gatewayRunning && browserListening,
+      accessMode,
       publicUrl: LUMEX_PUBLIC_URL,
       lastStream,
     },
@@ -445,6 +448,16 @@ async function startLumexBrowserShare() {
 
   await triggerRefresh(true);
   return { ok: false, error: 'Lumex started, but browser host (:47102) did not become ready within 20 s.' };
+}
+
+async function changeLumexAccess(mode) {
+  const exe = resolveLumexExe();
+  if (!exe) return { ok: false, error: 'Lumex.exe not found on this PC.' };
+  if (!(await isLumexProcessRunning())) return { ok: false, error: 'Start Lumex first.' };
+  return setAccessMode(mode, {
+    host: new URL(LUMEX_PUBLIC_URL).hostname,
+    askLumex: (value) => spawn(exe, [`--browser-access=${value}`], { detached: true, stdio: 'ignore', windowsHide: true }).unref(),
+  });
 }
 
 async function isLumexProcessRunning() {
@@ -629,14 +642,16 @@ async function start() {
         return sendJson(res, 400, { error: 'Invalid JSON body.' });
       }
       const action = String((body && body.action) || '');
-      if (action !== 'start-browser' && action !== 'stop-browser') {
-        return sendJson(res, 400, { error: 'Action must be start-browser or stop-browser.' });
+      if (!['start-browser', 'stop-browser', 'set-access'].includes(action)) {
+        return sendJson(res, 400, { error: 'Action must be start-browser, stop-browser or set-access.' });
       }
 
       lumexBusy = true;
-      lumexTransition = action === 'start-browser' ? 'starting' : 'closing';
+      lumexTransition = action === 'start-browser' ? 'starting' : action === 'stop-browser' ? 'closing' : null;
       try {
-        const result = action === 'start-browser' ? await startLumexBrowserShare() : await stopLumexBrowserShare();
+        const result = action === 'start-browser' ? await startLumexBrowserShare()
+          : action === 'stop-browser' ? await stopLumexBrowserShare()
+          : await changeLumexAccess(String(body.mode || ''));
         lumexBusy = false;
         lumexTransition = null;
         await triggerRefresh(true);

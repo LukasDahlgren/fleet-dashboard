@@ -76,6 +76,16 @@ export default {
       });
     }
 
+    // Agents before v6, and gateways that can't limit access, don't report a mode. Only a running Lumex can change it.
+    const choice = m?.online && lx.appRunning && ['tailscale', 'public'].includes(lx.accessMode) ? {
+      label: 'Who can connect',
+      value: lx.accessMode,
+      options: [
+        { id: 'tailscale', label: 'Tailscale', icon: 'tailscale', hint: 'Only devices on your Tailscale network can connect', action: `service:${spec.id}:access-tailscale` },
+        { id: 'public', label: 'Public', icon: 'globe', hint: 'Anyone with the password can connect', action: `service:${spec.id}:access-public`, confirm: true, confirmLabel: 'Make public' },
+      ],
+    } : null;
+
     const facts = [
       last?.at && { label: 'Last stream', at: last.at },
       last?.mode && { label: 'Playback', value: last.mode },
@@ -104,6 +114,7 @@ export default {
       startAction,
       stopAction,
       actions: [],
+      choice,
       facts,
       sections,
     };
@@ -171,6 +182,17 @@ export default {
       } finally {
         setTransition(null);
       }
+    }
+
+    if (op === 'access-tailscale' || op === 'access-public') {
+      const res = await fetchJson(`${baseUrl}/api/lumex`, {
+        method: 'POST',
+        body: { action: 'set-access', mode: op.slice('access-'.length) },
+        timeoutMs: 60_000,
+      });
+      invalidateCache();
+      if (!res.ok) return { status: res.status || 502, data: { error: res.data?.error || res.error || 'Could not change who can connect.' } };
+      return { status: 200, data: res.data };
     }
 
     return { status: 400, data: { error: `Unsupported Lumex action: ${op}` } };

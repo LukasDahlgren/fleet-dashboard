@@ -85,7 +85,7 @@ Show the user the validated service summary (and dry-run probe output), and only
 
 These are enforced in [hub/services/schema.mjs](../hub/services/schema.mjs) and [scripts/validate-service.mjs](../scripts/validate-service.mjs):
 
-1. **No per-service UI code:** Never add `if (svc.id === ...)` branches to `hub/public/index.html` or `macos-app/`. All custom details flow through `facts`, `alert`, and `sections` (`status`, `kv`, `time`, `action`).
+1. **No per-service UI code:** Never add `if (svc.id === ...)` branches to `hub/public/index.html` or `macos-app/`. All custom details flow through `facts`, `alert`, `choice` (one setting with two or three options, as in `adapters/lumex.mjs`), and `sections` (`status`, `kv`, `time`, `action`).
 2. **No arbitrary shell commands:** Config entries cannot contain raw shell strings (`command`, `exec`, `shell`, `startCmd`, `stopCmd`). Controls use whitelisted drivers or reviewed `execFile` calls inside a checked-in adapter.
 3. **No npm dependencies:** Adapters and Hub code use Node.js built-ins only.
 4. **Network safety:** Local services bind to `127.0.0.1` or the Tailscale IP (never `0.0.0.0` on the LAN). Service `url` fields only allow `http://` and `https://` with no embedded credentials.

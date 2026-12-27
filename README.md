@@ -23,6 +23,7 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
 - `agent-win/` — Drop-in upgraded Windows PC agent (`C:\Users\lukas\Scripts\pc-dashboard`) supporting:
   - `Remote -Low`, `Remote -High`, and `Normal` modes (`energy-mode.ps1`)
   - Lumex Browser Access status (`LumexWebShareCaddy`, `LumexWebShareGateway`, `:47102`) + start/stop controls
+  - Who can connect to Lumex Browser Access (agent v6): Tailscale only, or public with the password. The switch is on Lumex's page, the sidebar shows an icon for the current choice, and Lumex must be running (`lumex-access.js`)
   - Confirmed PC Shutdown (`shutdown /s /t 5`)
   - App shortcuts (agent v4): lists Start menu desktop apps (`apps.ps1`), opens them, and closes their windows politely
   - Every running process with its CPU share (agent v3), so pinned processes resolve to running or stopped

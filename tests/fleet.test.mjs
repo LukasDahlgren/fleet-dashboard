@@ -50,6 +50,8 @@ import gdrive from '../hub/cloud/gdrive.mjs';
 import { allRemoteLinks, remoteLinks } from '../hub/remote.mjs';
 import { createScreenFirewall, createScreenShare, portIsOpen } from '../hub/screen-firewall.mjs';
 import wsl from '../agent-win/wsl.js';
+import lumexAccess from '../agent-win/lumex-access.js';
+import lumexAdapter from '../hub/services/adapters/lumex.mjs';
 import { createScreenProxy, phonePicture, readDirect, phoneScreen } from '../hub/screen-proxy.mjs';
 import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
 import { NotConnected, createRexConnections } from '../hub/rex-connection.mjs';
@@ -4478,4 +4480,76 @@ test('Hub API passes WSL state and actions to the agent', async (t) => {
   assert.equal(gone.status, 409);
   assert.match((await gone.json()).error, /gone/);
   assert.deepEqual(received, [{ action: 'start' }, { container: 'web-1', action: 'stop' }]);
+});
+
+test('Lumex offers who can connect as a choice, asks before making it public, and passes the change on', async () => {
+  const spec = { id: 'pc:lumex-browser', name: 'Lumex' };
+  const probe = async (lumex, online = true) => sanitizeServiceOutput(await lumexAdapter.probe(spec, {
+    machine: { id: 'pc', name: 'PC', online, lumex: { appRunning: true, browserReady: true, ...lumex } },
+  })).choice;
+
+  const choice = await probe({ accessMode: 'tailscale' });
+  assert.equal(choice.value, 'tailscale');
+  assert.deepEqual(choice.options.map((o) => [o.id, o.icon, o.confirm, o.action]), [
+    ['tailscale', 'tailscale', false, 'service:pc:lumex-browser:access-tailscale'],
+    ['public', 'globe', true, 'service:pc:lumex-browser:access-public'],
+  ]);
+  assert.equal((await probe({ accessMode: 'public' })).value, 'public');
+  for (const accessMode of [undefined, null, 'open']) assert.equal(await probe({ accessMode }), null);
+  assert.equal(await probe({ accessMode: 'public', appRunning: false }), null, 'only a running Lumex can change it');
+  assert.equal(await probe({ accessMode: 'public' }, false), null);
+
+  const [option] = choice.options;
+  for (const bad of [
+    null, {}, { ...choice, label: '' }, { ...choice, value: 'other' }, { ...choice, options: [option] },
+    { ...choice, options: [option, { ...choice.options[1], icon: 'nope' }] }, { ...choice, options: [option, { id: 'public', icon: 'globe', label: 'Public' }] },
+  ]) assert.equal(sanitizeServiceOutput({ id: 'x', choice: bad }).choice, null);
+
+  const sent = [];
+  const ctx = (reply) => ({
+    machineCfg: { agentUrl: 'http://pc:8787/' },
+    invalidateCache() {},
+    fetchJson: async (url, opts) => { sent.push([url, opts.body]); return reply; },
+  });
+  assert.equal((await lumexAdapter.action(spec, 'access-public', ctx({ ok: true, data: { ok: true } }))).status, 200);
+  assert.deepEqual(sent, [['http://pc:8787/api/lumex', { action: 'set-access', mode: 'public' }]]);
+  const failed = await lumexAdapter.action(spec, 'access-tailscale', ctx({ ok: false, status: 500, data: { error: 'Start Lumex first.' } }));
+  assert.deepEqual(failed, { status: 500, data: { error: 'Start Lumex first.' } });
+});
+
+test('PC agent reads the Lumex access mode and confirms a change before reporting it', async (t) => {
+  const dir = tempDir(t);
+  const keyFile = path.join(dir, 'key.txt');
+  fs.writeFileSync(keyFile, '\uFEFFsecret\r\n');
+  let health = { ok: true, accessMode: 'public' };
+  const gateway = http.createServer((req, res) => {
+    const ok = req.url === '/health' && req.headers['x-lumex-management-key'] === 'secret';
+    res.writeHead(ok ? 200 : 403).end(JSON.stringify(ok ? health : { ok: false }));
+  });
+  await new Promise((resolve) => gateway.listen(0, '127.0.0.1', resolve));
+  t.after(() => gateway.close());
+  const { port } = gateway.address();
+  assert.equal(await lumexAccess.readAccessMode({ port, keyFile }), 'public');
+  health = { ok: true }; // a gateway from before access modes
+  assert.equal(await lumexAccess.readAccessMode({ port, keyFile }), null);
+  assert.equal(await lumexAccess.readAccessMode({ port, keyFile: path.join(dir, 'missing') }), null);
+
+  const change = (mode, { ip, obeys = true, now = 'public' }) => {
+    const asked = [];
+    return lumexAccess.setAccessMode(mode, {
+      host: 'lumex.example.com', wait: 1, tries: 3,
+      readMode: async () => now,
+      resolveHost: async () => ip,
+      askLumex: (value) => { asked.push(value); if (obeys) now = value; },
+    }).then((res) => ({ ...res, asked }));
+  };
+  const done = await change('tailscale', { ip: '100.108.87.46' });
+  assert.deepEqual([done.ok, done.accessMode, done.asked], [true, 'tailscale', ['tailscale']]);
+  assert.equal((await change('public', { ip: '8.8.8.8', now: 'tailscale' })).ok, true);
+  const stuck = await change('tailscale', { ip: '8.8.8.8' });
+  assert.equal(stuck.ok, true, 'the gateway already changed; DNS can take a minute');
+  assert.match(stuck.message, /still moving/);
+  assert.match((await change('tailscale', { ip: '100.108.87.46', obeys: false })).error, /didn't change/);
+  assert.deepEqual((await change('tailscale', { ip: '', now: null })).asked, [], 'an old gateway is never asked');
+  assert.equal((await change('open', { ip: '' })).ok, false);
 });

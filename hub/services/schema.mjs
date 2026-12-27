@@ -546,6 +546,25 @@ export function sanitizeActionRef(raw) {
   };
 }
 
+/** One setting with two or three options: a switch on the service's page, and the chosen option's icon in the sidebar. */
+export function sanitizeChoice(raw) {
+  if (!isPlainObject(raw) || !Array.isArray(raw.options)) return null;
+  const label = String(raw.label || '').trim().slice(0, 40);
+  const options = raw.options.map((o) => {
+    const ref = sanitizeActionRef(o);
+    if (!ref?.label || !SAFE_ID_RE.test(o.id || '') || !ROW_ICONS.has(o.icon)) return null;
+    return {
+      ...ref,
+      id: o.id,
+      icon: o.icon,
+      hint: o.hint ? String(o.hint).trim().slice(0, 100) : null,
+      ...(o.confirmLabel ? { confirmLabel: String(o.confirmLabel).trim().slice(0, 32) } : {}),
+    };
+  }).filter(Boolean);
+  if (!label || options.length < 2 || options.length > 3 || !options.some((o) => o.id === raw.value)) return null;
+  return { label, value: raw.value, options };
+}
+
 export function sanitizeServiceOutput(raw) {
   const icon = ALLOWED_ICONS.has(raw.icon) || SAFE_ICON_PATH_RE.test(String(raw.icon || ''))
     ? raw.icon
@@ -580,6 +599,7 @@ export function sanitizeServiceOutput(raw) {
     startAction,
     stopAction,
     actions: extraActions,
+    choice: sanitizeChoice(raw.choice),
     link: sanitizeLink(raw.link),
     alert: sanitizeAlert(raw.alert),
     facts: sanitizeFacts(raw.facts),

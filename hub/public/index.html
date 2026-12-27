@@ -207,6 +207,8 @@ a.nav-item { cursor: pointer; }
   line-height: 1;
   white-space: nowrap;
 }
+.nav-choice { display: inline-flex; color: var(--text-2); }
+.nav-item .nav-choice .icon { width: 12px; height: 12px; }
 .nav-tag.is-live { color: var(--green); font-weight: 600; }
 .nav-tag.is-warn { color: var(--yellow); }
 .nav-tag.is-bad { color: var(--red); }
@@ -549,6 +551,10 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
 .pop-panel-title { font-size: 12px; font-weight: 600; color: var(--text); }
 .pop-panel-meta { font-size: 11.5px; color: var(--text-2); text-align: right; white-space: nowrap; }
 .pop-panel .seg { margin-top: 0; }
+.head-actions .seg { --seg-n: 2; flex: none; margin-top: 0; }
+.head-actions .seg:has(> :nth-child(3)) { --seg-n: 3; }
+.head-actions .seg-btn { min-height: 26px; padding: 0 11px; }
+.seg-btn .icon { width: 13px; height: 13px; }
 
 /* In-place inline confirmation (service rows & headers) */
 .confirm-inline {
@@ -1617,6 +1623,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .svc-head .head-bar { flex-wrap: wrap; }
   .svc-head .head-title { flex: 1 1 100%; }
   .svc-head .head-actions { flex: 1; flex-wrap: wrap; }
+  .head-actions .seg-btn { min-height: 34px; padding: 0 14px; }
   /* With only the refresh button, there's room for it next to the title. */
   .svc-head .head-bar:has(.head-actions > :only-child) { flex-wrap: nowrap; }
   .svc-head .head-bar:has(.head-actions > :only-child) .head-title { flex: 1 1 auto; }
@@ -1759,10 +1766,10 @@ function patchChildren(parent, next) {
     if (!found || found.nodeName !== n.nodeName) { parent.insertBefore(n, cur); continue; }
     if (found === cur) cur = cur.nextSibling; else parent.insertBefore(found, cur);
     if (n.nodeType !== 1) { if (found.nodeValue !== n.nodeValue) found.nodeValue = n.nodeValue; continue; }
+    const curIcon = found.getAttribute('data-icon'); // read before the new attributes replace it
     for (const a of [...found.attributes]) if (!n.hasAttribute(a.name)) found.removeAttribute(a.name);
     for (const a of n.attributes) if (found.getAttribute(a.name) !== a.value) found.setAttribute(a.name, a.value);
     if (found.nodeName.toLowerCase() === 'svg') {
-      const curIcon = found.getAttribute('data-icon');
       const nextIcon = n.getAttribute('data-icon');
       if ((curIcon && curIcon === nextIcon) || (!curIcon && !nextIcon && found.innerHTML === n.innerHTML)) continue;
     }
@@ -2881,8 +2888,28 @@ function serviceActionButton(m, svc, actRef, { cls = '', askConfirm = false } = 
   const busyLabel = actRef.action.includes('wake') ? 'Waking…'
     : actRef.action.includes('stop') ? 'Stopping…'
     : actRef.action.includes('restart') ? 'Restarting…'
-    : 'Starting…';
+    : actRef.action.includes('start') ? 'Starting…'
+    : 'Changing…';
   return html`<button type="button" class="btn ${cls} ${busy ? 'is-busy' : ''}" data-key="sbtn-${svc.id}-${actRef.action}-${needsConfirm ? 'ask' : 'go'}" data-act="${actName}" data-id="${m.id}" data-arg="${actRef.action}" data-svc="${svc.id}" ${new Safe(busy ? 'disabled' : '')}>${busy ? html`${spinner()}${busyLabel}` : queuesBehindWake(m, actRef) ? 'Start when ready' : (actRef.label || 'Run')}</button>`;
+}
+
+const chosenOption = (svc) => svc.choice?.options.find((o) => o.id === svc.choice.value);
+
+/** Drawn for any service that offers a `choice`; see sanitizeChoice() in hub/services/schema.mjs. */
+function choiceSwitch(m, svc) {
+  const { label, value, options } = svc.choice;
+  const target = options.find((o) => isBusy(m.id, o.action));
+  return html`<div class="seg" role="radiogroup" aria-label="${label}" data-key="choice-${svc.id}">
+    ${options.map((o) => {
+      const loading = o === target;
+      const active = !target && o.id === value;
+      return html`<button type="button" class="seg-btn ${loading ? 'is-loading' : ''}" role="radio" data-key="choice-${o.id}"
+        data-act="${active ? '' : o.confirm ? 'ask-svc' : 'svc-act'}" data-id="${m.id}" data-arg="${o.action}" data-svc="${svc.id}" title="${o.hint}"
+        aria-checked="${active ? 'true' : 'false'}" ${new Safe(target || svc.busy ? 'disabled' : '')}>
+        ${loading ? spinner() : serviceIconMarkup({ icon: o.icon })}<span>${o.label}</span>
+      </button>`;
+    })}
+  </div>`;
 }
 
 // Opened as a plain link: a tab opened after the app has started would be blocked as a popup.
@@ -4247,7 +4274,8 @@ function servicePage(svc) {
   const stopAction = svc.stopAction;
   const extraActions = Array.isArray(svc.actions) ? svc.actions : [];
   const confirmingAction = !transition && m
-    ? [stopAction, ...extraActions].find((a) => a && state.confirm === `${m.id}:${a.action}`)
+    ? [stopAction, ...extraActions, ...(svc.choice?.options || []).map((o) => ({ ...o, label: o.confirmLabel || o.label, question: `${o.confirmLabel || o.label}?` }))]
+      .find((a) => a && state.confirm === `${m.id}:${a.action}`)
     : null;
   const statusLabel = transition
     ? (svc.id.endsWith(':lumex-browser') && transition === 'waking' ? 'Waking PC…' : svc.id.endsWith(':lumex-browser') && transition === 'closing' ? 'Closing…' : transitionTextOf(transition))
@@ -4259,7 +4287,7 @@ function servicePage(svc) {
     headControls = html`<span class="svc-busy">${spinner()}<span>${statusLabel}</span></span>`;
   } else if (confirmingAction && m) {
     headControls = html`<div class="confirm-inline" data-key="svc-confirm-${svc.id}" data-confirm-scope>
-      <span class="confirm-inline-label">${confirmingAction.label || 'Stop'} ${svc.name}?</span>
+      <span class="confirm-inline-label">${confirmingAction.question || `${confirmingAction.label || 'Stop'} ${svc.name}?`}</span>
       ${button('cancel', m.id, 'Cancel', { cls: 'btn-ghost' })}
       ${serviceActionButton(m, svc, confirmingAction, { cls: 'btn-danger', askConfirm: false })}
     </div>`;
@@ -4278,6 +4306,8 @@ function servicePage(svc) {
   } else if (url && svc.running && !isPhone()) {
     headControls = html`<a class="btn btn-primary" data-key="svc-open" href="${url}" target="_blank" rel="noopener">Open</a>`;
   }
+
+  if (m && svc.choice && !transition && !confirmingAction) headControls = html`${choiceSwitch(m, svc)}${headControls}`;
 
   const sections = Array.isArray(svc.sections) ? svc.sections : [];
   const facts = svc.facts || [];
@@ -4436,7 +4466,7 @@ function navServiceRow(svc, active) {
 
   let meta;
   if (busy) {
-    const label = transition === 'waking' ? 'Waking' : transition === 'closing' ? 'Stopping' : transition === 'restarting' ? 'Restarting' : 'Starting';
+    const label = transition === 'waking' ? 'Waking' : transition === 'closing' ? 'Stopping' : transition === 'restarting' ? 'Restarting' : svc.running ? 'Changing' : 'Starting';
     meta = html`${spinner()}<span class="nav-tag is-warn">${label}</span>`;
   } else if (svc.streaming) {
     meta = html`<span class="nav-tag is-live">Live</span><span class="nav-dot is-live" aria-hidden="true"></span>`;
@@ -4448,8 +4478,11 @@ function navServiceRow(svc, active) {
     meta = html`<span class="nav-dot is-off" aria-hidden="true"></span>`;
   }
 
+  const chosen = !busy && svc.running && chosenOption(svc);
+  if (chosen) meta = html`<span class="nav-choice" aria-hidden="true">${serviceIconMarkup({ icon: chosen.icon })}</span>${meta}`;
+
   const svcGlyph = html`<span class="nav-svc-icon">${serviceIconMarkup(svc)}</span>`;
-  const tip = [svc.name, svc.statusText, serviceMachineLabel(svc)].filter(Boolean).join(' · ');
+  const tip = [svc.name, svc.statusText, chosen?.label, serviceMachineLabel(svc)].filter(Boolean).join(' · ');
   const href = serviceHref(svc);
 
   return html`<div class="nav-row nav-service-row ${canQuickStart ? 'has-quick' : ''}" data-key="nav-svc-${svc.id}">
@@ -4545,7 +4578,7 @@ function renderNav(current, tab, currentSvc) {
     const m = machineById(svc.machineId);
     const tr = serviceTransitionOf(svc, m);
     const startBusy = m && svc.startAction && isBusy(m.id, svc.startAction.action);
-    return `${svc.id}:${svc.name}:${svc.icon || ''}:${svc.category || ''}:${svc.running ? 1 : 0}:${svc.streaming ? 1 : 0}:${svc.degraded ? 1 : 0}:${tr || ''}:${svc.busy || startBusy ? 1 : 0}:${svc.startAction?.action || ''}:${svc.startAction?.label || ''}:${svc.statusText || ''}`;
+    return `${svc.id}:${svc.name}:${svc.icon || ''}:${svc.category || ''}:${svc.running ? 1 : 0}:${svc.streaming ? 1 : 0}:${svc.degraded ? 1 : 0}:${tr || ''}:${svc.busy || startBusy ? 1 : 0}:${svc.startAction?.action || ''}:${svc.startAction?.label || ''}:${svc.statusText || ''}:${svc.choice?.value || ''}`;
   }).join(',');
   const warnSig = allWarnings.map((n) => `${n.id}:${n.bad ? 1 : 0}:${n.text}`).join('|');
   const structKey = `${hubName}|d:${dropCount}|err:${state.error ? 1 : 0}|has:${state.data ? 1 : 0}|m:${machineSig}|s:${svcSig}|w:${warnSig}|u:${state.updateAllowed ? 1 : 0}${state.updating ? 1 : 0}`;
@@ -5174,7 +5207,7 @@ const actions = {
       : actionName.includes('start') ? 'starting' : null;
     const svc = svcId ? serviceById(svcId) : null;
     return run(id, actionName, {}, {
-      timeoutMs: 35_000,
+      timeoutMs: 65_000,
       onStart: () => { if (svcId && kind) state.servicePending[svcId] = { kind, at: Date.now() }; },
       onDone: (res) => {
         if (res?.message) toast(res.message);
