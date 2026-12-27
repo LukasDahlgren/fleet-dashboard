@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
-import { collectMacStatus, setKeepAwake, cleanupMacMetrics } from './mac-metrics.mjs';
+import { collectMacStatus, setKeepAwake, sleepMac, cleanupMacMetrics } from './mac-metrics.mjs';
 import { sendWakeOnLan } from './wol.mjs';
 import { createPrefsStore, validatePrefs } from './prefs.mjs';
 import { closeMacApp, listMacApps, openMacApp, resolveApps } from './apps.mjs';
@@ -1166,6 +1166,11 @@ async function handleAction(machineId, body) {
       const res = setKeepAwake(Boolean(body?.enabled));
       invalidateFleetCache();
       return { status: 200, data: { ok: true, ...res } };
+    }
+    if (action === 'sleep') {
+      const res = sleepMac();
+      invalidateFleetCache();
+      return { status: 200, data: { ok: true, message: `Putting ${machine.name} to sleep…`, ...res } };
     }
     return { status: 400, data: { error: `Unsupported Mac action: ${action}` } };
   }

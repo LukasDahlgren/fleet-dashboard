@@ -3401,3 +3401,49 @@ test('HTTP service probe cancels unread response body when extract is empty', as
   assert.equal(res.ok, true);
   assert.equal(cancelled, true);
 });
+
+test('local-mac sleep action disables keep-awake and succeeds in dry-run mode', async (t) => {
+  const dir = tempDir(t);
+  const cfgPath = path.join(dir, 'config.json');
+  const port = await freePort();
+  fs.writeFileSync(cfgPath, JSON.stringify({
+    port,
+    machines: [{ id: 'mac', name: 'MacBook Air', type: 'local-mac' }],
+  }));
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: {
+      ...process.env,
+      FLEET_PORT: String(port),
+      FLEET_CONFIG: cfgPath,
+      FLEET_PREFS: path.join(dir, 'prefs.json'),
+      FLEET_DROP_DIR: path.join(dir, 'drop'),
+      FLEET_SLEEP_DRY_RUN: '1',
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  const headers = { 'content-type': 'application/json', 'x-fleet-action': '1' };
+
+  const awakeRes = await fetch(`${base}/api/machines/mac/action`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ action: 'keep-awake', enabled: true }),
+  });
+  assert.equal(awakeRes.status, 200);
+  assert.equal((await awakeRes.json()).keepAwake, true);
+
+  const sleepRes = await fetch(`${base}/api/machines/mac/action`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ action: 'sleep' }),
+  });
+  assert.equal(sleepRes.status, 200);
+  const body = await sleepRes.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.sleeping, true);
+  assert.equal(body.keepAwake, false);
+  assert.match(body.message, /sleep/i);
+});

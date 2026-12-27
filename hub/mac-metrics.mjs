@@ -294,6 +294,24 @@ export function setKeepAwake(enabled) {
   return { keepAwake: isKeepAwakeActive() };
 }
 
+export function sleepMac({ delayMs = 400 } = {}) {
+  setKeepAwake(false);
+  if (process.env.FLEET_SLEEP_DRY_RUN === '1') {
+    return { sleeping: true, keepAwake: isKeepAwakeActive() };
+  }
+  const timer = setTimeout(() => {
+    try {
+      const child = spawn('pmset', ['sleepnow'], { stdio: 'ignore', detached: true });
+      child.on('error', () => {});
+      child.unref();
+    } catch {
+      // ignore
+    }
+  }, delayMs);
+  timer.unref();
+  return { sleeping: true, keepAwake: isKeepAwakeActive() };
+}
+
 export function cleanupMacMetrics() {
   setKeepAwake(false);
 }

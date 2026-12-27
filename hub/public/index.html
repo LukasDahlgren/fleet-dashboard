@@ -1599,6 +1599,7 @@ const PATHS = {
   server: html`<rect x="4" y="4.5" width="16" height="6" rx="1.5"/><rect x="4" y="13.5" width="16" height="6" rx="1.5"/><circle cx="8" cy="7.5" r="0.8"/><circle cx="8" cy="16.5" r="0.8"/>`,
   grid: html`<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>`,
   power: html`<path d="M12 3.5v7.5"/><path d="M6.8 6.6a7.5 7.5 0 1 0 10.4 0"/>`,
+  moon: html`<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z"/>`,
   clock: html`<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 2"/>`,
   check: html`<path d="m5 12.5 4.5 4.5L19 7.5"/>`,
   alert: html`<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17v.01"/>`,
@@ -2194,6 +2195,14 @@ function confirmable(m, action, { label, busyLabel, question, yes }) {
 }
 
 function powerButton(m, open = false) {
+  if (!isPc(m)) {
+    const sleeping = Boolean(isBusy(m.id, 'sleep'));
+    if (sleeping) {
+      return html`<button type="button" class="power-btn is-busy" data-key="pwr-${m.id}" disabled>${spinner()}<span>Sleeping…</span></button>`;
+    }
+    if (!m.online) return '';
+    return html`<button type="button" class="power-btn is-on ${open ? 'is-open' : ''}" data-key="pwr-${m.id}" data-act="ask-power" data-id="${m.id}" aria-haspopup="menu" aria-expanded="${open ? 'true' : 'false'}" aria-label="Power options for ${m.name}" title="Sleep ${m.name}">${icon('moon')}</button>`;
+  }
   const wakePhase = wakePhaseOf(m);
   const restarting = Boolean(isBusy(m.id, 'restart') || state.restarting[m.id] || m.restarting);
   const stopping = Boolean(isBusy(m.id, 'shutdown') || (state.stopping[m.id] && m.online));
@@ -2213,14 +2222,18 @@ function powerButton(m, open = false) {
 }
 
 function powerControl(m) {
-  const open = isPc(m) && m.online && !wakePhaseOf(m) && state.confirm === `${m.id}:power`;
-  const streaming = open && isMachineStreaming(m);
+  const pc = isPc(m);
+  if (!pc && !m.online) return '';
+  const open = m.online && (!pc || !wakePhaseOf(m)) && state.confirm === `${m.id}:power`;
+  const streaming = pc && open && isMachineStreaming(m);
   return html`<div class="pop-wrap ${open ? 'is-open' : ''}" data-key="pwr-wrap-${m.id}" data-pop="power">
     ${powerButton(m, open)}
     ${open && html`<div class="pop-menu" data-key="pwr-menu-${m.id}" role="menu" aria-label="Power options for ${m.name}">
       ${streaming && html`<div class="pop-menu-note">${icon('alert', 'icon-sm')}<span>Streaming active</span></div>`}
-      <button type="button" class="pop-menu-item" role="menuitem" data-key="pwr-rst" data-act="restart" data-id="${m.id}">${icon('refresh', 'icon-sm')}<span>Restart</span></button>
-      <button type="button" class="pop-menu-item is-danger" role="menuitem" data-key="pwr-off" data-act="shutdown" data-id="${m.id}">${icon('power', 'icon-sm')}<span>Shut down</span></button>
+      ${pc
+        ? html`<button type="button" class="pop-menu-item" role="menuitem" data-key="pwr-rst" data-act="restart" data-id="${m.id}">${icon('refresh', 'icon-sm')}<span>Restart</span></button>
+          <button type="button" class="pop-menu-item is-danger" role="menuitem" data-key="pwr-off" data-act="shutdown" data-id="${m.id}">${icon('power', 'icon-sm')}<span>Shut down</span></button>`
+        : html`<button type="button" class="pop-menu-item is-danger" role="menuitem" data-key="pwr-slp" data-act="sleep" data-id="${m.id}">${icon('moon', 'icon-sm')}<span>Sleep</span></button>`}
     </div>`}
   </div>`;
 }
@@ -2311,7 +2324,7 @@ function storageVital(free, total) {
 }
 
 function machineCard(m) {
-  const confirmingPower = isPc(m) && m.online && !wakePhaseOf(m) && state.confirm === `${m.id}:power`;
+  const confirmingPower = m.online && (!isPc(m) || !wakePhaseOf(m)) && state.confirm === `${m.id}:power`;
   const timerOpen = isPc(m) && m.online && state.timerOpen === m.id && !confirmingPower;
   const modeOpen = isPc(m) && m.online && state.modeOpen === m.id && !confirmingPower && !timerOpen;
   const popOpen = confirmingPower || timerOpen || modeOpen;
@@ -2348,7 +2361,7 @@ function machineCard(m) {
         ${!isPc(m) && m.keepAwake && html`<span class="machine-tag">Awake</span>`}
         ${terminalButton(m)}
         ${isPc(m) && timerControl(m)}
-        ${isPc(m) && powerControl(m)}
+        ${powerControl(m)}
       </div>
     </div>
     ${vitals}
@@ -3347,7 +3360,7 @@ function machinePage(m) {
       <div class="head-bar">
         <h1>${machineLabel(m)}</h1>
         <div class="head-actions">
-          ${isPc(m) && powerControl(m)}
+          ${powerControl(m)}
           ${mobileRefreshButton()}
         </div>
       </div>
@@ -4396,6 +4409,10 @@ const actions = {
     const enabled = !machineById(id).keepAwake;
     return run(id, 'keep-awake', { enabled }, { onDone: () => toast(enabled ? 'Keep awake on.' : 'Keep awake off.') });
   },
+  sleep: (id) => run(id, 'sleep', {}, {
+    timeoutMs: 10_000,
+    onDone: () => toast(`Putting ${machineById(id).name} to sleep…`),
+  }),
   'ask-svc': (id, actionName) => { state.timerOpen = null; state.modeOpen = null; state.confirm = `${id}:${actionName}`; render(); },
   'svc-act': (id, actionName, svcId) => {
     const kind = actionName.includes('wake') ? 'waking'
