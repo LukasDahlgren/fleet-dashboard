@@ -20,6 +20,7 @@ When the user says one of these names (with or without the `@`), they mean that 
 - `hub/`: the Hub, port 8788, run by launchd as `com.lukasdahlgren.fleet-dashboard`. The web UI is `hub/public/index.html`.
 - `hub/services/`: generic service schema, probe/control drivers, registry, and adapters (see `docs/SERVICE_ONBOARDING.md`).
 - `hub/cloud/`: Railway and Cloudflare apps shown as services. Read-only except Launch (wake or deploy) and Take offline (remove the deployment); tokens live in Keychain.
+- `hub/remote.mjs`: links to each machine's live screen, streamed by TailRemote on that machine. See *Screen* in the README.
 - `services/`: baseline service manifest (`TEMPLATE.service.json`) and adapter (`ADAPTER_TEMPLATE.mjs`) templates.
 - `macos-app/`: `Fleet.app`, Swift 6 built with `swiftc` (no Xcode project). It talks to the Hub over HTTP.
 - `agent-win/`: the PC agent, port 8787. It runs from `C:\Users\lukas\Scripts\pc-dashboard` on the PC, so edits here do nothing until copied there.

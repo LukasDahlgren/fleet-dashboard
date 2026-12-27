@@ -234,10 +234,24 @@ private struct MachineView: View {
                         .accessibilityLabel("SSH reachable")
                 }
                 if machine.isOnline && machine.terminal != nil && !isRestarting && !isStopping {
-                    TerminalButton(isOpening: store.pending[machine.id] == .openTerminal) {
+                    HeaderIconButton(
+                        symbol: "terminal",
+                        label: "Open terminal in Rex",
+                        isBusy: store.pending[machine.id] == .openTerminal
+                    ) {
                         store.openTerminal(on: machine)
                     }
                     .disabled(isBusy)
+                }
+                if machine.screenURL != nil && !isRestarting && !isStopping {
+                    HeaderIconButton(
+                        symbol: "display",
+                        label: machine.isOnline ? "Open screen" : "Wake and open screen",
+                        isBusy: store.screenWake[machine.id] != nil
+                    ) {
+                        store.openScreen(on: machine)
+                    }
+                    .disabled(isBusy || store.screenWake[machine.id] != nil)
                 }
                 if machine.isPC {
                     // Only while a timer is set; start one from the PC page in the main window.
@@ -321,18 +335,20 @@ private struct MachineView: View {
     }
 }
 
-private struct TerminalButton: View {
-    var isOpening: Bool
+private struct HeaderIconButton: View {
+    var symbol: String
+    var label: String
+    var isBusy: Bool
     var onOpen: () -> Void
     @ViewState private var isHovered = false
 
     var body: some View {
         Button(action: onOpen) {
             Group {
-                if isOpening {
+                if isBusy {
                     MiniSpinner()
                 } else {
-                    Image(systemName: "terminal")
+                    Image(systemName: symbol)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(isHovered ? Theme.text : Theme.text2)
                 }
@@ -343,8 +359,8 @@ private struct TerminalButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("Open terminal in Rex")
-        .accessibilityLabel("Open terminal")
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 

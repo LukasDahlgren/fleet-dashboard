@@ -635,6 +635,19 @@ enum SelfTest {
         check("link: other Rex links and frames cancelled",
               MainWindowPolicy.classify(url: URL(string: "rex://pair?a=x")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .cancel
                   && MainWindowPolicy.classify(url: URL(string: rex)!, hubURL: hub, isMainFrame: false, targetFrameIsNil: false) == .cancel)
+        let rdp = "rdp://full%20address=s%3Apc.example.ts.net%3A3389"
+        check("link: Hub's Windows App link opens the app",
+              URL(string: rdp).map { MainWindowPolicy.classify(url: $0, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) } == .openExternal)
+        check("link: other rdp links and frames cancelled",
+              RemoteLink.parse(rdp + "&drivestoredirect=s%3A*") == nil
+                  && MainWindowPolicy.classify(url: URL(string: "rdp://example.com")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .cancel
+                  && MainWindowPolicy.classify(url: URL(string: rdp)!, hubURL: hub, isMainFrame: false, targetFrameIsNil: false) == .cancel)
+        let screens = (try? JSONDecoder().decode(FleetSnapshot.self, from: Data(#"{"machines":[{"id":"pc","remote":{"url":"https://pc.example.ts.net:7443"}},{"id":"mac"},{"id":"bad","remote":{"url":"http://bad.example"}}]}"#.utf8)))?.machines ?? []
+        check("screen: only the Hub's own addresses open in the window",
+              MainWindowPolicy.screenMachine(for: URL(string: "https://pc.example.ts.net:7443/")!, in: screens)?.id == "pc"
+                  && MainWindowPolicy.screenMachine(for: URL(string: "https://pc.example.ts.net:7443/api/status")!, in: screens) == nil
+                  && MainWindowPolicy.screenMachine(for: URL(string: "https://pc.example.ts.net")!, in: screens) == nil
+                  && MainWindowPolicy.screenMachine(for: URL(string: "http://bad.example")!, in: screens) == nil)
         check("link: bare Bitwarden link opens the app",
               MainWindowPolicy.classify(url: URL(string: "bitwarden://")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .openExternal)
         check("link: other Bitwarden links and frames cancelled",

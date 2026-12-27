@@ -119,6 +119,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.onPinChanged = { [weak self] pinned in
             self?.applyPinned(pinned)
         }
+        store.onOpenScreen = { [weak self] machine in
+            self?.closePopover()
+            self?.ensureMainWindow().showScreen(of: machine)
+        }
         store.onOpenMainWindow = { [weak self] route in
             self?.closePopover()
             self?.ensureMainWindow().show(route: route)

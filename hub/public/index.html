@@ -1975,6 +1975,7 @@ const state = {
   modeTarget: {},    // machine id -> { mode, at }
   lumexPending: {},  // machine id -> { kind: 'waking' | 'starting' | 'closing', at }
   servicePending: {}, // service id -> { kind, at }
+  screenWake: {},    // machine id -> timestamp, to open its screen once it's awake
   terminalWake: {},  // machine id -> timestamp, to open a terminal once it's awake
   appEdit: null,     // { id, query, all, error } while editing a machine's app shortcuts
   accounts: null,    // { accounts, monthly, reminderDevices }; null until loaded or when this device isn't allowed
@@ -2200,6 +2201,28 @@ function terminalGroup(m) {
       : row('term-own', 'New terminal', m.terminal.ready ? 'Opens in Rex' : 'Rex not answering', false,
         button('terminal-open', m.id, 'Open', { busy: isBusy(m.id, 'terminal-open') || Boolean(state.terminalWake[m.id]), busyLabel: 'Opening…' }))}
     ${others.map((s) => row(s.url, s.label, 'Running', true, link(s)))}`);
+}
+
+/* A machine's screen, streamed by TailRemote on it. Fleet.app shows the page in its own window, browsers in a new tab. */
+const isScreenLink = (url) => /^https:\/\/[^/\s]+$/.test(url || '');
+const isWindowsAppLink = (url) => /^rdp:\/\/full%20address=s%3A[a-z0-9.-]+%3A\d{1,5}$/i.test(url || '');
+
+function screenGroup(m) {
+  if (!isScreenLink(m.remote?.url) || (!m.online && !m.macAddress)) return '';
+  const queued = Boolean(state.screenWake[m.id]);
+  const status = queued ? 'Opens when awake' : m.online ? 'On' : 'Offline';
+  const row = (key, name, control) => html`<div class="row is-tall app-row" data-key="${key}">
+    <span class="svc-icon app-tile" aria-hidden="true">${icon('mac', 'icon-sm')}</span>
+    <span class="row-main"><span class="svc-name">${name}</span><span class="svc-status"><span class="dot ${m.online ? '' : 'is-off'}"></span>${status}</span></span>
+    <div class="svc-actions">${control}</div>
+  </div>`;
+  if (!m.online) {
+    return group('screen', 'Screen', row('screen-wake', 'Live screen',
+      button('screen-wake', m.id, 'Wake & open', { busy: queued, busyLabel: 'Waking…' })));
+  }
+  return group('screen', 'Screen', html`
+    ${row('screen-live', 'Live screen', html`<a class="btn" data-key="open" href="${m.remote.url}" target="_blank" rel="noopener" aria-label="Open the screen of ${m.name}">Open</a>`)}
+    ${isWindowsAppLink(m.remote.appUrl) && row('screen-app', 'Windows App', html`<a class="btn" data-key="open" href="${m.remote.appUrl}" aria-label="Open ${m.name} in Windows App">Open</a>`)}`);
 }
 
 function openRex(url) {
@@ -3406,6 +3429,7 @@ function machinePage(m) {
     <div class="stack" data-key="stack-${m.id}">
       ${svcs.length > 0 && group('services', 'Services', svcs.map((svc) => fleetServiceRow(svc, { here: true })))}
       ${network.length > 0 && group('network', 'Network', network.map((svc) => fleetServiceRow(svc, { here: true })))}
+      ${screenGroup(m)}
       ${terminalGroup(m)}
       ${m.apps && appsGroup(m)}
       ${machineDrop(m)}
@@ -4309,6 +4333,21 @@ function settle() {
       if (m.online) toast(`Rex isn't answering on ${m.name}.`, 'bad');
     }
 
+    const screen = state.screenWake[m.id];
+    if (screen && m.online) {
+      delete state.screenWake[m.id];
+      changed = true;
+      if (isScreenLink(m.remote?.url)) {
+        const go = () => { location.href = m.remote.url; };
+        // Leaving the page by itself is only fine in Fleet.app, which opens the screen on top instead.
+        if (document.documentElement.classList.contains('fleet-app')) setTimeout(go);
+        else toast(`${m.name} is ready.`, 'ok', go, 'Open');
+      }
+    } else if (screen && now - screen > WAKE_TIMEOUT_MS) {
+      delete state.screenWake[m.id];
+      changed = true;
+    }
+
     const stop = state.stopping[m.id];
     if (stop && (!m.online || now - stop > STOP_TIMEOUT_MS)) { delete state.stopping[m.id]; changed = true; }
 
@@ -4418,6 +4457,14 @@ const actions = {
     toast(`Waking ${m.name}…`);
   } }),
   'terminal-open': (id) => run(id, 'terminal-open', {}, { timeoutMs: 30_000, onDone: (res) => openRex(res.url) }),
+  'screen-wake': (id) => {
+    state.screenWake[id] = Date.now();
+    if (wakePhaseOf(machineById(id))) return render();
+    return run(id, 'wol', {}, {
+      onDone: () => { if (!machineById(id).online) state.waking[id] = Date.now(); },
+      onError: () => { delete state.screenWake[id]; },
+    });
+  },
   'terminal-wake': (id) => {
     state.terminalWake[id] = Date.now();
     if (wakePhaseOf(machineById(id))) return render();

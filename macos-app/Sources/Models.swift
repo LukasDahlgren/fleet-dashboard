@@ -79,6 +79,11 @@ struct Machine: Codable, Equatable, Sendable, Identifiable {
         var sessions: [Session]
     }
 
+    struct Remote: Codable, Equatable, Sendable {
+        var url: String?
+        var appUrl: String?
+    }
+
     var id: String
     var kind: String?
     var name: String?
@@ -86,6 +91,8 @@ struct Machine: Codable, Equatable, Sendable, Identifiable {
     var sshReachable: Bool?
     /// Left out by the Hub when Rex isn't set up for this machine.
     var terminal: Terminal?
+    /// Left out by the Hub when remote screen isn't set up for this machine.
+    var remote: Remote?
 
     // Windows: metrics sit in `sys` and `gpu`.
     var mode: String?
@@ -119,6 +126,11 @@ extension Machine {
     /// The Rex link of the session Fleet's Terminal button uses, once it exists.
     var terminalURL: URL? {
         terminal?.sessions.first { $0.fleet == true }.flatMap { RexLink.parse($0.url) }
+    }
+
+    /// The TailRemote page that streams the machine's screen.
+    var screenURL: URL? {
+        remote?.url.flatMap(URL.init(string:)).flatMap { $0.scheme?.lowercased() == "https" && $0.host != nil ? $0 : nil }
     }
 
     var energyMode: EnergyMode? { mode.flatMap(EnergyMode.init) }

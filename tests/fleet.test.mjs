@@ -47,6 +47,7 @@ import { checkSite, cloudAlerts, cloudService, createCloud, validateCloudConfig,
 import railway, { railwayApps, railwayState } from '../hub/cloud/railway.mjs';
 import cloudflare from '../hub/cloud/cloudflare.mjs';
 import gdrive from '../hub/cloud/gdrive.mjs';
+import { allRemoteLinks, remoteLinks } from '../hub/remote.mjs';
 import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
 import {
   batchMessage,
@@ -78,6 +79,20 @@ test('normalizeMac accepts colon and hyphen formats and rejects invalid input', 
   assert.equal(normalizeMac('02:00:00:00:00:01'), '02:00:00:00:00:01');
   assert.throws(() => normalizeMac('not-a-mac'));
   assert.throws(() => normalizeMac('02:00:00:00:00'));
+});
+
+test('remote screen links are checked, and a wrong one is left out', (t) => {
+  const pc = (remote) => ({ id: 'pc', remote });
+  assert.equal(remoteLinks({ id: 'pc' }), undefined);
+  assert.deepEqual(remoteLinks(pc({ url: 'https://pc.ts.net:7443/' })), { url: 'https://pc.ts.net:7443' });
+  const { appUrl } = remoteLinks(pc({ url: 'https://pc.ts.net:7443', rdp: 'pc.ts.net' }));
+  assert.equal(appUrl, 'rdp://full%20address=s%3Apc.ts.net%3A3389');
+  assert.equal(new URL(appUrl).href, appUrl);
+  for (const bad of [{}, { url: 'http://pc.ts.net' }, { url: 'https://me:pw@pc.ts.net' }, { url: 'https://pc.ts.net', rdp: 'pc&x=y' }]) {
+    assert.throws(() => remoteLinks(pc(bad)));
+  }
+  t.mock.method(console, 'error', () => {});
+  assert.deepEqual([...allRemoteLinks([pc({ url: 'nope' }), { id: 'mac', remote: { url: 'https://mac.ts.net' } }]).keys()], ['mac']);
 });
 
 test('buildMagicPacket produces valid 102-byte WOL payload', () => {

@@ -109,6 +109,16 @@ Shows whether the Hub Mac is connected and every device on your tailnet. Add the
 - Devices named `…-rex`, which the Rex app adds, are in a **Rex** group that starts closed. They don't count in the Online number.
 - Devices with Drop notifications on are told once, 14 days before a device's Tailscale login expires, between 9 and 21.
 
+## Screen
+
+A machine's page has a **Screen** group, and the menu bar a screen button, that open its live desktop. [TailRemote](https://github.com/LewisOrton/tailremote), a separate app installed on the machine, does the streaming; Fleet only opens its page.
+
+- Set `remote` per machine in `config.json`. `url` is the address TailRemote shows, such as `https://pc.your-tailnet.ts.net:7443`. On a PC, the optional `rdp` host name adds a Windows App button. Leave `remote` out to hide the group.
+- `Fleet.app` shows the screen in its own window, and closing the window or **Back to Fleet** ends it. Browsers open a new tab.
+- If a PC is asleep, **Wake & open** wakes it first.
+- TailRemote asks for no password: every device your Tailscale rules let reach port 7443 can control the machine.
+- Without TailRemote's Remote Unlock, a PC can't be used while it is locked or signed out.
+
 ## Terminal
 
 Each machine has a **Terminal** button that opens a session named `fleet` in the Rex app, on the Mac or your phone, creating the session if needed. Its page also lists the other open sessions. If a PC is asleep, **Wake & open** wakes it first; on a phone, tap **Open** again if iOS blocks the switch.

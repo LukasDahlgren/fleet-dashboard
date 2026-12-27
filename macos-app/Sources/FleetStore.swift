@@ -161,6 +161,8 @@ final class FleetStore {
     private(set) var pending: [String: FleetAction] = [:] {
         didSet { if pending != oldValue { rebuildFleetDerived() } }
     }
+    /// Machines whose screen opens once they're awake.
+    private(set) var screenWake: [String: Date] = [:]
     /// Active transitions held until the Hub confirms the new state or time runs out.
     private(set) var waking: [String: Date] = [:] {
         didSet { if waking != oldValue { rebuildFleetDerived() } }
@@ -203,6 +205,7 @@ final class FleetStore {
     @ObservationIgnored var onRequestClose: (() -> Void)?
     @ObservationIgnored var onPinChanged: ((Bool) -> Void)?
     @ObservationIgnored var onOpenMainWindow: ((String?) -> Void)?
+    @ObservationIgnored var onOpenScreen: ((Machine) -> Void)?
     @ObservationIgnored var onHubURLChanged: (() -> Void)?
     @ObservationIgnored var onConnectionChanged: ((Connection) -> Void)?
     @ObservationIgnored var onConnectionRecovered: (() -> Void)?
@@ -1369,6 +1372,14 @@ final class FleetStore {
                     show("\(machine.displayName) didn't wake up.", isError: true)
                 }
             }
+            if let since = screenWake[machine.id] {
+                if machine.isOnline {
+                    screenWake[machine.id] = nil
+                    openScreen(on: machine)
+                } else if now.timeIntervalSince(since) > Self.wakeTimeout {
+                    screenWake[machine.id] = nil
+                }
+            }
             if let since = stopping[machine.id] {
                 if !machine.isOnline {
                     stopping[machine.id] = nil
@@ -1443,6 +1454,7 @@ final class FleetStore {
             if case .mode = action {
                 store.modeTransitions[machine.id] = nil
             }
+            if case .wake = action { store.screenWake[machine.id] = nil }
         })
     }
 
@@ -1477,6 +1489,17 @@ final class FleetStore {
             if hub == hubURL { await refresh(fresh: true) }
             if hub == hubURL { pending[machine.id] = nil }
         }
+    }
+
+    /// Shows the machine's screen in the main window, waking it first if needed.
+    func openScreen(on machine: Machine) {
+        guard machine.screenURL != nil else { return }
+        if machine.isOnline {
+            onOpenScreen?(machine)
+            return
+        }
+        screenWake[machine.id] = Date()
+        if wakePhase(for: machine) == nil { run(.wake, on: machine) }
     }
 
     func run(_ action: FleetService.Action, on service: FleetService) {
@@ -1549,6 +1572,7 @@ final class FleetStore {
         onConnectionChanged?(connection)
         pending = [:]
         waking = [:]
+        screenWake = [:]
         stopping = [:]
         restarting = [:]
         modeTransitions = [:]

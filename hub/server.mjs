@@ -35,6 +35,7 @@ import { createLoginReminders } from './login-reminders.mjs';
 import { createServiceRegistry } from './services/registry.mjs';
 import { createTerminals } from './terminals.mjs';
 import { createCloud } from './cloud/index.mjs';
+import { allRemoteLinks } from './remote.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -99,6 +100,7 @@ const webAuthnStore = createWebAuthnStore({
   rpName: config.hubName || 'Fleet',
 });
 const terminals = createTerminals({ rexPath: process.env.FLEET_REX || config.rexPath });
+const remoteLinks = allRemoteLinks(config.machines);
 const PORT = Number(process.env.FLEET_PORT || config.port || 8788);
 const LOCAL_ONLY = process.argv.includes('--local');
 
@@ -515,6 +517,7 @@ async function collectFleet(forceFresh = false) {
     serviceRegistry.collectServices(results),
     ...results.map(async (m, i) => {
       m.terminal = await terminals.view(config.machines[i], { online: m.online, fresh: forceFresh });
+      m.remote = remoteLinks.get(m.id);
     }),
   ]);
   // Sorted by host: machines in config order, then each cloud provider.
@@ -733,6 +736,7 @@ function compactMachine(m) {
     sshReachable: m.sshReachable,
   };
   if (m.terminal !== undefined) out.terminal = m.terminal;
+  if (m.remote !== undefined) out.remote = m.remote;
   if (m.kind === 'windows') {
     out.mode = m.mode;
     if (m.modeBusy !== undefined) out.modeBusy = m.modeBusy;
