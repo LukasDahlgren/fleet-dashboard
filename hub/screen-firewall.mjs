@@ -46,6 +46,8 @@ export function createScreenFirewall({ notify, statusFile = STATUS_FILE, direct 
 }
 
 const LABEL = 'com.lukasdahlgren.fleet-screen-firewall';
+const TAILREMOTE = '/Applications/TailRemote.app/Contents/MacOS/TailRemote';
+const IDLE_MS = 10 * 60_000;
 
 /** The switch for viewing this Mac on a phone. The script opens the port only behind the rule, and drops the rule only once the port is closed. */
 export function createScreenShare({
@@ -54,18 +56,52 @@ export function createScreenShare({
   helper = `/Library/PrivilegedHelperTools/${LABEL}`,
   rule = `/Library/LaunchDaemons/${LABEL}.plist`,
   run = promisify(execFile),
+  notify = async () => {},
+  onChange = () => {},
 } = {}) {
   let busy = false;
+  let lastUsed = null; // when someone last viewed, or it was turned on. Null while off.
+  let failed = false;
   // A rule left behind still stops Private Relay, so that counts as on and can be turned off again.
   const view = () => ({ on: Boolean(direct()) || fs.existsSync(rule), ready: fs.existsSync(helper) });
-  return {
+  /** Someone is viewing. No answer counts as nobody, so it still turns off when TailRemote has quit. */
+  async function hasViewer() {
+    try {
+      const { stdout } = await run(TAILREMOTE, ['status'], { timeout: 15_000 });
+      return /^Sessions:/m.test(stdout) && !/^Sessions:\s*none\s*$/m.test(stdout);
+    } catch {
+      return false;
+    }
+  }
+  const share = {
     view,
+    /** Turns it off once nobody has viewed for 10 minutes. */
+    async check(now = Date.now()) {
+      if (!view().on) { lastUsed = null; failed = false; return; }
+      if (busy || !view().ready) return;
+      if (lastUsed === null || await hasViewer()) lastUsed = now;
+      if (now - lastUsed < IDLE_MS) return;
+      const res = await share.set(false);
+      if (res.status === 200) {
+        console.log('[screen] View on phone turned off, as nobody was viewing.');
+        return onChange();
+      }
+      if (failed) return; // tried again every minute, but said once
+      failed = true;
+      await notify({ title: "View on phone didn't turn off", body: res.data.error });
+    },
+    start() {
+      const tick = () => share.check().catch((err) => console.error('[screen] Idle check failed:', err.message));
+      void tick();
+      setInterval(tick, CHECK_MS).unref();
+    },
     async set(on) {
       if (busy) return { status: 409, data: { error: 'Already switching. Try again in a moment.' } };
       if (!view().ready) return { status: 409, data: { error: 'Set this up once on the Mac: run scripts/mac-screen.sh setup in the Fleet folder.' } };
       busy = true;
       try {
         await run(script, [on ? 'on' : 'off'], { timeout: 40_000 });
+        lastUsed = on ? Date.now() : null;
         return { status: 200, data: { ok: true, ...view() } };
       } catch (err) {
         const reason = String(err.stderr || '').trim().split('\n').pop();
@@ -76,4 +112,5 @@ export function createScreenShare({
       }
     },
   };
+  return share;
 }

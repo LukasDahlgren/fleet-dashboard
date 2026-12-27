@@ -130,7 +130,10 @@ const screenMac = config.machines.find((m) => m.type === 'local-mac' && m.remote
 const screenFirewall = screenMac && createScreenFirewall({
   notify: (message) => pushStore.notifyAll({ ...message, url: `/#/machine/${screenMac.id}`, tag: 'screen-firewall' }),
 });
-const screenShare = screenMac && createScreenShare();
+const screenShare = screenMac && createScreenShare({
+  notify: (message) => pushStore.notifyAll({ ...message, url: `/#/machine/${screenMac.id}`, tag: 'screen-share' }),
+  onChange: () => invalidateFleetCache(),
+});
 const PORT = Number(process.env.FLEET_PORT || config.port || 8788);
 const LOCAL_ONLY = process.argv.includes('--local');
 
@@ -2515,6 +2518,7 @@ async function start() {
   }
   cloud.start();
   screenFirewall?.start();
+  screenShare?.start();
 
   const shutdown = () => {
     bgStopped = true;

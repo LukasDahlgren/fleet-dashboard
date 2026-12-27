@@ -3989,7 +3989,7 @@ function machineControls(m) {
         <span class="row-main">Keep awake</span><span class="switch"></span>
       </button>
       ${m.screenShare && html`<button type="button" class="row is-tall switch-row" role="switch" data-key="share" data-act="screen-share" data-id="${m.id}" aria-checked="${m.screenShare.on ? 'true' : 'false'}" ${new Safe(isBusy(m.id, 'screen-share') ? 'disabled' : '')}>
-        <span class="row-main">View on phone<span class="row-sub">${!m.screenShare.ready ? 'Needs setup on the Mac: scripts/mac-screen.sh setup' : isBusy(m.id, 'screen-share') ? 'Switching…' : 'iCloud Private Relay is off on this Mac while this is on'}</span></span><span class="switch"></span>
+        <span class="row-main">View on phone<span class="row-sub">${!m.screenShare.ready ? 'Needs setup on the Mac: scripts/mac-screen.sh setup' : isBusy(m.id, 'screen-share') ? 'Switching…' : 'Private Relay is off on this Mac while this is on. Turns off after 10 minutes without a viewer.'}</span></span><span class="switch"></span>
       </button>`}`);
   }
   const mode = MODES.find((x) => x.id === m.mode);

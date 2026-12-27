@@ -20,6 +20,9 @@ const escapeHtml = (text) => String(text).replace(/[&<>"]/g, (c) => `&#${c.charC
 const addedTags = (name) => '<link rel="stylesheet" href="/__fleet/connect.css"><link rel="stylesheet" href="/__fleet/phone.css">'
   + `<script defer src="/__fleet/connect.js" data-machine="${escapeHtml(name)}"></script><script type="module" src="/__fleet/phone.js"></script>`;
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
+const MAX_SETTINGS_BYTES = 1024 * 1024;
+// The requests where the page picks the picture's size and frame rate.
+const PICTURE_RE = /^\/api\/(?:offer|sessions\/[^/?]+\/(?:stream|display))(?:\?|$)/;
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const PASS_ON = new Set(['accept', 'accept-language', 'content-type', 'content-length', 'range', 'user-agent']);
 const NOT_BACK = new Set(['connection', 'keep-alive', 'transfer-encoding', 'x-frame-options', 'content-security-policy', 'set-cookie', 'strict-transport-security']);
@@ -53,6 +56,21 @@ export function readDirect(file = TAILREMOTE_SETTINGS) {
   } catch {
     return null;
   }
+}
+
+/** Keeps a phone's picture at HD and 30 fps. The page asks for 4K at the phone's full frame rate. Smaller choices, such as Data Saver, stay. */
+export function phonePicture(text) {
+  let body;
+  try { body = JSON.parse(text); } catch { return text; }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return text;
+  if (typeof body.fps === 'number') body.fps = Math.min(body.fps, 30);
+  const { maxWidth: w, maxHeight: h } = body;
+  if (typeof w === 'number' && typeof h === 'number') {
+    const [maxW, maxH] = h > w ? [1080, 1920] : [1920, 1080];
+    body.maxWidth = w > 0 ? Math.min(w, maxW) : maxW; // 0 means no limit
+    body.maxHeight = h > 0 ? Math.min(h, maxH) : maxH;
+  }
+  return JSON.stringify(body);
 }
 
 const originHostCache = new Map();
@@ -185,7 +203,21 @@ export function createScreenProxy({ upstream, origin, devices, name = '', own })
     out.setTimeout(60_000, () => out.destroy(new Error('timeout')));
     out.on('error', () => plain(res, 502, "The screen isn't answering."));
     res.on('close', () => { if (!res.writableFinished) out.destroy(); });
-    req.pipe(out);
+    if (req.method !== 'POST' || !PICTURE_RE.test(req.url)) return req.pipe(out);
+    const parts = [];
+    let bytes = 0;
+    req.on('data', (part) => {
+      bytes += part.length;
+      if (bytes <= MAX_SETTINGS_BYTES) return parts.push(part);
+      plain(res, 413, 'The request is too large.');
+      out.destroy();
+    });
+    req.on('end', () => {
+      if (out.destroyed) return;
+      const body = Buffer.from(phonePicture(Buffer.concat(parts).toString('utf8')));
+      out.setHeader('content-length', body.length);
+      out.end(body);
+    });
   });
   server.on('close', () => agent.destroy());
   return server;

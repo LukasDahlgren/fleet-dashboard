@@ -50,7 +50,7 @@ import gdrive from '../hub/cloud/gdrive.mjs';
 import { allRemoteLinks, remoteLinks } from '../hub/remote.mjs';
 import { createScreenFirewall, createScreenShare, portIsOpen } from '../hub/screen-firewall.mjs';
 import wsl from '../agent-win/wsl.js';
-import { createScreenProxy, readDirect, phoneScreen } from '../hub/screen-proxy.mjs';
+import { createScreenProxy, phonePicture, readDirect, phoneScreen } from '../hub/screen-proxy.mjs';
 import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
 import { NotConnected, createRexConnections } from '../hub/rex-connection.mjs';
 import { BOLD, CURSOR, UNDERLINE, checkInput, checkSize, createLiveTerminals, exceedsMaxLines, parseScreen, screenDelta, terminalAccess, terminalRefusal } from '../hub/terminal-live.mjs';
@@ -223,6 +223,22 @@ test('phone screen lets in only the listed devices and passes on nothing about t
   assert.equal(last.headers.host, new URL(target).host);
   assert.equal(last.headers['x-filename'], 'a.txt');
   for (const name of ['cookie', 'tailscale-user-login', 'x-forwarded-for', 'x-forwarded-host']) assert.equal(last.headers[name], undefined, name);
+
+  const post = async (url, body) => {
+    await ask(url, { method: 'POST', body, headers: { ...phone, origin, 'content-type': 'application/json' } });
+    return seen.at(-1);
+  };
+  const big = '{"sdp":"å","fps":120,"maxWidth":3840,"maxHeight":2160}';
+  const hd = '{"sdp":"å","fps":30,"maxWidth":1920,"maxHeight":1080}';
+  for (const url of ['/api/offer', '/api/sessions/a%20b/stream', '/api/sessions/1/display']) {
+    const got = await post(url, big);
+    assert.equal(got.body, hd, url);
+    assert.equal(Number(got.headers['content-length']), Buffer.byteLength(hd), url);
+  }
+  assert.equal((await post('/api/clipboard', big)).body, big, 'other requests are left alone');
+  const before = seen.length;
+  assert.equal((await ask('/api/offer', { method: 'POST', body: 'x'.repeat(1024 * 1024 + 1), headers: { ...phone, origin } })).status, 413);
+  assert.equal(seen.length, before);
 });
 
 test("phone screen reaches the Hub's own Mac through Direct Network", async (t) => {
@@ -273,6 +289,61 @@ test('screen firewall: warns once when the rule is missing, and not right after 
   fs.writeFileSync(statusFile, `7446 ${Math.floor(Date.now() / 1000)}\n`);
   await firewall.check();
   assert.equal(firewall.warning(), undefined);
+});
+
+test('phone picture: HD and 30 fps at most, and nothing smaller is raised', () => {
+  const size = (body) => JSON.parse(phonePicture(JSON.stringify(body)));
+  assert.deepEqual(size({ maxWidth: 2160, maxHeight: 3840 }), { maxWidth: 1080, maxHeight: 1920 });
+  assert.deepEqual(size({ maxWidth: 0, maxHeight: 0 }), { maxWidth: 1920, maxHeight: 1080 });
+  assert.deepEqual(size({ fps: 15, maxWidth: 1280, maxHeight: 720, maxBitrateMbps: 3 }), { fps: 15, maxWidth: 1280, maxHeight: 720, maxBitrateMbps: 3 });
+  for (const other of ['not json', '[1]', 'null', '']) assert.equal(phonePicture(other), other);
+});
+
+test('screen share: turns off after 10 minutes without a viewer', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(console, 'log', () => {});
+  const dir = tempDir(t);
+  const helper = path.join(dir, 'helper');
+  fs.writeFileSync(helper, '');
+  let on = true;
+  let sessions = 'Sessions: none';
+  let stuck = false;
+  let changes = 0;
+  const offs = [];
+  const sent = [];
+  const share = createScreenShare({
+    direct: () => (on ? { port: 7446 } : null), script: 'mac-screen.sh', helper, rule: path.join(dir, 'rule'),
+    notify: async (m) => sent.push(m), onChange: () => { changes += 1; },
+    run: async (file, args) => {
+      if (args[0] === 'status') { if (!sessions) throw new Error('gone'); return { stdout: `Status: Ready\n${sessions}\nPeers:\n` }; }
+      offs.push(args[0]);
+      if (stuck) throw Object.assign(new Error('x'), { stderr: 'still open' });
+      on = args[0] === 'on';
+      return { stdout: '' };
+    },
+  });
+  const min = (n) => 1_800_000_000_000 + n * 60_000;
+  await share.check(min(0));
+  await share.check(min(9));
+  sessions = 'Sessions:\n  - iPhone';
+  await share.check(min(12));
+  sessions = '';
+  await share.check(min(21));
+  assert.deepEqual(offs, [], 'counts from the last viewer');
+  stuck = true;
+  await share.check(min(22));
+  await share.check(min(23));
+  assert.equal(sent.length, 1, 'says once that it failed');
+  assert.equal(changes, 0);
+  stuck = false;
+  await share.check(min(24));
+  assert.equal(on, false);
+  assert.equal(changes, 1);
+  await share.check(min(60));
+  assert.deepEqual(offs, ['off', 'off', 'off']);
+  on = true;
+  await share.check(min(61));
+  assert.equal(on, true, 'the 10 minutes start over');
 });
 
 test('screen share: needs setup, switches one at a time, and passes on why it failed', async (t) => {
