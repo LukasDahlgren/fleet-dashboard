@@ -47,7 +47,8 @@ export function createScreenFirewall({ notify, statusFile = STATUS_FILE, direct 
 
 const LABEL = 'com.lukasdahlgren.fleet-screen-firewall';
 const TAILREMOTE = '/Applications/TailRemote.app/Contents/MacOS/TailRemote';
-const IDLE_MS = 10 * 60_000;
+const IDLE_MS = 2 * 60_000;
+const IDLE_CHECK_MS = 15_000; // often enough to notice a short look
 
 /** The switch for viewing this Mac on a phone. The script opens the port only behind the rule, and drops the rule only once the port is closed. */
 export function createScreenShare({
@@ -75,7 +76,7 @@ export function createScreenShare({
   }
   const share = {
     view,
-    /** Turns it off once nobody has viewed for 10 minutes. */
+    /** Turns it off once nobody has viewed for 2 minutes. */
     async check(now = Date.now()) {
       if (!view().on) { lastUsed = null; failed = false; return; }
       if (busy || !view().ready) return;
@@ -86,14 +87,14 @@ export function createScreenShare({
         console.log('[screen] View on phone turned off, as nobody was viewing.');
         return onChange();
       }
-      if (failed) return; // tried again every minute, but said once
+      if (failed) return; // tried again at every check, but said once
       failed = true;
       await notify({ title: "View on phone didn't turn off", body: res.data.error });
     },
     start() {
       const tick = () => share.check().catch((err) => console.error('[screen] Idle check failed:', err.message));
       void tick();
-      setInterval(tick, CHECK_MS).unref();
+      setInterval(tick, IDLE_CHECK_MS).unref();
     },
     async set(on) {
       if (busy) return { status: 409, data: { error: 'Already switching. Try again in a moment.' } };

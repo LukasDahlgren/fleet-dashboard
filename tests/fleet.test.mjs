@@ -299,7 +299,7 @@ test('phone picture: HD and 30 fps at most, and nothing smaller is raised', () =
   for (const other of ['not json', '[1]', 'null', '']) assert.equal(phonePicture(other), other);
 });
 
-test('screen share: turns off after 10 minutes without a viewer', async (t) => {
+test('screen share: turns off after 2 minutes without a viewer', async (t) => {
   t.mock.method(console, 'error', () => {});
   t.mock.method(console, 'log', () => {});
   const dir = tempDir(t);
@@ -324,26 +324,26 @@ test('screen share: turns off after 10 minutes without a viewer', async (t) => {
   });
   const min = (n) => 1_800_000_000_000 + n * 60_000;
   await share.check(min(0));
-  await share.check(min(9));
+  await share.check(min(1.9));
   sessions = 'Sessions:\n  - iPhone';
-  await share.check(min(12));
+  await share.check(min(3));
   sessions = '';
-  await share.check(min(21));
+  await share.check(min(4.9));
   assert.deepEqual(offs, [], 'counts from the last viewer');
   stuck = true;
-  await share.check(min(22));
-  await share.check(min(23));
+  await share.check(min(5));
+  await share.check(min(5.25));
   assert.equal(sent.length, 1, 'says once that it failed');
   assert.equal(changes, 0);
   stuck = false;
-  await share.check(min(24));
+  await share.check(min(5.5));
   assert.equal(on, false);
   assert.equal(changes, 1);
   await share.check(min(60));
   assert.deepEqual(offs, ['off', 'off', 'off']);
   on = true;
   await share.check(min(61));
-  assert.equal(on, true, 'the 10 minutes start over');
+  assert.equal(on, true, 'the 2 minutes start over');
 });
 
 test('screen share: needs setup, switches one at a time, and passes on why it failed', async (t) => {
