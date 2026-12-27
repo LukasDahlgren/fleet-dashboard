@@ -6,7 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { buildMagicPacket, normalizeMac } from '../hub/wol.mjs';
@@ -2331,6 +2331,9 @@ test('app shortcuts: opens and quits a real, windowless Mac app', { skip: proces
   const build = spawn('swiftc', [source, '-o', path.join(bundle, 'Contents/MacOS/FleetTestApp')], { stdio: 'ignore' });
   const [code] = await once(build, 'exit').catch(() => [1]);
   if (code !== 0) return t.skip('swiftc is not available');
+  // macOS remembers every app it has opened, by its real path, even after the bundle is deleted.
+  const registered = fs.realpathSync(bundle);
+  t.after(() => spawnSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', registered]));
 
   const app = { id: bundle, name: 'FleetTestApp', process: 'FleetTestApp.app' };
   const isRunning = async () => (await collectMacStatus({ id: 'mac' })).runningApps.includes(app.process);
