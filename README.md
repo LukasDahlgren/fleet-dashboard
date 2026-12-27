@@ -14,7 +14,7 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - `hub/accounts.mjs` — Accounts: the services you use and pay for, with costs, renewal dates and reminders
   - `hub/logos.mjs` — Finds and saves the logos shown in Accounts
   - `hub/prefs.mjs` — App shortcuts and pinned processes per machine, saved to the gitignored `prefs.json` so every browser shares them
-  - `hub/services/` — Guardrailed service registry, declarative probe/control drivers (`http`, `tcp`, `process`, `launchd`, `docker`, `file`), and pluggable adapters (e.g. `adapters/lumex.mjs`)
+  - `hub/services/` — Guardrailed service registry, declarative probe/control drivers (`http`, `tcp`, `process`, `launchd`, `docker`, `file`), and pluggable adapters (`adapters/lumex.mjs`, and `adapters/tailscale.mjs` for the Hub Mac's connection and the devices on your tailnet)
   - `hub/cloud/` — Railway and Cloudflare apps and Google Drive storage shown as services, with alerts
   - `hub/public/` — The PWA in one static file, styled after Lumex (`design.md` in the Lumex repo): Overview plus a page per machine and per service
 - `services/` & `docs/SERVICE_ONBOARDING.md` — Baseline service templates, onboarding guide, and `scripts/validate-service.mjs` guardrail validator
@@ -100,6 +100,14 @@ Shows how much of your Google storage is used, free and in total. Google counts 
 
 1. On the Hub Mac, install [rclone](https://rclone.org/drive/) and log in to Google with `rclone config`. Fleet needs no token of its own.
 2. Add `"gdrive": { "remote": "gdrive" }` under `cloud` in `config.json`, with the name you gave the remote, and restart the Hub.
+
+## Tailscale
+
+Shows whether the Hub Mac is connected and every device on your tailnet. Add the `tailscale` service from `config.example.json` to `config.json` to turn it on. Fleet never changes Tailscale settings.
+
+- Each device has a menu to send to it with Drop (if it is set up there), copy its address, and test the connection. The test shows the response time and whether traffic goes directly or through a slower relay.
+- Devices named `…-rex`, which the Rex app adds, are in a **Rex** group that starts closed. They don't count in the Online number.
+- Devices with Drop notifications on are told once, 14 days before a device's Tailscale login expires, between 9 and 21.
 
 ## Terminal
 

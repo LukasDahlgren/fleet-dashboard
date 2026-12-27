@@ -731,6 +731,19 @@ body.keyboard-nav .svc-row:has(.svc-name-link:focus-visible) { background: var(-
 .svc-actions .btn { min-height: 28px; padding: 0 11px; font-size: 12px; }
 .svc-busy { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 12px; padding-right: 4px; }
 .head-title { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.row-menu { position: relative; flex: none; margin-right: -8px; }
+.row-menu .drop-menu button { display: flex; align-items: center; gap: 10px; }
+.row-menu .drop-menu .icon { width: 16px; height: 16px; color: var(--text-2); }
+.row.has-menu .row-main, .row.has-menu .row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Lets the open menu reach past the card's edge and over the next card. */
+.card:has(.row-menu .drop-menu) { position: relative; z-index: 20; overflow: visible; }
+.section-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 2px; color: var(--text-2); font-size: 13px; text-align: left; }
+.section-toggle h2 { font-size: 13px; font-weight: 600; }
+.section-toggle > span { margin-left: auto; font-size: 12px; }
+.section-toggle .icon { transition: transform 0.18s var(--ease); }
+.section-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
+.section-toggle + .card { margin-top: 6px; }
+body.keyboard-nav .section-toggle:focus-visible { color: var(--text); }
 .svc-empty-note { padding: 12px 14px; color: var(--text-2); font-size: 12.5px; line-height: 1.5; }
 
 /* Service pages */
@@ -1479,6 +1492,11 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .svc-head .head-bar { flex-wrap: wrap; }
   .svc-head .head-title { flex: 1 1 100%; }
   .svc-head .head-actions { flex: 1; flex-wrap: wrap; }
+  /* With only the refresh button, there's room for it next to the title. */
+  .svc-head .head-bar:has(.head-actions > :only-child) { flex-wrap: nowrap; }
+  .svc-head .head-bar:has(.head-actions > :only-child) .head-title { flex: 1 1 auto; }
+  .svc-head .head-bar:has(.head-actions > :only-child) .head-actions { flex: none; }
+  .section-toggle { min-height: 44px; }
   .svc-facts { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .svc-facts > div:nth-child(odd) { border-left: 0; }
   .svc-facts > div:nth-child(n + 3) { border-top: 1px solid var(--divider); }
@@ -1627,6 +1645,8 @@ const PATHS = {
   image: html`<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="m4 17 5.500-5 4 3.500 2.500-2 4 3.500"/><circle cx="9" cy="9" r="1.2"/>`,
   share: html`<path d="M12 15.5V4.5"/><path d="m8 8.5 4-4 4 4"/><path d="M5.5 13.5V18a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-4.5"/>`,
   download: html`<path d="M12 4.5v11"/><path d="m8 11.5 4 4 4-4"/><path d="M5 19.5h14"/>`,
+  send: html`<path d="M20 4 3.500 10.500l6.500 3 3 6.500z"/><path d="m10 13.500 4-4"/>`,
+  pulse: html`<path d="M3.500 12h4L10 5.500l4 13 2.500-6.500h4"/>`,
   copy: html`<rect x="9" y="9" width="10.5" height="10.5" rx="1.5"/><path d="M5.5 15H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5h8.5A1.5 1.5 0 0 1 15 5v.5"/>`,
   refresh: html`<path d="M20 12a8 8 0 1 1-2.35-5.65L20 8.5"/><path d="M20 4v4.5h-4.5"/>`,
   bell: html`<path d="M18 8a6 6 0 1 0-12 0c0 7-3 8.5-3 8.5h18s-3-1.5-3-8.5"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/>`,
@@ -1655,13 +1675,15 @@ const BRANDS = {
   postgres: ['#7ba6d8', 'M23.5594 14.7228a.5269.5269 0 0 0-.0563-.1191c-.139-.2632-.4768-.3418-1.0074-.2321-1.6533.3411-2.2935.1312-2.5256-.0191 1.342-2.0482 2.445-4.522 3.0411-6.8297.2714-1.0507.7982-3.5237.1222-4.7316a1.5641 1.5641 0 0 0-.1509-.235C21.6931.9086 19.8007.0248 17.5099.0005c-1.4947-.0158-2.7705.3461-3.1161.4794a9.449 9.449 0 0 0-.5159-.0816 8.044 8.044 0 0 0-1.3114-.1278c-1.1822-.0184-2.2038.2642-3.0498.8406-.8573-.3211-4.7888-1.645-7.2219.0788C.9359 2.1526.3086 3.8733.4302 6.3043c.0409.818.5069 3.334 1.2423 5.7436.4598 1.5065.9387 2.7019 1.4334 3.582.553.9942 1.1259 1.5933 1.7143 1.7895.4474.1491 1.1327.1441 1.8581-.7279.8012-.9635 1.5903-1.8258 1.9446-2.2069.4351.2355.9064.3625 1.39.3772a.0569.0569 0 0 0 .0004.0041 11.0312 11.0312 0 0 0-.2472.3054c-.3389.4302-.4094.5197-1.5002.7443-.3102.064-1.1344.2339-1.1464.8115-.0025.1224.0329.2309.0919.3268.2269.4231.9216.6097 1.015.6331 1.3345.3335 2.5044.092 3.3714-.6787-.017 2.231.0775 4.4174.3454 5.0874.2212.5529.7618 1.9045 2.4692 1.9043.2505 0 .5263-.0291.8296-.0941 1.7819-.3821 2.5557-1.1696 2.855-2.9059.1503-.8707.4016-2.8753.5388-4.1012.0169-.0703.0357-.1207.057-.1362.0007-.0005.0697-.0471.4272.0307a.3673.3673 0 0 0 .0443.0068l.2539.0223.0149.001c.8468.0384 1.9114-.1426 2.5312-.4308.6438-.2988 1.8057-1.0323 1.5951-1.6698zM2.371 11.8765c-.7435-2.4358-1.1779-4.8851-1.2123-5.5719-.1086-2.1714.4171-3.6829 1.5623-4.4927 1.8367-1.2986 4.8398-.5408 6.108-.13-.0032.0032-.0066.0061-.0098.0094-2.0238 2.044-1.9758 5.536-1.9708 5.7495-.0002.0823.0066.1989.0162.3593.0348.5873.0996 1.6804-.0735 2.9184-.1609 1.1504.1937 2.2764.9728 3.0892.0806.0841.1648.1631.2518.2374-.3468.3714-1.1004 1.1926-1.9025 2.1576-.5677.6825-.9597.5517-1.0886.5087-.3919-.1307-.813-.5871-1.2381-1.3223-.4796-.839-.9635-2.0317-1.4155-3.5126zm6.0072 5.0871c-.1711-.0428-.3271-.1132-.4322-.1772.0889-.0394.2374-.0902.4833-.1409 1.2833-.2641 1.4815-.4506 1.9143-1.0002.0992-.126.2116-.2687.3673-.4426a.3549.3549 0 0 0 .0737-.1298c.1708-.1513.2724-.1099.4369-.0417.156.0646.3078.26.3695.4752.0291.1016.0619.2945-.0452.4444-.9043 1.2658-2.2216 1.2494-3.1676 1.0128zm2.094-3.988-.0525.141c-.133.3566-.2567.6881-.3334 1.003-.6674-.0021-1.3168-.2872-1.8105-.8024-.6279-.6551-.9131-1.5664-.7825-2.5004.1828-1.3079.1153-2.4468.079-3.0586-.005-.0857-.0095-.1607-.0122-.2199.2957-.2621 1.6659-.9962 2.6429-.7724.4459.1022.7176.4057.8305.928.5846 2.7038.0774 3.8307-.3302 4.7363-.084.1866-.1633.3629-.2311.5454zm7.3637 4.5725c-.0169.1768-.0358.376-.0618.5959l-.146.4383a.3547.3547 0 0 0-.0182.1077c-.0059.4747-.054.6489-.115.8693-.0634.2292-.1353.4891-.1794 1.0575-.11 1.4143-.8782 2.2267-2.4172 2.5565-1.5155.3251-1.7843-.4968-2.0212-1.2217a6.5824 6.5824 0 0 0-.0769-.2266c-.2154-.5858-.1911-1.4119-.1574-2.5551.0165-.5612-.0249-1.9013-.3302-2.6462.0044-.2932.0106-.5909.019-.8918a.3529.3529 0 0 0-.0153-.1126 1.4927 1.4927 0 0 0-.0439-.208c-.1226-.4283-.4213-.7866-.7797-.9351-.1424-.059-.4038-.1672-.7178-.0869.067-.276.1831-.5875.309-.9249l.0529-.142c.0595-.16.134-.3257.213-.5012.4265-.9476 1.0106-2.2453.3766-5.1772-.2374-1.0981-1.0304-1.6343-2.2324-1.5098-.7207.0746-1.3799.3654-1.7088.5321a5.6716 5.6716 0 0 0-.1958.1041c.0918-1.1064.4386-3.1741 1.7357-4.4823a4.0306 4.0306 0 0 1 .3033-.276.3532.3532 0 0 0 .1447-.0644c.7524-.5706 1.6945-.8506 2.802-.8325.4091.0067.8017.0339 1.1742.081 1.939.3544 3.2439 1.4468 4.0359 2.3827.8143.9623 1.2552 1.9315 1.4312 2.4543-1.3232-.1346-2.2234.1268-2.6797.779-.9926 1.4189.543 4.1729 1.2811 5.4964.1353.2426.2522.4522.2889.5413.2403.5825.5515.9713.7787 1.2552.0696.087.1372.1714.1885.245-.4008.1155-1.1208.3825-1.0552 1.717-.0123.1563-.0423.4469-.0834.8148-.0461.2077-.0702.4603-.0994.7662zm.8905-1.6211c-.0405-.8316.2691-.9185.5967-1.0105a2.8566 2.8566 0 0 0 .135-.0406 1.202 1.202 0 0 0 .1342.103c.5703.3765 1.5823.4213 3.0068.1344-.2016.1769-.5189.3994-.9533.6011-.4098.1903-1.0957.333-1.7473.3636-.7197.0336-1.0859-.0807-1.1721-.151zm.5695-9.2712c-.0059.3508-.0542.6692-.1054 1.0017-.055.3576-.112.7274-.1264 1.1762-.0142.4368.0404.8909.0932 1.3301.1066.887.216 1.8003-.2075 2.7014a3.5272 3.5272 0 0 1-.1876-.3856c-.0527-.1276-.1669-.3326-.3251-.6162-.6156-1.1041-2.0574-3.6896-1.3193-4.7446.3795-.5427 1.3408-.5661 2.1781-.463zm.2284 7.0137a12.3762 12.3762 0 0 0-.0853-.1074l-.0355-.0444c.7262-1.1995.5842-2.3862.4578-3.4385-.0519-.4318-.1009-.8396-.0885-1.2226.0129-.4061.0666-.7543.1185-1.0911.0639-.415.1288-.8443.1109-1.3505.0134-.0531.0188-.1158.0118-.1902-.0457-.4855-.5999-1.938-1.7294-3.253-.6076-.7073-1.4896-1.4972-2.6889-2.0395.5251-.1066 1.2328-.2035 2.0244-.1859 2.0515.0456 3.6746.8135 4.8242 2.2824a.908.908 0 0 1 .0667.1002c.7231 1.3556-.2762 6.2751-2.9867 10.5405zm-8.8166-6.1162c-.025.1794-.3089.4225-.6211.4225a.5821.5821 0 0 1-.0809-.0056c-.1873-.026-.3765-.144-.5059-.3156-.0458-.0605-.1203-.178-.1055-.2844.0055-.0401.0261-.0985.0925-.1488.1182-.0894.3518-.1226.6096-.0867.3163.0441.6426.1938.6113.4186zm7.9305-.4114c.0111.0792-.049.201-.1531.3102-.0683.0717-.212.1961-.4079.2232a.5456.5456 0 0 1-.075.0052c-.2935 0-.5414-.2344-.5607-.3717-.024-.1765.2641-.3106.5611-.352.297-.0414.6111.0088.6356.1851z'],
   caddy: ['#3fc06a', 'M11.094.47c-.842 0-1.696.092-2.552.288a11.37 11.37 0 0 0-4.87 2.423 10.632 10.632 0 0 0-2.36 2.826A10.132 10.132 0 0 0 .305 8.582c-.398 1.62-.4 3.336-.043 5.048.085.405.183.809.31 1.212a11.85 11.85 0 0 0 1.662 3.729 3.273 3.273 0 0 0-.086.427 3.323 3.323 0 0 0 2.848 3.71 3.279 3.279 0 0 0 1.947-.346c1.045.51 2.17.864 3.339 1.04a11.66 11.66 0 0 0 4.285-.155 11.566 11.566 0 0 0 4.936-2.485 10.643 10.643 0 0 0 2.352-2.894 11.164 11.164 0 0 0 1.356-4.424 11.214 11.214 0 0 0-.498-4.335c.175-.077.338-.175.486-.293a.444.444 89.992 0 0 .001 0c.402-.322.693-.794.777-1.342a2.146 2.146 0 0 0-1.79-2.434 2.115 2.115 0 0 0-1.205.171c-.038-.043-.078-.086-.113-.13a11.693 11.693 0 0 0-3.476-2.93 13.348 13.348 0 0 0-1.76-.81 13.55 13.55 0 0 0-2.06-.613A12.121 12.121 0 0 0 11.093.47Zm.714.328c.345-.004.688.01 1.028.042a9.892 9.892 0 0 1 2.743.639c.984.39 1.89.958 2.707 1.632.803.662 1.502 1.45 2.091 2.328.026.039.048.08.07.12a2.12 2.12 0 0 0-.435 2.646c-.158.114-.97.692-1.634 1.183-.414.308-.733.557-.733.557l.581.68s.296-.276.665-.638c.572-.562 1.229-1.233 1.395-1.403a2.122 2.122 0 0 0 1.907.677 11.229 11.229 0 0 1-.013 4.046 11.41 11.41 0 0 1-1.475 3.897 12.343 12.343 0 0 1-2.079 2.587c-1.19 1.125-2.633 2.022-4.306 2.531a10.826 10.826 0 0 1-3.973.484 11.04 11.04 0 0 1-3.057-.652 3.304 3.304 0 0 0 1.417-2.294 3.275 3.275 0 0 0-.294-1.842c.18-.162.403-.363.656-.6 1.015-.955 2.353-2.303 2.353-2.303l-.47-.599s-1.63.972-2.801 1.728c-.307.198-.573.378-.777.517a3.273 3.273 0 0 0-1.516-.611c-1.507-.198-2.927.672-3.487 2.017a10.323 10.323 0 0 1-.695-1.078A10.92 10.92 0 0 1 .728 14.8a10.35 10.35 0 0 1-.2-1.212c-.164-1.653.103-3.258.629-4.754a12.95 12.95 0 0 1 1.087-2.288c.57-.968 1.248-1.872 2.069-2.656A11.013 11.013 0 0 1 11.808.797Zm-.147 3.257a3.838 3.838 0 0 0-3.82 3.82v2.36h-.94c-.751 0-1.377.625-1.377 1.377v3.8h1.46v-3.718h9.354v6.264H10.02v1.46h6.4c.751 0 1.377-.625 1.377-1.377v-6.43c0-.751-.626-1.377-1.377-1.377h-.94v-2.36a3.838 3.838 0 0 0-3.82-3.819zm0 1.46a2.371 2.371 0 0 1 2.36 2.36v2.36H9.3v-2.36a2.372 2.372 0 0 1 2.36-2.36zm10.141.392a1.253 1.253 0 0 1 1.296 1.434c-.049.319-.217.59-.453.78-.266.213-.61.318-.968.264a1.253 1.253 0 0 1-1.045-1.42 1.255 1.255 0 0 1 1.17-1.058zM5.384 17.425a2.02 2.02 0 0 1 1.917 1.298c.116.3.159.628.114.967a2.015 2.015 0 0 1-2.249 1.728 2.016 2.016 0 0 1-1.727-2.25 2.017 2.017 0 0 1 1.945-1.743z'],
   gdrive: ['#4285f4', 'M12.01 1.485c-2.082 0-3.754.02-3.743.047.01.02 1.708 3.001 3.774 6.62l3.76 6.574h3.76c2.081 0 3.753-.02 3.742-.047-.005-.02-1.708-3.001-3.775-6.62l-3.76-6.574zm-4.76 1.73a789.828 789.861 0 0 0-3.63 6.319L0 15.868l1.89 3.298 1.885 3.297 3.62-6.335 3.618-6.33-1.88-3.287C8.1 4.704 7.255 3.22 7.25 3.214zm2.259 12.653-.203.348c-.114.198-.96 1.672-1.88 3.287a423.93 423.948 0 0 1-1.698 2.97c-.01.026 3.24.042 7.222.042h7.244l1.796-3.157c.992-1.734 1.85-3.23 1.906-3.323l.104-.167h-7.249z'],
+  // The third value is drawn faintly.
+  tailscale: ['#fff', 'M0 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0zM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0zM18 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0zM9 21a3 3 0 1 0 6 0a3 3 0 1 0-6 0z', 'M0 3a3 3 0 1 0 6 0a3 3 0 1 0-6 0zM9 3a3 3 0 1 0 6 0a3 3 0 1 0-6 0zM18 3a3 3 0 1 0 6 0a3 3 0 1 0-6 0zM0 21a3 3 0 1 0 6 0a3 3 0 1 0-6 0zM18 21a3 3 0 1 0 6 0a3 3 0 1 0-6 0z'],
   bitwarden: ['#175ddc', 'M3.75 0A3.75 3.75 0 000 3.75v16.5A3.75 3.75 0 003.75 24h16.5A3.75 3.75 0 0024 20.25V3.75A3.75 3.75 0 0020.25 0zm1.36 2.92h13.8c.208 0 .388.076.54.228a.737.737 0 01.227.539v9.2c0 .687-.134 1.367-.401 2.042a7.618 7.618 0 01-.995 1.797 11.097 11.097 0 01-1.413 1.528c-.547.495-1.052.906-1.515 1.234-.464.327-.947.636-1.45.928-.503.291-.86.489-1.072.593-.212.104-.381.184-.51.24a.687.687 0 01-.31.071.688.688 0 01-.312-.072 13.784 13.784 0 01-.51-.24 20.61 20.61 0 01-1.071-.592 19.133 19.133 0 01-1.45-.928 16.457 16.457 0 01-1.515-1.234 11.11 11.11 0 01-1.414-1.528 7.617 7.617 0 01-.994-1.797 5.502 5.502 0 01-.401-2.042v-9.2c0-.208.076-.387.227-.54a.737.737 0 01.54-.227zm6.9 2.3v13.62c.95-.502 1.801-1.05 2.552-1.64 1.877-1.47 2.815-2.907 2.815-4.313V5.22Z'],
 };
 
 function serviceIconMarkup(svc) {
   if (Object.hasOwn(BRANDS, svc.icon)) {
-    const [color, d] = BRANDS[svc.icon];
-    return html`<svg class="icon" data-icon="brand-${svc.icon}" viewBox="0 0 24 24" fill="${color}" aria-hidden="true"><path d="${d}"/></svg>`;
+    const [color, d, faint] = BRANDS[svc.icon];
+    return html`<svg class="icon" data-icon="brand-${svc.icon}" viewBox="0 0 24 24" fill="${color}" aria-hidden="true"><path d="${d}"/>${faint && html`<path d="${faint}" opacity=".25"/>`}</svg>`;
   }
   // A website without a logo of its own gets its first letter.
   if (svc.icon === 'globe' && svc.url) return html`<span class="svc-letter">${[...svc.name][0]?.toUpperCase()}</span>`;
@@ -1975,6 +1997,7 @@ const state = {
   webauthnBusy: false,
   dropMenuId: null,      // item id whose "more" menu is open
   dropMenuUp: false,
+  openSections: {},      // `<service>:<section>` -> true, for sections that start closed
   dropExpandedId: null,  // text item shown in full
   dropUpload: null,      // { name, pct }
   dropStaged: [],        // [{ id, file, name, size, isImage, previewUrl }]
@@ -2019,6 +2042,8 @@ const serviceMachineLabel = (svc) => (svc.machineId && svc.machineId === resolve
 // Fleet.app's links use #/machine/<id>, the page itself #/<id>.
 const machineByRoute = (route) => machineById(route.replace(/^machine\//, ''));
 const fleetServices = () => state.data?.fleetServices || [];
+/** Network services, like Tailscale, are listed apart from the rest. */
+const splitServices = (svcs) => [svcs.filter((svc) => svc.category !== 'network'), svcs.filter((svc) => svc.category === 'network')];
 /** Services on your machines, plus every cloud app, including those hidden from Services. */
 const projects = () => [...fleetServices().filter((svc) => svc.machineId !== 'cloud'), ...(state.data?.projects || [])];
 const quickAccess = () => state.data?.prefs?.quickAccess || [];
@@ -2476,10 +2501,14 @@ function quickAccessSection() {
   </section>`;
 }
 
+function networkSection(svcs) {
+  return svcs.length > 0 && html`<div class="overview-section" data-key="network">${group('fleet-network', 'Network', svcs.map((svc) => fleetServiceRow(svc)))}</div>`;
+}
+
 function overview() {
   const list = machines();
   const warnings = list.flatMap(notices);
-  const svcs = state.data.fleetServices || [];
+  const [svcs, network] = splitServices(fleetServices());
   return html`
     <header class="hero" data-key="hero">
       <div class="hero-bar">
@@ -2492,6 +2521,7 @@ function overview() {
     ${quickAccessSection()}
     <section class="machines is-compact ${list.length === 4 ? 'is-even' : ''}" data-key="machines" aria-label="Machines">${list.map(machineCard)}</section>
     ${svcs.length > 0 && html`<div class="overview-section">${group('fleet-services', 'Services', svcs.map((svc) => fleetServiceRow(svc)), { action: quickAccess().length ? '' : projectsLink })}</div>`}
+    ${networkSection(network)}
     ${accountsSection()}`;
 }
 
@@ -2729,9 +2759,9 @@ function machinesPage() {
 }
 
 function servicesPage() {
-  const svcs = fleetServices();
-  return listPage('Services', svcs.length > 0
-    ? html`<div class="overview-section" data-key="services"><div class="group-head"><h2>Watched</h2>${projectsLink}</div><div class="card">${svcs.map((svc) => fleetServiceRow(svc))}</div></div>`
+  const [svcs, network] = splitServices(fleetServices());
+  return listPage('Services', svcs.length + network.length > 0
+    ? html`${svcs.length > 0 && html`<div class="overview-section" data-key="services"><div class="group-head"><h2>Watched</h2>${projectsLink}</div><div class="card">${svcs.map((svc) => fleetServiceRow(svc))}</div></div>`}${networkSection(network)}`
     : html`<p class="dim" data-key="empty">No services.</p>`);
 }
 
@@ -3358,7 +3388,7 @@ function machinePage(m) {
     : m.online ? (state.stopping[m.id] ? 'Shutting down…' : 'On')
     : wakePhaseOf(m) ? 'Waking…' : 'Offline';
   const alerts = notices(m);
-  const svcs = fleetServices().filter((svc) => svc.machineId === m.id);
+  const [svcs, network] = splitServices(fleetServices().filter((svc) => svc.machineId === m.id));
   return html`
     <header class="head is-narrow" data-key="head-${m.id}">
       ${backButton('#/machines')}
@@ -3375,6 +3405,7 @@ function machinePage(m) {
     </header>
     <div class="stack" data-key="stack-${m.id}">
       ${svcs.length > 0 && group('services', 'Services', svcs.map((svc) => fleetServiceRow(svc, { here: true })))}
+      ${network.length > 0 && group('network', 'Network', network.map((svc) => fleetServiceRow(svc, { here: true })))}
       ${terminalGroup(m)}
       ${m.apps && appsGroup(m)}
       ${machineDrop(m)}
@@ -3522,17 +3553,49 @@ function serviceLogoLarge(svc) {
 
 const toneClass = (tone) => tone === 'warn' ? 'is-warn' : tone === 'bad' ? 'is-bad' : '';
 
-function renderServiceRow(row, svc, m, idx) {
-  const key = `srow-${svc.id}-${idx}`;
+/** Drop can send to this device from here: it is set up, and it isn't the one you're on. */
+const canSendTo = (deviceId) => Boolean(state.drop) && state.drop.authorized !== false
+  && deviceId !== resolvedThisDeviceId() && dropDevices().some((t) => t.id === deviceId);
+
+/** The three-dot menu on a row. It shares its state, placement and closing with the menus in Drop. */
+function rowMenu(row, m, svc, key) {
+  const acts = (row.actions || []).filter((act) => act.dropTo ? canSendTo(act.dropTo) : act.copyText || m);
+  if (!acts.length) return '';
+  const open = state.dropMenuId === key;
+  const busy = m && acts.some((act) => act.action && isBusy(m.id, act.action));
+  const item = (act) => {
+    const target = act.dropTo ? html`data-act="drop-to" data-id="${act.dropTo}"`
+      : act.copyText ? html`data-act="copy-text" data-arg="${act.copyText}"`
+      : html`data-act="svc-act" data-id="${m.id}" data-arg="${act.action}" data-svc="${svc.id}"`;
+    return html`<button type="button" data-key="${act.icon}" ${target}>${icon(act.icon)}${act.label}</button>`;
+  };
+  return html`<div class="row-menu" data-key="${key}-menu">
+    <button type="button" class="icon-btn" data-key="more" data-act="drop-menu" data-id="${key}" aria-expanded="${open ? 'true' : 'false'}" aria-label="More for ${row.label}" ${new Safe(busy ? 'disabled' : '')}>${busy ? spinner() : icon('more', 'icon-sm')}</button>
+    ${open && html`<div class="drop-menu ${state.dropMenuUp ? 'is-up' : ''}" data-key="menu">${acts.map(item)}</div>`}
+  </div>`;
+}
+
+/** "This phone" on the row for the device you're on. */
+function thisDeviceText(row) {
+  const me = thisDeviceObj();
+  if (!me || !row.actions?.some((act) => act.dropTo === me.id)) return '';
+  return me.kind === 'phone' ? 'This phone' : me.kind === 'tablet' ? 'This tablet' : 'This machine';
+}
+
+function renderServiceRow(row, svc, m, idx, secId) {
+  const key = `srow-${svc.id}-${secId}-${idx}`;
   if (row.kind !== 'action') {
     const off = row.kind === 'status' && !toneClass(row.tone) && (row.tone === 'off' || !row.ok);
     const mono = row.kind === 'time' || (row.kind === 'kv' && row.mono !== false);
     const dim = off || row.kind === 'time' || row.tone === 'dim';
     const href = webUrl(row.url);
-    return html`<div class="row ${row.sub || row.icon ? 'is-tall' : ''} ${href ? 'svc-row' : ''}" data-key="${key}">
+    const sub = [row.sub, thisDeviceText(row)].filter(Boolean).join(' · ');
+    const dotOnly = row.kind === 'status' && row.dotOnly;
+    return html`<div class="row ${row.actions ? 'has-menu' : ''} ${sub || row.icon ? 'is-tall' : ''} ${href ? 'svc-row' : ''}" data-key="${key}">
       ${row.icon && html`<span class="svc-icon" aria-hidden="true">${serviceIconMarkup({ icon: row.icon })}</span>`}
-      <span class="row-main">${href ? html`<a class="svc-name-link" href="${href}" target="_blank" rel="noopener">${row.label}</a>` : row.label}${row.sub && html`<span class="row-sub">${row.sub}</span>`}</span>
-      <span class="row-value ${mono ? 'mono' : ''} ${dim ? 'dim' : ''} ${toneClass(row.tone)}">${row.kind === 'status' && html`<span class="dot ${off ? 'is-off' : toneClass(row.tone)}"></span>`}${row.kind === 'time' ? ago(row.at) : row.value}</span>
+      <span class="row-main">${href ? html`<a class="svc-name-link" href="${href}" target="_blank" rel="noopener">${row.label}</a>` : row.label}${sub && html`<span class="row-sub">${sub}</span>`}</span>
+      <span class="row-value ${mono ? 'mono' : ''} ${dim ? 'dim' : ''} ${toneClass(row.tone)}">${row.kind === 'status' && html`<span class="dot ${off ? 'is-off' : toneClass(row.tone)}" ${dotOnly && html`role="img" title="${row.value}" aria-label="${row.value}"`}></span>`}${row.kind === 'time' ? ago(row.at) : !dotOnly && row.value}</span>
+      ${rowMenu(row, m, svc, key)}
     </div>`;
   }
 
@@ -3563,10 +3626,18 @@ function renderServiceRow(row, svc, m, idx) {
 
 function renderServiceSection(sec, svc, m) {
   const body = sec.rows && sec.rows.length > 0
-    ? sec.rows.map((r, i) => renderServiceRow(r, svc, m, i))
+    ? sec.rows.map((r, i) => renderServiceRow(r, svc, m, i, sec.id))
     : sec.emptyNote
       ? html`<p class="svc-empty-note">${sec.emptyNote}</p>`
       : '';
+  if (sec.collapsed) {
+    const id = `${svc.id}:${sec.id}`;
+    const open = Boolean(state.openSections[id]);
+    return html`<section data-key="${sec.id}">
+      <button type="button" class="section-toggle" data-key="toggle" data-act="toggle-section" data-id="${id}" aria-expanded="${open ? 'true' : 'false'}"><h2>${sec.title}</h2><span>${sec.summary}</span>${icon('down', 'icon-sm')}</button>
+      ${open && html`<div class="card" data-key="card">${body}</div>`}
+    </section>`;
+  }
   return group(sec.id || `sec-${sec.title}`, sec.title, body);
 }
 
@@ -3856,7 +3927,8 @@ function syncNativeGlass() {
 function renderNav(current, tab, currentSvc) {
   const hubName = state.data?.hubName || 'Fleet';
   const list = machines();
-  const svcs = fleetServices();
+  const [ownServices, network] = splitServices(fleetServices());
+  const svcs = [...ownServices, ...network];
   const tabHref = tab === 'overview' ? '#/' : `#/${tab}`;
   const activeHref = currentSvc ? serviceHref(currentSvc) : current ? `#/${encodeURIComponent(current.id)}` : tabHref;
   const dropCount = state.drop?.stats?.count || 0;
@@ -3876,7 +3948,7 @@ function renderNav(current, tab, currentSvc) {
     const m = machineById(svc.machineId);
     const tr = serviceTransitionOf(svc, m);
     const startBusy = m && svc.startAction && isBusy(m.id, svc.startAction.action);
-    return `${svc.id}:${svc.name}:${svc.icon || ''}:${svc.running ? 1 : 0}:${svc.streaming ? 1 : 0}:${svc.degraded ? 1 : 0}:${tr || ''}:${svc.busy || startBusy ? 1 : 0}:${svc.startAction?.action || ''}:${svc.startAction?.label || ''}:${svc.statusText || ''}`;
+    return `${svc.id}:${svc.name}:${svc.icon || ''}:${svc.category || ''}:${svc.running ? 1 : 0}:${svc.streaming ? 1 : 0}:${svc.degraded ? 1 : 0}:${tr || ''}:${svc.busy || startBusy ? 1 : 0}:${svc.startAction?.action || ''}:${svc.startAction?.label || ''}:${svc.statusText || ''}`;
   }).join(',');
   const warnSig = allWarnings.map((n) => `${n.id}:${n.bad ? 1 : 0}:${n.text}`).join('|');
   const structKey = `${hubName}|d:${dropCount}|err:${state.error ? 1 : 0}|has:${state.data ? 1 : 0}|m:${machineSig}|s:${svcSig}|w:${warnSig}`;
@@ -3904,8 +3976,10 @@ function renderNav(current, tab, currentSvc) {
       ${navItem('#/services', 'grid', 'Services', '', 'nav-tab')}
       ${list.length > 0 && html`<div class="nav-section" data-key="nav-sec-machines"><span>Machines</span><span class="nav-section-count">${onlineCount}/${list.length}</span></div>`}
       ${list.map((m) => navMachineRow(m, m === current))}
-      ${svcs.length > 0 && html`<div class="nav-section" data-key="nav-sec-services"><span>Services</span></div>`}
-      ${svcs.map((svc) => navServiceRow(svc, svc === currentSvc))}
+      ${ownServices.length > 0 && html`<div class="nav-section" data-key="nav-sec-services"><span>Services</span></div>`}
+      ${ownServices.map((svc) => navServiceRow(svc, svc === currentSvc))}
+      ${network.length > 0 && html`<div class="nav-section" data-key="nav-sec-network"><span>Network</span></div>`}
+      ${network.map((svc) => navServiceRow(svc, svc === currentSvc))}
       <div class="nav-bottom" data-key="nav-bottom">
         ${allWarnings.length > 0 && html`<button type="button" class="nav-alert ${anyBad ? 'is-bad' : ''}" data-key="nav-alert" data-href="${alertHref}" title="${alertTitle}">${icon('alert', 'icon-sm')}<span class="nav-alert-text">${alertLabel}</span></button>`}
         <div class="nav-foot" data-key="nav-foot">${footContent}</div>
@@ -4437,6 +4511,14 @@ const actions = {
   },
   'ask-lumex-stop': (id) => { state.timerOpen = null; state.modeOpen = null; state.confirm = `${id}:lumex-stop`; render(); },
   'ask-power': (id) => { state.timerOpen = null; state.modeOpen = null; state.confirm = state.confirm === `${id}:power` ? null : `${id}:power`; render(); },
+  'toggle-section': (id) => { state.openSections[id] = !state.openSections[id]; render(); },
+  'drop-to': (deviceId) => {
+    if (!canSendTo(deviceId)) return;
+    state.dropTarget = deviceId;
+    if (isShrinking()) state.shrinkTarget = deviceId;
+    writeStoredTarget(deviceId);
+    navigateToHash('#/drop');
+  },
   'copy-text': (_id, text) => { if (text) void copyText(text); },
   cancel: () => { state.confirm = null; state.timerOpen = null; state.modeOpen = null; render(); },
 

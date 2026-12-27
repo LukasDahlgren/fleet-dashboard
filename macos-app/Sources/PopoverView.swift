@@ -18,9 +18,15 @@ struct PopoverView: View {
                                 Separator()
                                 MachineView(store: store, machine: machine)
                             }
-                            if !snapshot.services.isEmpty {
+                            let services = snapshot.services.filter { !$0.isNetwork }
+                            let network = snapshot.services.filter(\.isNetwork)
+                            if !services.isEmpty {
                                 Separator()
-                                ServicesView(store: store, services: snapshot.services)
+                                ServicesView(store: store, title: "Services", services: services)
+                            }
+                            if !network.isEmpty {
+                                Separator()
+                                ServicesView(store: store, title: "Network", services: network)
                             }
                         }
                         .disabled(!store.isConnected)
@@ -538,15 +544,32 @@ private struct EnergyModeControl: View {
 
 private struct ServicesView: View {
     let store: FleetStore
+    let title: String
     let services: [FleetService]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("Services").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
+            Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
             ForEach(services) { ServiceRow(store: store, service: $0) }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
+    }
+}
+
+/// Three by three dots, with the middle row and the bottom center solid.
+private struct TailscaleLogo: View {
+    var body: some View {
+        Canvas { context, size in
+            let dot = size.width / 4, step = dot * 1.5
+            for row in 0..<3 {
+                for column in 0..<3 {
+                    let solid = row == 1 || (row == 2 && column == 1)
+                    let rect = CGRect(x: Double(column) * step, y: Double(row) * step, width: dot, height: dot)
+                    context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(solid ? 1 : 0.25)))
+                }
+            }
+        }
     }
 }
 
@@ -565,6 +588,8 @@ private struct ServiceIcon: View {
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
+            } else if iconKey == "tailscale" {
+                TailscaleLogo().frame(width: 13, height: 13)
             } else {
                 Image(systemName: symbolName)
                     .font(.system(size: 11.5, weight: .medium))

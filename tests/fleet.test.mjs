@@ -39,6 +39,7 @@ import {
   validateServicesConfig,
 } from '../hub/services/schema.mjs';
 import { evaluateDeclarativeService, runControl, runProbe } from '../hub/services/drivers.mjs';
+import { createLoginReminders } from '../hub/login-reminders.mjs';
 import { createServiceRegistry } from '../hub/services/registry.mjs';
 import { accountDue, createAccountStore, monthlyTotals, nextCharge, validateAccount } from '../hub/accounts.mjs';
 import { createLogoStore, findLogo, iconLinks, imageType, isPublicAddress, logoHost, publicGet } from '../hub/logos.mjs';
@@ -3446,4 +3447,131 @@ test('local-mac sleep action disables keep-awake and succeeds in dry-run mode', 
   assert.equal(body.sleeping, true);
   assert.equal(body.keepAwake, false);
   assert.match(body.message, /sleep/i);
+});
+
+test('Tailscale adapter lists devices and only alerts on real problems', async () => {
+  const inDays = (n) => new Date(Date.now() + n * 86_400_000).toISOString();
+  const node = (name, extra = {}) => ({
+    HostName: name, DNSName: `${name}.example.ts.net.`, TailscaleIPs: ['100.64.0.1'], OS: 'macOS',
+    Online: true, LastSeen: '0001-01-01T00:00:00Z', KeyExpiry: inDays(100), ...extra,
+  });
+  const probe = async (status, ok = true) => {
+    const registry = createServiceRegistry({
+      config: {
+        machines: [{ id: 'mac', type: 'local-mac', name: 'Mac' }],
+        services: [{ id: 'tailscale', name: 'Tailscale', machineId: 'mac', icon: 'tailscale', category: 'network', adapter: 'tailscale' }],
+      },
+      run: async () => ({ ok, stdout: typeof status === 'string' ? status : JSON.stringify(status) }),
+    });
+    return (await registry.collectServices([{ id: 'mac', name: 'Mac', online: true }]))[0];
+  };
+  const up = (peers = {}, extra = {}) => ({ BackendState: 'Running', Health: [], Self: node('hub'), Peer: peers, ...extra });
+
+  // A sleeping device is normal
+  const ok = await probe(up({ a: node('pc', { Online: false, LastSeen: inDays(-3) }), b: node('phone', { KeyExpiry: undefined }) }));
+  assert.equal(ok.running, true);
+  assert.equal(ok.degraded, false);
+  assert.equal(ok.alert, null);
+  assert.equal(ok.statusText, 'Connected');
+  assert.deepEqual([ok.icon, ok.category], ['tailscale', 'network']);
+  assert.throws(() => validateServicesConfig([{ id: 'x', name: 'X', machineId: 'mac', adapter: 'tailscale', category: 'nope' }]), /category/);
+  assert.equal(ok.facts[0].value, '2 of 3');
+  assert.equal(ok.facts.length, 2);
+  assert.deepEqual(ok.sections[0].rows.map((r) => [r.label, r.value]), [['hub', 'Online'], ['phone', 'Online'], ['pc', 'Offline']]);
+  assert.match(ok.sections[0].rows[2].sub, /^100\.64\.0\.1 · Last seen 3 days ago$/);
+  assert.deepEqual([ok.startAction, ok.stopAction, ok.actions], [null, null, []]);
+
+  const expiring = await probe(up({ a: node('pc', { KeyExpiry: inDays(5) }), b: node('old', { KeyExpiry: inDays(-1) }) }));
+  assert.equal(expiring.running, true);
+  assert.match(expiring.alert.text, /Expired: old\. Expires soon: pc\./);
+  assert.equal(expiring.alert.tone, 'warn');
+
+  assert.equal((await probe(up({}, { Health: ['DNS is broken.'] }))).alert.text, 'DNS is broken.');
+
+  for (const [status, text, runOk] of [
+    [{ BackendState: 'Stopped', Self: node('hub') }, 'Disconnected'],
+    [{ BackendState: 'NeedsLogin' }, 'Logged out'],
+    [up({}, { Self: node('hub', { Online: false }) }), 'No connection'],
+    ['not json', 'Not responding'],
+    ['', 'Not responding', false],
+  ]) {
+    const down = await probe(status, runOk);
+    assert.equal(down.running, false);
+    assert.equal(down.statusText, text);
+    assert.ok(down.alert);
+  }
+});
+
+test('Tailscale rows offer Drop, copy and ping, and only tailnet devices can be pinged', async () => {
+  const status = {
+    BackendState: 'Running', Health: [],
+    Self: { DNSName: 'hub.x.ts.net.', TailscaleIPs: ['100.64.0.1'], Online: true },
+    Peer: {
+      a: { DNSName: 'phone.x.ts.net.', TailscaleIPs: ['100.64.0.2'], Online: true },
+      b: { DNSName: 'pc.x.ts.net.', TailscaleIPs: ['100.64.0.3'], Online: false },
+    },
+  };
+  let ping = '';
+  const calls = [];
+  const registry = createServiceRegistry({
+    config: {
+      machines: [{ id: 'mac', type: 'local-mac', name: 'Mac' }],
+      services: [{ id: 'tailscale', name: 'Tailscale', machineId: 'mac', adapter: 'tailscale' }],
+    },
+    dropDeviceFor: (ips) => (ips.includes('100.64.0.2') ? 'iphone' : null),
+    run: async (_bin, args) => {
+      calls.push(args);
+      // Exits with an error when no direct path was found, even though the device answered.
+      return args[0] === 'ping' ? { ok: false, stdout: ping } : { ok: true, stdout: JSON.stringify(status) };
+    },
+  });
+  status.Peer.c = { DNSName: 'pc-rex.x.ts.net.', TailscaleIPs: ['100.64.0.4'], Online: true };
+  const [svc] = await registry.collectServices([{ id: 'mac', name: 'Mac', online: true }]);
+  // Rex devices get a closed group of their own and don't count as online
+  assert.equal(svc.facts[0].value, '2 of 3');
+  const [, rex] = svc.sections;
+  assert.deepEqual([rex.title, rex.collapsed, rex.summary, rex.rows.map((r) => r.label)], ['Rex', true, '1 of 1 online', ['pc-rex']]);
+  const [hub, phone, pc] = svc.sections[0].rows;
+  assert.deepEqual(hub.actions.map((a) => a.icon), ['copy']);
+  assert.deepEqual(pc.actions.map((a) => a.icon), ['copy']);
+  assert.deepEqual(phone.actions, [
+    { icon: 'send', label: 'Send with Drop', dropTo: 'iphone' },
+    { icon: 'copy', label: 'Copy address', copyText: 'phone.x.ts.net' },
+    { icon: 'pulse', label: 'Test connection', action: 'service:tailscale:ping-100.64.0.2' },
+  ]);
+
+  const act = async (action) => {
+    const { spec, op } = registry.parseServiceAction('mac', action);
+    return registry.executeServiceAction(spec, op);
+  };
+  ping = 'pong from phone (100.64.0.2) via DERP(hel) in 45ms\npong from phone (100.64.0.2) via 192.168.1.5:41641 in 9ms\n';
+  assert.match((await act(phone.actions[2].action)).data.message, /^phone answered in 9 ms, with a direct/);
+  ping = 'pong from phone (100.64.0.2) via DERP(hel) in 45ms\ndirect connection not established\n';
+  assert.match((await act(phone.actions[2].action)).data.message, /45 ms, through a relay/);
+  ping = '';
+  assert.equal((await act(phone.actions[2].action)).status, 504);
+
+  const pings = calls.filter((a) => a[0] === 'ping').length;
+  assert.equal((await act('service:tailscale:ping-8.8.8.8')).status, 404);
+  assert.equal((await act('service:tailscale:ping---help')).status, 404);
+  assert.equal((await act('service:tailscale:down')).status, 400);
+  assert.equal(calls.filter((a) => a[0] === 'ping').length, pings);
+});
+
+test('Tailscale login reminders go out once per expiry, in the daytime, and survive a restart', async (t) => {
+  const dataDir = tempDir(t);
+  const noon = new Date(2027, 4, 20, 12);
+  const device = (name, days) => ({ suggestedName: name, dnsName: `${name}.x.ts.net`, keyExpiry: new Date(noon.getTime() + days * 86_400_000).toISOString() });
+  const devices = [device('pc', 9), device('phone', 30), { suggestedName: 'nas', dnsName: 'nas.x.ts.net', keyExpiry: null }];
+  const messages = [];
+  const send = (sent) => async (m) => { messages.push(m); return { sent }; };
+  const reminders = createLoginReminders({ dataDir });
+  assert.equal(await reminders.send(send(1), devices, new Date(2027, 4, 20, 3)), 0); // at night
+  assert.equal(await reminders.send(send(0), devices, noon), 0); // nobody got it
+  assert.equal(await reminders.send(send(1), devices, noon), 1);
+  assert.equal(messages[1].title, 'Tailscale login: pc expires 29 May 2027');
+  assert.equal(await createLoginReminders({ dataDir }).send(send(1), devices, noon), 0);
+  // Logging in again gives a new date, which gets its own reminder.
+  assert.equal(await reminders.send(send(1), [device('pc', 10)], noon), 1);
+  assert.equal(messages.length, 3);
 });

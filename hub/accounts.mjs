@@ -9,8 +9,8 @@ export const MAX_ACCOUNTS = 300;
 const CYCLE_MONTHS = { monthly: 1, yearly: 12 };
 // Yearly charges are bigger and easier to forget, so they get more notice.
 const LEAD_DAYS = { trial: 3, monthly: 3, yearly: 7, usage: 3 };
-const REMIND_FROM_HOUR = 9;
-const REMIND_UNTIL_HOUR = 21;
+export const REMIND_FROM_HOUR = 9;
+export const REMIND_UNTIL_HOUR = 21;
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isBlank = (v) => v === undefined || v === null || (typeof v === 'string' && !v.trim());

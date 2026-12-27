@@ -15,7 +15,8 @@ Start from [services/TEMPLATE.service.json](../services/TEMPLATE.service.json). 
 - `id` — unique lowercase slug (`^[a-z0-9][a-z0-9_-]{0,47}$`)
 - `name` — display name in the sidebar, overview, and `Fleet.app`
 - `machineId` — host machine ID from `config.machines`
-- `icon` — built-in icon (`server`, `globe`, `terminal`, `database`, `cpu`, `sparkles`, `file`, `play`, `mac`, `pc`, `lumex`, `gdrive`) or a custom image at `/icons/<name>.png` / `.svg` (stored in `hub/public/icons/`)
+- `icon` — built-in icon (`server`, `globe`, `terminal`, `database`, `cpu`, `sparkles`, `file`, `play`, `mac`, `pc`, `lumex`, `gdrive`, `tailscale`) or a custom image at `/icons/<name>.png` / `.svg` (stored in `hub/public/icons/`)
+- `category` *(optional)* — `service` (default), or `network` to list it under **Network**, apart from the other services
 - `url` *(optional)* — `http://` or `https://` web UI link shown as the **Open** button and **Access** card
 - `port` *(optional)* — host port, used by the validator to catch collisions on the same machine
 - `description` *(optional)* — short one-liner for the service page header

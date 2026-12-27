@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import net from 'node:net';
 import { execFile } from 'node:child_process';
 
-function defaultRun(cmd, args = [], timeout = 4000) {
+export function defaultRun(cmd, args = [], timeout = 4000) {
   return new Promise((resolve) => {
     execFile(cmd, args, { timeout, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
       resolve({

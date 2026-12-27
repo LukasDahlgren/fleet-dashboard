@@ -95,11 +95,14 @@ export default {
             { kind: 'status', label: 'Service', ok: healthy, value: healthy ? 'Running' : 'Stopped' },
           ],
         },
+        // A section with `collapsed: true` starts closed, with `summary` (like '1 of 3 online') next to its title.
         // Add service-specific cards, shown below each other, using:
-        //   { kind: 'status', label, ok, tone?, value, sub? }
+        //   { kind: 'status', label, ok, tone?, value, sub?, dotOnly? }  (dotOnly shows just the colored dot, with value as its tooltip)
         //   { kind: 'kv', label, value, sub?, tone?, mono? }
         //   { kind: 'time', label, at: '<ISO-8601>', sub? }
         //   { kind: 'action', label, sub?, buttonLabel, action? | url? | copyText?, confirm?, tone? }
+        // Rows except actions also take up to three entries for a three-dot menu in `actions`, for harmless things (there is no confirm step):
+        //   { icon: 'send' | 'copy' | 'pulse', label, action? | copyText? | dropTo?: '<Drop device id>' }
         // Rows also take `icon` (ROW_ICONS in hub/services/schema.mjs) and, except actions, `url` to make the row a link.
       ],
     };

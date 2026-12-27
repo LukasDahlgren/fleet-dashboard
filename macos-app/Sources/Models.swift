@@ -251,6 +251,7 @@ struct FleetService: Codable, Equatable, Sendable, Identifiable {
     var id: String
     var name: String?
     var icon: String?
+    var category: String?
     var machineId: String?
     var machineName: String?
     var running: Bool?
@@ -266,6 +267,8 @@ struct FleetService: Codable, Equatable, Sendable, Identifiable {
 
 extension FleetService {
     var isRunning: Bool { running ?? false }
+    /// Listed under Network, apart from the other services.
+    var isNetwork: Bool { category == "network" }
     var displayName: String { name ?? id }
     var statusLine: String { [statusText, machineName].compactMap { $0 }.joined(separator: " · ") }
 

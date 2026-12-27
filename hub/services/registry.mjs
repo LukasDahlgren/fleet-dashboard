@@ -70,6 +70,7 @@ export function createServiceRegistry({
   wakeTimeoutMs = 180_000,
   run,
   isTcpPortOpen,
+  dropDeviceFor,
 } = {}) {
   const { specs, warnings } = buildEffectiveServiceSpecs(config);
   for (const w of warnings) {
@@ -195,6 +196,7 @@ export function createServiceRegistry({
           fetchJson,
           run,
           isTcpPortOpen,
+          dropDeviceFor,
         };
 
         let raw;
@@ -232,7 +234,7 @@ export function createServiceRegistry({
           },
         ],
       });
-    });
+    }).map((svc, idx) => ({ ...svc, category: specs[idx].category || 'service' }));
   }
 
   /**

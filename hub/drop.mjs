@@ -208,6 +208,11 @@ function friendlyPeerName(peer) {
   return dnsLabelOf(peer?.dnsName) || String(peer?.hostName || '').trim() || 'Device';
 }
 
+/** Tailscale writes year 1 for "no time". */
+function tailscaleTime(raw) {
+  return Date.parse(raw) > 0 ? raw : null;
+}
+
 export function parseTailscaleStatus(rawJson) {
   const byIp = new Map();
   const list = [];
@@ -240,6 +245,8 @@ export function parseTailscaleStatus(rawJson) {
       tailscaleIp: ipv4,
       suggestedName: friendlyPeerName({ hostName, dnsName }),
       online: Boolean(node.Online),
+      lastSeen: tailscaleTime(node.LastSeen),
+      keyExpiry: tailscaleTime(node.KeyExpiry),
     };
     list.push(info);
     for (const ip of ips) {

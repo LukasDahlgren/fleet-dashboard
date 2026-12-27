@@ -13,10 +13,17 @@ export const ALLOWED_ICONS = new Set([
   'mac',
   'pc',
   'gdrive',
+  'tailscale',
 ]);
+
+/** Which list a service is shown in: Services, or Network for what the machines connect through. */
+export const SERVICE_CATEGORIES = new Set(['service', 'network']);
 
 /** Icons for rows: the service icons plus logos and parts. The web UI draws them. */
 export const ROW_ICONS = new Set([...ALLOWED_ICONS, 'railway', 'cloudflare', 'github', 'postgres', 'caddy', 'bucket', 'disk', 'plug']);
+
+/** Icons an entry in a row's menu can name. */
+export const ROW_ACTION_ICONS = new Set(['send', 'copy', 'pulse']);
 
 export const PROBE_TYPES = new Set(['http', 'tcp', 'process', 'launchd', 'docker', 'file']);
 export const CONTROL_TYPES = new Set(['launchd', 'docker']);
@@ -35,6 +42,7 @@ const ALLOWED_SERVICE_KEYS = new Set([
   'name',
   'machineId',
   'icon',
+  'category',
   'url',
   'port',
   'description',
@@ -287,6 +295,10 @@ export function validateServiceConfig(raw, { machineIds = null } = {}) {
 
   const enabled = raw.enabled !== false;
   const icon = validateIcon(raw.icon);
+  const category = raw.category ?? 'service';
+  if (!SERVICE_CATEGORIES.has(category)) {
+    throw new Error(`Service "${id}".category must be one of: ${[...SERVICE_CATEGORIES].join(', ')}.`);
+  }
   const url = raw.url ? validateSafeUrl(raw.url, `service "${id}".url`) : null;
   const port = raw.port !== undefined && raw.port !== null ? validatePort(raw.port, `service "${id}".port`) : null;
   const description = raw.description ? String(raw.description).trim().slice(0, 160) : null;
@@ -321,6 +333,7 @@ export function validateServiceConfig(raw, { machineIds = null } = {}) {
     name,
     machineId,
     icon,
+    category,
     url,
     port,
     description,
@@ -388,6 +401,21 @@ function sanitizeSafeWebUrl(raw) {
   }
 }
 
+/** Up to three entries in a row's three-dot menu. Each does one thing: run a harmless action, copy text, or open Drop for a device. */
+function sanitizeRowActions(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => {
+    if (!isPlainObject(item) || !ROW_ACTION_ICONS.has(item.icon)) return null;
+    const label = String(item.label || '').trim().slice(0, 40);
+    if (!label) return null;
+    const base = { icon: item.icon, label };
+    if (item.action) return { ...base, action: String(item.action).trim().slice(0, 100) };
+    if (item.copyText) return { ...base, copyText: String(item.copyText).slice(0, 500) };
+    if (SAFE_ID_RE.test(item.dropTo || '')) return { ...base, dropTo: item.dropTo };
+    return null;
+  }).filter(Boolean).slice(0, 3);
+}
+
 export function sanitizeRow(raw) {
   if (!isPlainObject(raw)) return null;
   const kind = String(raw.kind || '');
@@ -396,7 +424,8 @@ export function sanitizeRow(raw) {
   if (!label) return null;
   const sub = raw.sub ? String(raw.sub).trim().slice(0, 140) : null;
   const url = raw.url ? sanitizeSafeWebUrl(raw.url) : null;
-  const extra = { ...(sub ? { sub } : {}), ...(ROW_ICONS.has(raw.icon) ? { icon: raw.icon } : {}), ...(url ? { url } : {}) };
+  const actions = kind === 'action' ? [] : sanitizeRowActions(raw.actions);
+  const extra = { ...(actions.length ? { actions } : {}), ...(sub ? { sub } : {}), ...(ROW_ICONS.has(raw.icon) ? { icon: raw.icon } : {}), ...(url ? { url } : {}) };
 
   if (kind === 'status') {
     const ok = typeof raw.ok === 'boolean' ? raw.ok : null;
@@ -406,7 +435,7 @@ export function sanitizeRow(raw) {
     const value = raw.value !== undefined && raw.value !== null
       ? String(raw.value).trim().slice(0, 80)
       : ok === true ? 'Running' : ok === false ? 'Off' : '–';
-    return { kind: 'status', label, ok, tone, value, ...extra };
+    return { kind: 'status', label, ok, tone, value, ...(raw.dotOnly === true ? { dotOnly: true } : {}), ...extra };
   }
 
   if (kind === 'kv') {
@@ -468,6 +497,9 @@ export function sanitizeSections(rawSections) {
       title,
       rows,
       ...(emptyNote ? { emptyNote } : {}),
+      // Starts closed, with `summary` next to the title.
+      ...(sec.collapsed === true ? { collapsed: true } : {}),
+      ...(sec.summary ? { summary: String(sec.summary).trim().slice(0, 40) } : {}),
     });
   }
   return out;

@@ -31,6 +31,7 @@ import { createAccountStore } from './accounts.mjs';
 import { createLogoStore } from './logos.mjs';
 import { createShrinker } from './shrink.mjs';
 import { createWebAuthnStore, resolveWebAuthnOrigin } from './webauthn.mjs';
+import { createLoginReminders } from './login-reminders.mjs';
 import { createServiceRegistry } from './services/registry.mjs';
 import { createTerminals } from './terminals.mjs';
 import { createCloud } from './cloud/index.mjs';
@@ -73,6 +74,7 @@ const pushStore = createPushStore({
   allowInsecureLocalEndpoints: process.env.FLEET_ALLOW_LOCAL_PUSH === '1',
 });
 const accountStore = createAccountStore({ dataDir: DROP_DIR });
+const loginReminders = createLoginReminders({ dataDir: DROP_DIR });
 const logoStore = createLogoStore({ dataDir: DROP_DIR });
 const cloud = createCloud({
   config: config.cloud,
@@ -154,6 +156,7 @@ const serviceRegistry = createServiceRegistry({
   wakeTimeoutMs: WAKE_START_TIMEOUT_MS,
   run,
   isTcpPortOpen,
+  dropDeviceFor: (ips) => dropStore.getTargets().find((t) => t.tailscaleIp && ips.includes(normalizeIp(t.tailscaleIp)))?.id || null,
 });
 
 function run(cmd, args = [], timeout = 4000) {
@@ -766,6 +769,7 @@ function compactService(s) {
     id: s.id,
     name: s.name,
     icon: s.icon,
+    category: s.category,
     machineId: s.machineId,
     machineName: s.machineName,
     running: s.running,
@@ -2319,6 +2323,17 @@ async function start() {
     .catch((err) => console.error('[accounts] Reminder failed:', err.message));
   void remind();
   setInterval(remind, 15 * 60_000).unref();
+
+  const tailscale = serviceRegistry.specs.find((s) => s.adapter === 'tailscale');
+  if (tailscale) {
+    const remindLogins = async () => {
+      const { list } = await getTailscalePeers();
+      await loginReminders.send((message) => pushStore.notifyAll({ ...message, url: `/#/service/${tailscale.id}`, tag: 'tailscale-logins' }), list);
+    };
+    const check = () => remindLogins().catch((err) => console.error('[tailscale] Reminder failed:', err.message));
+    void check();
+    setInterval(check, 15 * 60_000).unref();
+  }
   cloud.start();
 
   const shutdown = () => {
