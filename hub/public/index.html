@@ -1427,6 +1427,11 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .page {
     padding: calc(18px + env(safe-area-inset-top, 0px)) max(var(--gutter), env(safe-area-inset-right, 0px)) calc(var(--tab-bar-height) + env(safe-area-inset-bottom, 0px) + 22px) max(var(--gutter), env(safe-area-inset-left, 0px));
   }
+  /* iOS 26.1+ blurs the top of home-screen apps down to about 90px, past the safe area, and CSS can't turn it off.
+     Start the page below it. */
+  @media (display-mode: standalone) {
+    .page { padding-top: calc(42px + env(safe-area-inset-top, 0px)); }
+  }
   .nav {
     position: fixed;
     top: auto;
