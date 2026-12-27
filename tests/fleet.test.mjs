@@ -49,6 +49,7 @@ import cloudflare from '../hub/cloud/cloudflare.mjs';
 import gdrive from '../hub/cloud/gdrive.mjs';
 import { allRemoteLinks, remoteLinks } from '../hub/remote.mjs';
 import { createScreenFirewall, portIsOpen } from '../hub/screen-firewall.mjs';
+import wsl from '../agent-win/wsl.js';
 import { createScreenProxy, readDirect, phoneScreen } from '../hub/screen-proxy.mjs';
 import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
 import { NotConnected, createRexConnections } from '../hub/rex-connection.mjs';
@@ -4245,4 +4246,140 @@ test('Hub skips compressing small static files, lazily compresses large ones, an
   agentOnline = true;
   const f3 = await (await fetch(`http://127.0.0.1:${port}/api/fleet?fresh=1`)).json();
   assert.equal(f3.machines[0].online, true);
+});
+
+const WSL_STATUS = [
+  'os\tUbuntu 24.04.5 LTS',
+  'uptime\t257.31',
+  'MemTotal:\t20481024',
+  'MemAvailable:\t19484672',
+  'cpu\t1000\t900',
+  'disk\t7235174',
+  'failed\tnginx.service',
+  'listen\tLISTEN 0 1000 10.255.255.254:53 0.0.0.0:*',
+  'listen\tLISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:* users:(("systemd-resolve",pid=142,fd=15))',
+  'listen\tLISTEN 0 511 *:5173 *:* users:(("MainThread",pid=900,fd=28))',
+  'listen\tLISTEN 0 4096 127.0.0.1:36993 0.0.0.0:* users:(("cloudflared",pid=828,fd=4))',
+  'listen\tLISTEN 0 4096 [::1]:36993 [::]:* users:(("cloudflared",pid=828,fd=5))',
+  'listen\tLISTEN 0 4096 0.0.0.0:8080 0.0.0.0:* users:(("docker-proxy",pid=950,fd=7))',
+  'proc\t142\t/usr/lib/systemd/systemd-resolved\t/',
+  'proc\t828\t/opt/cloudflared (deleted)\t/home/lukas',
+  'proc\t900\t/usr/bin/node\t/home/lukas/code/slidenoteLM/web',
+  'proc\t950\t/usr/bin/docker-proxy\t/',
+  'docker\trunning',
+  'container\tweb-1\tnginx:alpine\trunning\tUp 3 hours (healthy)\t0.0.0.0:8080->80/tcp, [::]:8080->80/tcp\tshop',
+  'container\tdb-1\tpostgres:17\texited\tExited (0) 2 days ago\t\tshop',
+  'image\tnginx:alpine\t52.5MB',
+  'end',
+].join('\n');
+
+test('agent WSL: names servers after their project and leaves out DNS and Docker\'s own ports', () => {
+  const { details } = wsl.parseStatus(WSL_STATUS);
+  assert.deepEqual(details.servers, [
+    { port: 5173, program: 'node', project: 'slidenoteLM', local: false },
+    { port: 36993, program: 'cloudflared', project: null, local: true },
+  ]);
+  assert.deepEqual(details.docker.containers.map((c) => [c.name, c.state, c.ports, c.project]), [
+    ['web-1', 'running', [{ port: 8080, local: false }], 'shop'],
+    ['db-1', 'exited', [], 'shop'],
+  ]);
+  assert.deepEqual(details.failedUnits, ['nginx.service']);
+  assert.equal(details.ramTotalGb, 19.5);
+  assert.equal(wsl.parseStatus(WSL_STATUS.replace(/\nend$/, '')), null, 'cut short');
+  assert.deepEqual(wsl.parsePublishedPorts('127.0.0.1:9000-9001->9000-9001/tcp, 5432/tcp, 0.0.0.0:53->53/udp'), [
+    { port: 9000, local: true }, { port: 9001, local: true },
+  ]);
+});
+
+test('agent WSL: never enters a stopped distro, and shares one check', async () => {
+  const calls = [];
+  let running = false;
+  let status = WSL_STATUS;
+  const monitor = wsl.createWslMonitor({
+    readScript: async () => 'echo one\r\necho two\r\n',
+    exec: async (args, { input } = {}) => {
+      calls.push(args.join(' '));
+      if (args[1] === '-v') return { ok: true, stdout: '  NAME            STATE     VERSION\r\n* Ubuntu-24.04    Stoppad   2\r\n  other  Stoppad  2\r\n' };
+      if (args[1] === '--running') return { ok: running, stdout: running ? 'Ubuntu-24.04\r\n' : 'Det finns inga distributioner.\r\n' };
+      assert.equal(input, 'echo one\necho two\n');
+      return { ok: true, stdout: status };
+    },
+  });
+  assert.equal(monitor.current(), null);
+  assert.deepEqual(await monitor.refresh(), { distro: 'Ubuntu-24.04', running: false });
+  assert.deepEqual(calls, ['-l -v', '-l --running -q']);
+
+  running = true;
+  assert.equal((await monitor.refresh()).cpuPct, null);
+  status = WSL_STATUS.replace('cpu\t1000\t900', 'cpu\t1200\t1050');
+  assert.equal((await monitor.refresh()).cpuPct, 25);
+  status = '';
+  assert.match((await monitor.refresh()).error, /didn't answer/);
+});
+
+test('agent WSL: starts a stopped distro, and only controls containers in the list', async () => {
+  const docker = [];
+  const held = [];
+  let running = false;
+  const monitor = wsl.createWslMonitor({
+    startTimeoutMs: 100,
+    readScript: async () => '',
+    hold: (distro) => { held.push(distro); running = distro !== 'stuck'; },
+    exec: async (args) => {
+      if (args[1] === '-v') return { ok: true, stdout: '* Ubuntu-24.04 Stopped 2\n' };
+      if (args[1] === '--running') return { ok: true, stdout: running ? 'Ubuntu-24.04\n' : '' };
+      if (args.includes('docker')) {
+        docker.push(args.slice(-2));
+        return args.at(-1) === 'db-1' ? { ok: false, stdout: '', stderr: 'port is already allocated\nmore' } : { ok: true, stdout: '' };
+      }
+      return { ok: true, stdout: WSL_STATUS };
+    },
+  });
+  assert.equal((await monitor.container('web-1', 'stop')).ok, false); // WSL is stopped
+  assert.deepEqual(await monitor.start(), { ok: true, message: 'WSL is running.' });
+  assert.match((await monitor.start()).message, /already/);
+  assert.deepEqual(held, ['Ubuntu-24.04']);
+
+  assert.deepEqual(await monitor.container('web-1', 'stop'), { ok: true, message: 'Stopped web-1.' });
+  assert.deepEqual(await monitor.container('db-1', 'start'), { ok: false, error: 'port is already allocated' });
+  assert.equal((await monitor.container('--all', 'stop')).ok, false);
+  assert.equal((await monitor.container('web-1', 'rm')).ok, false);
+  assert.deepEqual(docker, [['stop', 'web-1'], ['start', 'db-1']]);
+});
+
+test('Hub API passes WSL state and actions to the agent', async (t) => {
+  const dir = tempDir(t);
+  const received = [];
+  const agent = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const c of req) raw += c;
+    if (req.url !== '/api/wsl') return res.end(JSON.stringify({ agentVersion: 5, mode: 'Normal', wsl: { distro: 'Ubuntu', running: false } }));
+    received.push(JSON.parse(raw));
+    if (received.length > 1) res.writeHead(409);
+    res.end(JSON.stringify(received.length > 1 ? { ok: false, error: 'That container is gone.' } : { ok: true, message: 'WSL is running.' }));
+  });
+  await new Promise((resolve) => agent.listen(0, '127.0.0.1', resolve));
+  t.after(() => agent.close());
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [{ id: 'pc', type: 'remote-win', name: 'PC', dnsName: 'pc.example.ts.net', agentUrl: `http://127.0.0.1:${agent.address().port}` }],
+  }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  const act = (body, headers = { 'X-Fleet-Action': '1' }) => fetch(`${base}/api/machines/pc/action`, { method: 'POST', headers, body: JSON.stringify(body) });
+  const fleet = await (await fetch(`${base}/api/fleet?view=web`)).json();
+  assert.deepEqual(fleet.machines[0].wsl, { distro: 'Ubuntu', running: false, host: 'pc.example.ts.net' });
+  assert.equal((await act({ action: 'wsl-start' }, {})).status, 403);
+  assert.equal((await act({ action: 'wsl-start' })).status, 200);
+  const gone = await act({ action: 'wsl-container', container: 'web-1', op: 'stop' });
+  assert.equal(gone.status, 409);
+  assert.match((await gone.json()).error, /gone/);
+  assert.deepEqual(received, [{ action: 'start' }, { container: 'web-1', action: 'stop' }]);
 });

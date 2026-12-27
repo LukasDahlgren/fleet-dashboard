@@ -933,6 +933,10 @@ body.keyboard-nav .app-chip-btn:focus-visible, body.keyboard-nav .term-sessions 
 .control-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .control-line > :last-child { color: var(--text-2); font-size: 12px; text-align: right; }
 .control .seg { margin-top: 10px; }
+.wsl-vitals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; padding: 4px 14px 5px; border-top: 1px solid var(--divider); }
+.wsl-vitals + .row { border-top: 1px solid var(--divider); }
+.wsl-value { display: flex; align-items: center; gap: 8px; }
+.wsl-value .icon { color: var(--text-2); }
 .app-tile { color: var(--text-2); font-size: 13px; font-weight: 600; }
 .svc-icon.app-logo { background: none; border: 0; overflow: visible; }
 /* Mac app icons have a clear margin around them. Growing them lines the artwork up with the other tiles. */
@@ -1618,6 +1622,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .svc-head .head-bar:has(.head-actions > :only-child) .head-title { flex: 1 1 auto; }
   .svc-head .head-bar:has(.head-actions > :only-child) .head-actions { flex: none; }
   .section-toggle { min-height: 44px; }
+  .wsl-vitals { grid-template-columns: minmax(0, 1fr); }
   .svc-facts { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .svc-facts > div:nth-child(odd) { border-left: 0; }
   .svc-facts > div:nth-child(n + 3) { border-top: 1px solid var(--divider); }
@@ -3884,10 +3889,95 @@ function machinePage(m) {
         ${appStrip(m, svcs.length === 1 ? svcs[0] : null)}
       </div>
       ${(svcs.length > 1 || (svcs.length > 0 && !m.apps)) && group('services', 'Services', svcs.map((svc) => fleetServiceRow(svc, { here: true })))}
+      ${wslSection(m)}
       ${machineRecentDrops(m)}
       ${network.length > 0 && group('network', 'Network', network.map((svc) => fleetServiceRow(svc, { here: true })))}
       ${m.online && machineControls(m)}
     </div>`;
+}
+
+/* ==================== WSL ==================== */
+const fmtUptime = (sec) => sec < 3600 ? `${Math.max(1, Math.floor(sec / 60))}m` : sec < 86_400 ? `${Math.floor(sec / 3600)}h` : `${Math.floor(sec / 86_400)}d`;
+// Ports that don't speak HTTP, so opening them in a browser goes nowhere.
+const NOT_WEB_PORTS = new Set([22, 1433, 3306, 5432, 5433, 5672, 6379, 9092, 11211, 27017]);
+
+/** A row whose name opens the port, when this device can reach it. */
+function wslRow(m, { key, name, sub, ports = [], on = true, tone = '', value = '', menu = '' }) {
+  const web = on && m.wsl.host && ports.find((p) => !p.local && !NOT_WEB_PORTS.has(p.port));
+  const portText = ports.map((p) => `:${p.port}`).join(' ');
+  return html`<div class="row is-tall ${web ? 'svc-row' : ''}" data-key="${key}">
+    <span class="row-main">${web ? html`<a class="svc-name-link" href="http://${m.wsl.host}:${web.port}" target="_blank" rel="noopener">${name}</a>` : name}${sub && html`<span class="row-sub">${sub}</span>`}</span>
+    <span class="row-value wsl-value ${on ? '' : 'dim'}"><span class="dot ${on ? tone : tone || 'is-off'}"></span>${portText ? html`<span class="mono">${portText}</span>` : value}${web && icon('external', 'icon-sm')}</span>
+    ${menu}
+  </div>`;
+}
+
+const wslServerRow = (m, s) => wslRow(m, {
+  key: `srv-${s.port}-${s.program}`,
+  name: s.project || s.program || 'Unknown program',
+  sub: [s.project && s.program, s.local && 'Only reachable on the PC'].filter(Boolean).join(' · '),
+  ports: [s],
+});
+
+const CONTAINER_OPS = { start: ['play', 'Start'], restart: ['refresh', 'Restart'], stop: ['power', 'Stop'] };
+
+/** The three-dot menu on a container. It shares its state, placement and closing with the menus in Drop. */
+function wslContainerMenu(m, c) {
+  const key = `wsl:${m.id}:${c.name}`;
+  const open = state.dropMenuId === key;
+  const busy = isBusy(m.id, `wsl:${c.name}`);
+  const ops = ['running', 'restarting', 'paused'].includes(c.state) ? ['restart', 'stop'] : ['start'];
+  return html`<div class="row-menu" data-key="menu-wrap">
+    <button type="button" class="icon-btn" data-key="more" data-act="drop-menu" data-id="${key}" aria-expanded="${open ? 'true' : 'false'}" aria-label="More for ${c.name}" ${new Safe(busy ? 'disabled' : '')}>${busy ? spinner() : icon('more', 'icon-sm')}</button>
+    ${open && html`<div class="drop-menu ${state.dropMenuUp ? 'is-up' : ''}" data-key="menu">${ops.map((op) => html`<button type="button" data-key="${op}" data-act="wsl-container" data-id="${m.id}" data-arg="${op}:${c.name}">${icon(CONTAINER_OPS[op][0])}${CONTAINER_OPS[op][1]}</button>`)}</div>`}
+  </div>`;
+}
+
+function wslContainerRow(m, c) {
+  const on = c.state === 'running';
+  const unhealthy = /\(unhealthy\)/.test(c.status) || c.state === 'restarting' || c.state === 'dead';
+  return wslRow(m, {
+    key: `ctr-${c.name}`,
+    name: c.name,
+    sub: [c.project !== c.name && c.project, c.image, c.status].filter(Boolean).join(' · '),
+    ports: c.ports,
+    on,
+    tone: unhealthy ? 'is-warn' : '',
+    value: on ? 'Running' : c.state === 'restarting' ? 'Restarting' : c.state === 'paused' ? 'Paused' : 'Stopped',
+    menu: wslContainerMenu(m, c),
+  });
+}
+
+/** The PC's Linux side. Nothing here for PCs without WSL, or with an agent that doesn't report it. */
+function wslSection(m) {
+  const w = m.online && m.wsl;
+  if (!w) return '';
+  const empty = (text) => html`<p class="svc-empty-note" data-key="empty">${text}</p>`;
+  const status = !w.running ? 'Stopped' : ['Running', isNum(w.uptimeSec) && `up ${fmtUptime(w.uptimeSec)}`].filter(Boolean).join(' · ');
+  const head = html`<div class="row is-tall" data-key="distro">
+    <span class="row-main">${w.os || w.distro}${w.error && html`<span class="row-sub">${w.error}</span>`}</span>
+    <span class="row-value wsl-value ${w.running ? '' : 'dim'}"><span class="dot ${!w.running ? 'is-off' : w.error ? 'is-warn' : ''}"></span>${status}</span>
+    ${!w.running && html`<div class="svc-actions" data-key="start">${button('wsl-start', m.id, 'Start WSL', { cls: 'btn-primary', busy: isBusy(m.id, 'wsl-start'), busyLabel: 'Starting…' })}</div>`}
+  </div>`;
+  if (!w.running || w.error) return group('wsl', 'WSL', head);
+  const { docker, servers, failedUnits } = w;
+  const containers = docker ? [...docker.containers].sort((a, b) => (b.state === 'running') - (a.state === 'running') || a.name.localeCompare(b.name)) : [];
+  const imagesId = `wsl:${m.id}:images`;
+  const imagesOpen = Boolean(state.openSections[imagesId]);
+  return html`
+    ${group('wsl', 'WSL', html`${head}
+      <div class="wsl-vitals" data-key="vitals">
+        ${vital('CPU', num(w.cpuPct, '%'), w.cpuPct)}
+        ${vital('RAM', `${num(w.ramUsedGb, '', 1)} / ${num(w.ramTotalGb, ' GB', 1)}`, w.ramTotalGb ? w.ramUsedGb / w.ramTotalGb * 100 : null)}
+        ${vital('Disk used', num(w.diskUsedGb, ' GB', 1), null)}
+      </div>
+      ${failedUnits.map((unit) => html`<div class="row" data-key="failed-${unit}"><span class="row-main">${unit}</span><span class="row-value wsl-value is-bad"><span class="dot is-bad"></span>Failed</span></div>`)}`)}
+    ${group('wsl-servers', 'WSL servers', servers.length ? servers.map((s) => wslServerRow(m, s)) : empty('No servers running.'))}
+    ${docker && group('wsl-docker', 'Docker', !docker.running ? empty('Docker is stopped.') : containers.length ? containers.map((c) => wslContainerRow(m, c)) : empty('No containers.'))}
+    ${docker?.images.length > 0 && html`<section data-key="wsl-images">
+      <button type="button" class="section-toggle" data-key="toggle" data-act="toggle-section" data-id="${imagesId}" aria-expanded="${imagesOpen ? 'true' : 'false'}"><h2>Docker images</h2><span>${docker.images.length}</span>${icon('down', 'icon-sm')}</button>
+      ${imagesOpen && html`<div class="card" data-key="card">${docker.images.map((i) => html`<div class="row" data-key="img-${i.name}"><span class="row-main">${i.name}</span><span class="row-value mono">${i.size}</span></div>`)}</div>`}
+    </section>`}`;
 }
 
 function machineControls(m) {
@@ -5117,6 +5207,11 @@ const actions = {
   'app-remove': (id, app) => run(id, 'app-remove', { app }, { key: `app-remove:${app}` }),
   'app-open': (id, app) => run(id, 'app-open', { app }, { key: `app-open:${app}`, timeoutMs: 50_000, onDone: (res) => toast(res.message) }),
   'app-close': (id, app) => run(id, 'app-close', { app }, { key: `app-close:${app}`, timeoutMs: 50_000, onDone: (res) => toast(res.message) }),
+  'wsl-start': (id) => run(id, 'wsl-start', {}, { timeoutMs: 65_000, onDone: (res) => toast(res.message) }),
+  'wsl-container': (id, arg) => {
+    const [op, container] = arg.split(':');
+    return run(id, 'wsl-container', { container, op }, { key: `wsl:${container}`, timeoutMs: 65_000, onDone: (res) => toast(res.message) });
+  },
   'machine-pick': (id) => { document.getElementById(`machineFile-${id}`)?.click(); },
   'machine-send': (id) => void sendMachineText(id),
   'fleet-update': () => void startUpdate(),

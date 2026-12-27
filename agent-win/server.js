@@ -6,8 +6,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { execFile, spawn } = require('node:child_process');
+const { createWslMonitor } = require('./wsl.js');
 
-const AGENT_VERSION = 4;
+const AGENT_VERSION = 5;
 const PORT = Number(process.env.PC_DASH_PORT || 8787);
 const LOCAL_ONLY = process.argv.includes('--local');
 const STATIC_DIR = __dirname;
@@ -20,6 +21,8 @@ const LUMEX_LOG = path.join(
 );
 const LUMEX_PUBLIC_URL = process.env.LUMEX_PUBLIC_URL || 'https://lumex.lukasdahlgren.com';
 const LUMEX_BROWSER_PORT = 47102;
+
+const wsl = createWslMonitor();
 
 const CACHE_TTL_MS = 2500;
 const APPS_CACHE_TTL_MS = 60_000;
@@ -218,12 +221,13 @@ function estimateWallWatts(gpu, sys, mode) {
   };
 }
 
-async function collectStatus() {
-  const [gpu, sys, portListening, lastStream] = await Promise.all([
+async function collectStatus({ fresh = false } = {}) {
+  const [gpu, sys, portListening, lastStream, wslStatus] = await Promise.all([
     queryGpu(),
     querySystem(),
     isTcpPortOpen('127.0.0.1', LUMEX_BROWSER_PORT),
     readLatestLumexStream(),
+    fresh ? wsl.refresh() : wsl.current(),
   ]);
   const now = Date.now();
   let rxKBs = 0;
@@ -285,6 +289,7 @@ async function collectStatus() {
       publicUrl: LUMEX_PUBLIC_URL,
       lastStream,
     },
+    wsl: wslStatus,
   };
 }
 
@@ -293,7 +298,7 @@ function triggerRefresh(forceNew = false) {
     if (!forceNew) return inFlightStatus;
     // Wait for any stale pre-action poll to settle, then collect a brand-new snapshot.
     const prev = inFlightStatus;
-    const next = prev.catch(() => null).then(() => collectStatus()).then((data) => {
+    const next = prev.catch(() => null).then(() => collectStatus({ fresh: true })).then((data) => {
       statusCache = { at: Date.now(), data };
       return data;
     });
@@ -303,7 +308,7 @@ function triggerRefresh(forceNew = false) {
     });
     return next;
   }
-  const runPromise = collectStatus()
+  const runPromise = collectStatus({ fresh: forceNew })
     .then((data) => {
       statusCache = { at: Date.now(), data };
       return data;
@@ -670,6 +675,26 @@ async function start() {
         }
         if (!app) return sendJson(res, 404, { error: 'That app is no longer installed.' });
         const result = body.action === 'open' ? await openApp(app) : await closeApp(app);
+        await triggerRefresh(true);
+        return sendJson(res, result.ok ? 200 : 409, result);
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/wsl') {
+      const guard = verifyMutation(req);
+      if (guard) return sendJson(res, 403, { error: guard });
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        return sendJson(res, 400, { error: 'Invalid JSON body.' });
+      }
+      try {
+        const result = body?.container === undefined
+          ? (body?.action === 'start' ? await wsl.start() : { ok: false, error: 'Action must be "start".' })
+          : await wsl.container(String(body.container), String(body.action || ''));
         await triggerRefresh(true);
         return sendJson(res, result.ok ? 200 : 409, result);
       } catch (err) {

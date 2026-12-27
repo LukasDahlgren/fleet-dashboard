@@ -26,6 +26,7 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - Confirmed PC Shutdown (`shutdown /s /t 5`)
   - App shortcuts (agent v4): lists Start menu desktop apps (`apps.ps1`), opens them, and closes their windows politely
   - Every running process with its CPU share (agent v3), so pinned processes resolve to running or stopped
+  - WSL (agent v5): the default distro's CPU, memory and disk, listening servers, Docker containers and images, and failed systemd units (`wsl.js`, `wsl-status.sh`). Can start, stop and restart containers, and start WSL, which then stays on until it's shut down. Checking on it never starts it. Servers that listen on more than localhost open over Tailscale
   - Background status cache so `/api/status` responds immediately
 - `macos-app/` — `Fleet.app`, the unified native macOS desktop app (Lumex-style main window + menu bar popover + `⌘Ö` Drop)
 - `scripts/install-mac-launchd.sh` — Install/uninstall the hub as a macOS `LaunchAgent` on the M1 Pro

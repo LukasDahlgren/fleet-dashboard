@@ -462,6 +462,8 @@ function normalizeWinAgent(machineCfg, raw) {
     processes: processes?.length ? aggregateProcesses(processes) : null,
     topProcs: aggregateProcesses(topProcs),
     lumex,
+    // Agents before v5 don't report it. `host` is where its servers are reached from other devices.
+    wsl: raw.wsl ? { ...raw.wsl, host: machineCfg.dnsName || extractHost(machineCfg.agentUrl) } : null,
     agentVersion: raw.agentVersion || 1,
   };
 }
@@ -1324,6 +1326,15 @@ async function handleAction(machineId, body) {
       } finally {
         activeModeTarget.delete(machine.id);
       }
+    }
+
+    if (action === 'wsl-start' || action === 'wsl-container') {
+      const command = action === 'wsl-start' ? { action: 'start' }
+        : { container: String(body?.container || ''), action: String(body?.op || '') };
+      const res = await fetchJson(`${baseUrl}/api/wsl`, { method: 'POST', body: command, timeoutMs: 60_000 });
+      invalidateFleetCache();
+      if (!res.ok) return { status: res.status || 502, data: { error: res.data?.error || res.error || 'WSL didn\'t respond.' } };
+      return { status: 200, data: res.data };
     }
 
     if (action === 'shutdown' || action === 'restart') {
