@@ -48,7 +48,7 @@ import railway, { railwayApps, railwayState } from '../hub/cloud/railway.mjs';
 import cloudflare from '../hub/cloud/cloudflare.mjs';
 import gdrive from '../hub/cloud/gdrive.mjs';
 import { allRemoteLinks, remoteLinks } from '../hub/remote.mjs';
-import { createScreenFirewall, portIsOpen } from '../hub/screen-firewall.mjs';
+import { createScreenFirewall, createScreenShare, portIsOpen } from '../hub/screen-firewall.mjs';
 import wsl from '../agent-win/wsl.js';
 import { createScreenProxy, readDirect, phoneScreen } from '../hub/screen-proxy.mjs';
 import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
@@ -273,6 +273,31 @@ test('screen firewall: warns once when the rule is missing, and not right after 
   fs.writeFileSync(statusFile, `7446 ${Math.floor(Date.now() / 1000)}\n`);
   await firewall.check();
   assert.equal(firewall.warning(), undefined);
+});
+
+test('screen share: needs setup, switches one at a time, and passes on why it failed', async (t) => {
+  const dir = tempDir(t);
+  const helper = path.join(dir, 'helper');
+  const rule = path.join(dir, 'rule');
+  const ran = [];
+  let answer = async () => {};
+  const share = createScreenShare({ direct: () => null, script: 'mac-screen.sh', helper, rule, run: (file, args) => { ran.push([file, ...args]); return answer(); } });
+  assert.deepEqual(share.view(), { on: false, ready: false });
+  assert.match((await share.set(true)).data.error, /setup/);
+  assert.equal(ran.length, 0);
+
+  fs.writeFileSync(helper, '');
+  let finish;
+  answer = () => new Promise((resolve) => { finish = resolve; });
+  const first = share.set(true);
+  assert.equal((await share.set(false)).status, 409);
+  fs.writeFileSync(rule, ''); // a rule left behind counts as on
+  finish();
+  assert.deepEqual(await first, { status: 200, data: { ok: true, on: true, ready: true } });
+
+  answer = async () => { throw Object.assign(new Error('x'), { stderr: 'noise\nPort 7446 is still open.\n' }); };
+  assert.deepEqual(await share.set(false), { status: 502, data: { error: 'Port 7446 is still open.' } });
+  assert.deepEqual(ran, [['mac-screen.sh', 'on'], ['mac-screen.sh', 'off']]);
 });
 
 test('buildMagicPacket produces valid 102-byte WOL payload', () => {

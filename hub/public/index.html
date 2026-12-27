@@ -2666,7 +2666,8 @@ function screenTile(m) {
   if (!isScreenLink(m.remote?.url) || (!m.online && !m.macAddress)) return '';
   const queued = Boolean(state.screenWake[m.id]);
   const controls = !m.online ? button('screen-wake', m.id, 'Wake & open', { cls: 'btn-primary', busy: queued, busyLabel: 'Waking…' })
-    : html`${phoneScreenUrl(m) ? button('screen-open', m.id, 'Open screen', { cls: 'btn-primary' })
+    : html`${phoneScreenUrl(m) && m.screenShare?.on === false ? button('screen-on', m.id, 'Turn on & open', { cls: 'btn-primary', busy: isBusy(m.id, 'screen-share'), busyLabel: 'Turning on…' })
+      : phoneScreenUrl(m) ? button('screen-open', m.id, 'Open screen', { cls: 'btn-primary' })
       : html`<a class="btn btn-primary" data-key="open" href="${m.remote.url}" ${new Safe(isTouchDevice() ? '' : 'target="_blank" rel="noopener"')} aria-label="Open the screen of ${m.name}">Open screen</a>`}
       ${isWindowsAppLink(m.remote.appUrl) && html`<a class="btn" data-key="app" href="${m.remote.appUrl}" aria-label="Open ${m.name} in Windows App">Windows App</a>`}`;
   return html`<section class="screen-tile ${m.online ? '' : 'is-asleep'}" data-key="screen" aria-label="Screen">
@@ -3986,7 +3987,10 @@ function machineControls(m) {
     return group('controls', 'Controls', html`
       <button type="button" class="row is-tall switch-row" role="switch" data-key="awake" data-act="keep-awake" data-id="${m.id}" aria-checked="${m.keepAwake ? 'true' : 'false'}" ${new Safe(isBusy(m.id, 'keep-awake') ? 'disabled' : '')}>
         <span class="row-main">Keep awake</span><span class="switch"></span>
-      </button>`);
+      </button>
+      ${m.screenShare && html`<button type="button" class="row is-tall switch-row" role="switch" data-key="share" data-act="screen-share" data-id="${m.id}" aria-checked="${m.screenShare.on ? 'true' : 'false'}" ${new Safe(isBusy(m.id, 'screen-share') ? 'disabled' : '')}>
+        <span class="row-main">View on phone<span class="row-sub">${!m.screenShare.ready ? 'Needs setup on the Mac: scripts/mac-screen.sh setup' : isBusy(m.id, 'screen-share') ? 'Switching…' : 'iCloud Private Relay is off on this Mac while this is on'}</span></span><span class="switch"></span>
+      </button>`}`);
   }
   const mode = MODES.find((x) => x.id === m.mode);
   return group('controls', 'Controls', html`
@@ -5149,6 +5153,11 @@ const actions = {
     state.timerOpen = state.timerOpen === id ? null : id;
     render();
   },
+  'screen-share': (id) => {
+    const enabled = !machineById(id).screenShare.on;
+    return run(id, 'screen-share', { enabled }, { timeoutMs: 45_000, onDone: () => toast(enabled ? 'View on phone on.' : 'View on phone off.') });
+  },
+  'screen-on': (id) => run(id, 'screen-share', { enabled: true }, { timeoutMs: 45_000, onDone: () => openPhoneScreen(machineById(id)) }),
   'keep-awake': (id) => {
     const enabled = !machineById(id).keepAwake;
     return run(id, 'keep-awake', { enabled }, { onDone: () => toast(enabled ? 'Keep awake on.' : 'Keep awake off.') });

@@ -1,21 +1,49 @@
-#!/bin/bash
+#!/bin/bash -p
 # Blocks TailRemote's Direct Network port from every network, so only this Mac (the Hub) can use it.
 # TailRemote can't limit that itself. The rule is checked every 5 minutes, and Fleet warns when it is missing.
 # Usage:
 #   sudo ./scripts/install-screen-firewall.sh --install [port]   (default 7446)
 #   sudo ./scripts/install-screen-firewall.sh --uninstall
+#   sudo ./scripts/install-screen-firewall.sh --allow <user>    lets the Hub, running as <user>, do both without a password
+#   sudo ./scripts/install-screen-firewall.sh --disallow
 set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin   # runs as root without a password, so the caller's PATH must not count
 
 label="com.lukasdahlgren.fleet-screen-firewall"
 plist="/Library/LaunchDaemons/$label.plist"
 dir="/Library/Application Support/FleetScreenFirewall"   # owned by root, as root runs what is in it
 anchor="com.apple/fleet-screen"                          # macOS's own pf.conf evaluates com.apple/*
+helper="/Library/PrivilegedHelperTools/$label"            # a copy only root can change, the only thing --allow lets run
+sudoers="/etc/sudoers.d/fleet-screen-firewall"
 action="${1:-}"
-port="${2:-7446}"
+port=7446
 
-case "$action" in --install|--uninstall) ;; *) echo "Usage: sudo $0 --install [port] | --uninstall" >&2; exit 2 ;; esac
+case "$action" in
+  --install) port="${2:-7446}" ;;
+  --uninstall|--allow|--disallow) ;;
+  *) echo "Usage: sudo $0 --install [port] | --uninstall | --allow <user> | --disallow" >&2; exit 2 ;;
+esac
 [ "$(id -u)" = 0 ] || { echo "Run this with sudo." >&2; exit 1; }
 [[ "$port" =~ ^[0-9]{4,5}$ ]] && [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || { echo "The port must be from 1024 to 65535." >&2; exit 2; }
+
+if [ "$action" = --allow ]; then
+  user="${2:-}"
+  [[ "$user" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] && id -u "$user" >/dev/null 2>&1 || { echo "Name the user the Hub runs as." >&2; exit 2; }
+  install -d -o root -g wheel -m 1755 "$(dirname "$helper")"
+  install -o root -g wheel -m 755 "$0" "$helper"
+  new="$(mktemp /tmp/fleet-sudoers.XXXXXX)"
+  trap 'rm -f "$new"' EXIT
+  echo "$user ALL=(root) NOPASSWD: $helper --install $port, $helper --uninstall" > "$new"
+  visudo -cqf "$new" || { echo "The sudo rule is not valid." >&2; exit 1; }
+  install -o root -g wheel -m 440 "$new" "$sudoers"
+  echo "Fleet can now add and remove the firewall rule for port $port by itself."
+  exit 0
+fi
+if [ "$action" = --disallow ]; then
+  rm -f "$sudoers" "$helper"
+  echo "Fleet can no longer change the firewall rule by itself."
+  exit 0
+fi
 
 launchctl bootout "system/$label" 2>/dev/null || true
 

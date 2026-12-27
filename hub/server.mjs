@@ -38,7 +38,7 @@ import { createLiveTerminals, terminalAccess, terminalRefusal } from './terminal
 import { createCloud } from './cloud/index.mjs';
 import { allRemoteLinks } from './remote.mjs';
 import { startScreenProxies } from './screen-proxy.mjs';
-import { createScreenFirewall } from './screen-firewall.mjs';
+import { createScreenFirewall, createScreenShare } from './screen-firewall.mjs';
 import { createUpdater } from './update.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -130,6 +130,7 @@ const screenMac = config.machines.find((m) => m.type === 'local-mac' && m.remote
 const screenFirewall = screenMac && createScreenFirewall({
   notify: (message) => pushStore.notifyAll({ ...message, url: `/#/machine/${screenMac.id}`, tag: 'screen-firewall' }),
 });
+const screenShare = screenMac && createScreenShare();
 const PORT = Number(process.env.FLEET_PORT || config.port || 8788);
 const LOCAL_ONLY = process.argv.includes('--local');
 
@@ -587,7 +588,10 @@ async function collectFleet(forceFresh = false) {
     ...results.map(async (m, i) => {
       m.terminal = await terminals.view(config.machines[i], { online: m.online, fresh: forceFresh });
       m.remote = remoteLinks.get(m.id);
-      if (m.id === screenMac?.id) m.screenWarning = screenFirewall.warning();
+      if (m.id === screenMac?.id) {
+        m.screenWarning = screenFirewall.warning();
+        m.screenShare = screenShare.view();
+      }
     }),
   ]);
   // Sorted by host: machines in config order, then each cloud provider.
@@ -1270,6 +1274,12 @@ async function handleAction(machineId, body) {
       const res = setKeepAwake(Boolean(body?.enabled));
       invalidateFleetCache();
       return { status: 200, data: { ok: true, ...res } };
+    }
+    if (action === 'screen-share' && machine.id === screenMac?.id) {
+      if (typeof body?.enabled !== 'boolean') return { status: 400, data: { error: 'enabled must be true or false.' } };
+      const res = await screenShare.set(body.enabled);
+      invalidateFleetCache();
+      return res;
     }
     if (action === 'sleep') {
       const res = sleepMac();

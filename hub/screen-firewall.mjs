@@ -1,6 +1,9 @@
 // Warns when TailRemote's Direct Network port is open to the network. The rule that blocks it is loaded by root
 // (scripts/install-screen-firewall.sh), which notes "<port> <unix time>" in a file each time it finds the rule working.
 import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { readDirect } from './screen-proxy.mjs';
 
 const STATUS_FILE = '/Library/Application Support/FleetScreenFirewall/status';
@@ -38,6 +41,39 @@ export function createScreenFirewall({ notify, statusFile = STATUS_FILE, direct 
       const run = () => check().catch((err) => console.error('[screen] Firewall check failed:', err.message));
       void run();
       setInterval(run, CHECK_MS).unref();
+    },
+  };
+}
+
+const LABEL = 'com.lukasdahlgren.fleet-screen-firewall';
+
+/** The switch for viewing this Mac on a phone. The script opens the port only behind the rule, and drops the rule only once the port is closed. */
+export function createScreenShare({
+  direct = readDirect,
+  script = fileURLToPath(new URL('../scripts/mac-screen.sh', import.meta.url)),
+  helper = `/Library/PrivilegedHelperTools/${LABEL}`,
+  rule = `/Library/LaunchDaemons/${LABEL}.plist`,
+  run = promisify(execFile),
+} = {}) {
+  let busy = false;
+  // A rule left behind still stops Private Relay, so that counts as on and can be turned off again.
+  const view = () => ({ on: Boolean(direct()) || fs.existsSync(rule), ready: fs.existsSync(helper) });
+  return {
+    view,
+    async set(on) {
+      if (busy) return { status: 409, data: { error: 'Already switching. Try again in a moment.' } };
+      if (!view().ready) return { status: 409, data: { error: 'Set this up once on the Mac: run scripts/mac-screen.sh setup in the Fleet folder.' } };
+      busy = true;
+      try {
+        await run(script, [on ? 'on' : 'off'], { timeout: 40_000 });
+        return { status: 200, data: { ok: true, ...view() } };
+      } catch (err) {
+        const reason = String(err.stderr || '').trim().split('\n').pop();
+        console.error('[screen] Switching failed:', reason || err.code || err.signal);
+        return { status: 502, data: { error: reason || `Couldn't turn it ${on ? 'on' : 'off'}.` } };
+      } finally {
+        busy = false;
+      }
     },
   };
 }
