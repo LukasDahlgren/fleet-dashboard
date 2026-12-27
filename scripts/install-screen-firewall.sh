@@ -21,7 +21,9 @@ launchctl bootout "system/$label" 2>/dev/null || true
 
 if [ "$action" = --uninstall ]; then
   /sbin/pfctl -q -a "$anchor" -F rules 2>/dev/null || true
-  rm -f "$plist" "$dir/apply.sh" "$dir/status"
+  # Lets macOS turn the packet filter off again, unless something else uses it.
+  if [ -s "$dir/token" ]; then /sbin/pfctl -q -X "$(cat "$dir/token")" 2>/dev/null || true; fi
+  rm -f "$plist" "$dir/apply.sh" "$dir/status" "$dir/token"
   rmdir "$dir" 2>/dev/null || true
   echo "Removed the rule. If Direct Network is on, its port is open to your networks again."
   exit 0
@@ -40,7 +42,7 @@ block drop in quick on ! lo0 proto tcp from any to any port $port
 block drop in quick on lo0 inet proto tcp from any to ! 127.0.0.1 port $port
 block drop in quick on lo0 inet6 proto tcp from any to any port $port
 RULES
-pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' || pfctl -q -E 2>/dev/null
+pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' || pfctl -E 2>&1 | sed -n 's/^Token : //p' > "$dir/token"
 pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' || fail "The firewall is off."
 pfctl -s rules 2>/dev/null | grep -q '^anchor "com.apple/\*"' || fail "The main rules don't include com.apple/*."
 [ "\$(pfctl -a "$anchor" -s rules 2>/dev/null | grep -c '^block drop in quick on .*lo0 .*port = $port\$')" = 3 ] || fail "The rules are missing."

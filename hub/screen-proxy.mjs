@@ -143,7 +143,7 @@ export function createScreenProxy({ upstream, origin, devices, name = '', own })
     if (!req.url.startsWith('/')) return plain(res, 400, 'Bad address.');
 
     const direct = own?.direct();
-    if (own && !direct) return plain(res, 503, 'Turn on Direct Network in TailRemote on the Mac.');
+    if (own && !direct) return plain(res, 503, 'Viewing this Mac is off. To turn it on, run scripts/mac-screen.sh on in the Fleet folder on the Mac.');
     const host = own ? `${own.ip}:${direct.port}` : target.host;
     const headers = { host, 'accept-encoding': 'identity' };
     for (const [name, value] of Object.entries(req.headers)) {
