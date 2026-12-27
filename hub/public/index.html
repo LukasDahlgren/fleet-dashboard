@@ -1552,6 +1552,38 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* A machine's screen over all of Fleet, on a phone. The frame doesn't know about the safe areas, so portrait stays clear of them. */
+.screen-view { position: fixed; inset: 0; z-index: 100; background: #09090b; }
+.screen-view iframe {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 48px);
+  left: 0;
+  width: 100%;
+  height: calc(100% - env(safe-area-inset-top, 0px) - 48px - env(safe-area-inset-bottom, 0px));
+  border: 0;
+}
+.screen-close {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 4px);
+  left: 12px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  background: rgba(18, 18, 22, 0.6);
+  color: rgba(244, 244, 245, 0.92);
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  /* Ends above the home bar, which would cover the PC's taskbar. */
+  .screen-view { --frame: calc(100vh - env(safe-area-inset-bottom, 0px)); }
+  .screen-view iframe { top: 0; height: var(--frame); }
+  /* Top of the empty bar left of the picture. */
+  .screen-close { top: 10px; left: calc(max(64px, (100vw - var(--frame) * 1.7778) / 2) / 2 - 20px); }
+}
 </style>
 </head>
 <body>
@@ -2203,9 +2235,43 @@ function terminalGroup(m) {
     ${others.map((s) => row(s.url, s.label, 'Running', true, link(s)))}`);
 }
 
-/* A machine's screen, streamed by TailRemote on it. Fleet.app shows the page in its own window, browsers in a new tab. */
+/* A machine's screen, streamed by TailRemote on it. Fleet.app shows the page in its own window, browsers in a new tab.
+   A phone stays in Fleet: no target, so the home screen app shows it in a sheet on top and Safari in the same tab. */
 const isScreenLink = (url) => /^https:\/\/[^/\s]+$/.test(url || '');
 const isWindowsAppLink = (url) => /^rdp:\/\/full%20address=s%3A[a-z0-9.-]+%3A\d{1,5}$/i.test(url || '');
+
+/* The Hub shows the page inside Fleet for phones it knows. Only works from Fleet's own Tailscale address. */
+const phoneScreenUrl = (m) => {
+  const url = m?.remote?.phoneUrl;
+  return isTouchDevice() && isScreenLink(url) && location.protocol === 'https:' && new URL(url).hostname === location.hostname ? url : '';
+};
+
+function openPhoneScreen(m) {
+  closePhoneScreen();
+  const view = document.createElement('div');
+  view.className = 'screen-view';
+  view.setAttribute('role', 'dialog');
+  view.setAttribute('aria-label', `Screen of ${m.name}`);
+  const frame = document.createElement('iframe');
+  frame.title = `Screen of ${m.name}`;
+  frame.allow = 'autoplay; clipboard-read; clipboard-write; screen-wake-lock';
+  // Everything it needs, but it can't move Fleet to another page.
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-downloads allow-modals allow-popups');
+  frame.src = phoneScreenUrl(m);
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'screen-close';
+  close.setAttribute('aria-label', 'Back to Fleet');
+  close.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+  close.addEventListener('click', closePhoneScreen);
+  view.append(frame, close);
+  document.body.append(view);
+}
+
+/* Removing the page ends its session. */
+function closePhoneScreen() {
+  document.querySelector('.screen-view')?.remove();
+}
 
 function screenGroup(m) {
   if (!isScreenLink(m.remote?.url) || (!m.online && !m.macAddress)) return '';
@@ -2221,7 +2287,7 @@ function screenGroup(m) {
       button('screen-wake', m.id, 'Wake & open', { busy: queued, busyLabel: 'Waking…' })));
   }
   return group('screen', 'Screen', html`
-    ${row('screen-live', 'Live screen', html`<a class="btn" data-key="open" href="${m.remote.url}" target="_blank" rel="noopener" aria-label="Open the screen of ${m.name}">Open</a>`)}
+    ${row('screen-live', 'Live screen', phoneScreenUrl(m) ? button('screen-open', m.id, 'Open') : html`<a class="btn" data-key="open" href="${m.remote.url}" ${new Safe(isTouchDevice() ? '' : 'target="_blank" rel="noopener"')} aria-label="Open the screen of ${m.name}">Open</a>`)}
     ${isWindowsAppLink(m.remote.appUrl) && row('screen-app', 'Windows App', html`<a class="btn" data-key="open" href="${m.remote.appUrl}" aria-label="Open ${m.name} in Windows App">Open</a>`)}`);
 }
 
@@ -4338,8 +4404,8 @@ function settle() {
       delete state.screenWake[m.id];
       changed = true;
       if (isScreenLink(m.remote?.url)) {
-        const go = () => { location.href = m.remote.url; };
-        // Leaving the page by itself is only fine in Fleet.app, which opens the screen on top instead.
+        const go = () => { if (phoneScreenUrl(m)) openPhoneScreen(m); else location.href = m.remote.url; };
+        // Leaving the page by itself is only fine in Fleet.app, which opens the screen in its own window instead.
         if (document.documentElement.classList.contains('fleet-app')) setTimeout(go);
         else toast(`${m.name} is ready.`, 'ok', go, 'Open');
       }
@@ -4457,6 +4523,7 @@ const actions = {
     toast(`Waking ${m.name}…`);
   } }),
   'terminal-open': (id) => run(id, 'terminal-open', {}, { timeoutMs: 30_000, onDone: (res) => openRex(res.url) }),
+  'screen-open': (id) => openPhoneScreen(machineById(id)),
   'screen-wake': (id) => {
     state.screenWake[id] = Date.now();
     if (wakePhaseOf(machineById(id))) return render();

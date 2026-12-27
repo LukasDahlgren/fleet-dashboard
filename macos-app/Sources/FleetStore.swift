@@ -1491,7 +1491,7 @@ final class FleetStore {
         }
     }
 
-    /// Shows the machine's screen in the main window, waking it first if needed.
+    /// Opens the machine's screen in its own window, waking it first if needed.
     func openScreen(on machine: Machine) {
         guard machine.screenURL != nil else { return }
         if machine.isOnline {

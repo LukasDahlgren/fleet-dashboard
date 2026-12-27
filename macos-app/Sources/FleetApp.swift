@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let store = FleetStore()
     private let startInBackground: Bool
     private var mainWindow: MainWindowController?
+    private let screens = ScreenWindows()
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
     private var dropNotifications: DropNotificationCenter?
@@ -120,8 +121,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.applyPinned(pinned)
         }
         store.onOpenScreen = { [weak self] machine in
-            self?.closePopover()
-            self?.ensureMainWindow().showScreen(of: machine)
+            guard let self else { return }
+            self.closePopover()
+            self.screens.show(machine, title: self.store.machineLabel(machine))
         }
         store.onOpenMainWindow = { [weak self] route in
             self?.closePopover()
@@ -253,6 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         workspaceObservers.removeAll()
+        screens.closeAll()
         store.flushCacheSync()
         ConcealedPasteboard.shared.clearIfUnchanged()
     }
@@ -308,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func reloadMainWindow() {
+        if let screen = screens.key { return screen.reload() }
         mainWindow?.reload(ignoreCache: false)
         Task {
             await store.refresh(fresh: true)
@@ -316,6 +320,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func forceReloadMainWindow() {
+        if let screen = screens.key { return screen.reload() }
         mainWindow?.reload(ignoreCache: true)
         Task {
             await store.refresh(fresh: true)
@@ -324,15 +329,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func zoomIn() {
-        mainWindow?.adjustZoom(0.1)
+        if screens.key == nil { mainWindow?.adjustZoom(0.1) }
     }
 
     @objc func zoomOut() {
-        mainWindow?.adjustZoom(-0.1)
+        if screens.key == nil { mainWindow?.adjustZoom(-0.1) }
     }
 
     @objc func zoomReset() {
-        mainWindow?.adjustZoom(nil)
+        if screens.key == nil { mainWindow?.adjustZoom(nil) }
     }
 
     // MARK: - Global ⌘Ö Drop shortcut

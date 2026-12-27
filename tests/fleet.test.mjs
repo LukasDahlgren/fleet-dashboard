@@ -48,6 +48,7 @@ import railway, { railwayApps, railwayState } from '../hub/cloud/railway.mjs';
 import cloudflare from '../hub/cloud/cloudflare.mjs';
 import gdrive from '../hub/cloud/gdrive.mjs';
 import { allRemoteLinks, remoteLinks } from '../hub/remote.mjs';
+import { createScreenProxy, phoneScreen } from '../hub/screen-proxy.mjs';
 import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
 import {
   batchMessage,
@@ -93,6 +94,92 @@ test('remote screen links are checked, and a wrong one is left out', (t) => {
   }
   t.mock.method(console, 'error', () => {});
   assert.deepEqual([...allRemoteLinks([pc({ url: 'nope' }), { id: 'mac', remote: { url: 'https://mac.ts.net' } }]).keys()], ['mac']);
+});
+
+test('phone screen setup is checked', () => {
+  const phone = { url: 'https://mac.ts.net:7444/', port: 8789, devices: ['100.64.0.2', 'fd7a:115c:a1e0::2'] };
+  const pc = (change) => ({ id: 'pc', remote: { url: 'https://pc.ts.net:7443', phone: { ...phone, ...change } } });
+  assert.equal(phoneScreen({ id: 'pc', remote: { url: 'https://pc.ts.net:7443' } }), undefined);
+  assert.deepEqual(phoneScreen(pc()), { origin: 'https://mac.ts.net:7444', port: 8789, devices: phone.devices });
+  // What clients get must not include the port or the allowed devices.
+  assert.deepEqual(remoteLinks(pc()), { url: 'https://pc.ts.net:7443', phoneUrl: 'https://mac.ts.net:7444' });
+  for (const bad of [{ url: 'http://mac.ts.net' }, { port: 80 }, { port: '8789' }, { devices: [] }, { devices: undefined }, { devices: ['*'] }, { devices: ['100.64.0.0/10'] }]) {
+    assert.throws(() => phoneScreen(pc(bad)));
+  }
+});
+
+test('phone screen lets in only the listed devices and passes on nothing about them', async (t) => {
+  const seen = [];
+  const upstream = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, headers: req.headers, body });
+      if (req.url === '/') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY', ETag: '"1"' });
+        return res.end('<html><head><title>å</title></head><body></body></html>');
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+  }).listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const origin = 'https://mac.ts.net:7444';
+  const target = `http://127.0.0.1:${upstream.address().port}`;
+  const proxy = createScreenProxy({ upstream: target, origin, devices: ['100.64.0.2'] }).listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  t.after(() => { proxy.close(); proxy.closeAllConnections(); upstream.close(); upstream.closeAllConnections(); });
+
+  const phone = { host: 'mac.ts.net:7444', 'x-forwarded-for': '100.64.0.2' };
+  const ask = (url, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: proxy.address().port, path: url, method, headers }, (res) => {
+      let text = '';
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+
+  const refused = {
+    'no device': { host: phone.host },
+    'another device': { ...phone, 'x-forwarded-for': '100.64.0.3' },
+    'a claimed device in front': { ...phone, 'x-forwarded-for': '100.64.0.2, 100.64.0.3' },
+    'a claimed device behind': { ...phone, 'x-forwarded-for': '100.64.0.3, 100.64.0.2' },
+    'two headers': { ...phone, 'x-forwarded-for': ['100.64.0.2', '100.64.0.2'] },
+    'the wrong address': { ...phone, host: '127.0.0.1:8789' },
+    'the internet': { ...phone, 'tailscale-funnel-request': '?1' },
+    'another site': { ...phone, 'sec-fetch-site': 'cross-site' },
+  };
+  for (const [who, headers] of Object.entries(refused)) {
+    for (const url of ['/', '/api/clipboard', '/__fleet/phone.css', '/__fleet/phone.js']) assert.equal((await ask(url, { headers })).status, 403, `${who}: ${url}`);
+  }
+  for (const from of [undefined, 'null', 'https://mac.ts.net:8443', 'https://evil.example']) {
+    const headers = { ...phone, ...(from && { origin: from }) };
+    assert.equal((await ask('/api/offer', { method: 'POST', headers, body: '{}' })).status, 403, `POST from ${from}`);
+  }
+  assert.equal(seen.length, 0, 'nothing refused may reach the machine');
+
+  const page = await ask('/', { headers: phone });
+  assert.equal(page.status, 200);
+  assert.match(page.text, /<title>å<\/title><link rel="stylesheet" href="\/__fleet\/phone\.css"><script type="module" src="\/__fleet\/phone\.js"><\/script><\/head>/);
+  assert.equal(Number(page.headers['content-length']), Buffer.byteLength(page.text));
+  assert.equal(page.headers['x-frame-options'], undefined);
+  assert.equal(page.headers['content-security-policy'], 'frame-ancestors https://mac.ts.net:*');
+  assert.match((await ask('/__fleet/phone.css', { headers: phone })).text, /mouseDock/);
+  assert.match((await ask('/__fleet/phone.js', { headers: phone })).headers['content-type'], /javascript/);
+
+  const sent = await ask('/api/offer', {
+    method: 'POST', body: '{"a":1}',
+    headers: { ...phone, origin, 'content-type': 'application/json', 'x-filename': 'a.txt', cookie: 'secret=1', 'tailscale-user-login': 'me', 'x-forwarded-host': 'x' },
+  });
+  assert.equal(sent.text, '{"ok":true}');
+  const last = seen.at(-1);
+  assert.equal(last.body, '{"a":1}');
+  assert.equal(last.headers.origin, target);
+  assert.equal(last.headers.host, new URL(target).host);
+  assert.equal(last.headers['x-filename'], 'a.txt');
+  for (const name of ['cookie', 'tailscale-user-login', 'x-forwarded-for', 'x-forwarded-host']) assert.equal(last.headers[name], undefined, name);
 });
 
 test('buildMagicPacket produces valid 102-byte WOL payload', () => {

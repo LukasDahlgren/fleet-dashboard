@@ -36,6 +36,7 @@ import { createServiceRegistry } from './services/registry.mjs';
 import { createTerminals } from './terminals.mjs';
 import { createCloud } from './cloud/index.mjs';
 import { allRemoteLinks } from './remote.mjs';
+import { startScreenProxies } from './screen-proxy.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -2312,6 +2313,8 @@ async function start() {
     });
     servers.push(srv);
   }
+
+  servers.push(...(await startScreenProxies(config.machines)).values());
 
   // Warm initial sample & keep ring buffer alive with adaptive background polling
   void getFleetCached(true).catch(() => {});

@@ -114,7 +114,9 @@ Shows whether the Hub Mac is connected and every device on your tailnet. Add the
 A machine's page has a **Screen** group, and the menu bar a screen button, that open its live desktop. [TailRemote](https://github.com/LewisOrton/tailremote), a separate app installed on the machine, does the streaming; Fleet only opens its page.
 
 - Set `remote` per machine in `config.json`. `url` is the address TailRemote shows, such as `https://pc.your-tailnet.ts.net:7443`. On a PC, the optional `rdp` host name adds a Windows App button. Leave `remote` out to hide the group.
-- `Fleet.app` shows the screen in its own window, and closing the window or **Back to Fleet** ends it. Browsers open a new tab.
+- `Fleet.app` gives each machine its own window, and closing it ends the session. It remembers its size and full screen. Shortcuts go to the machine, except ⌃⌘F for full screen.
+- On a phone it opens on top of Fleet; close it to get back. Other browsers open a new tab.
+- To show it full screen inside Fleet on a phone, without Safari's buttons and with the mouse, Esc, Back and Forward buttons beside the picture in landscape, set `remote.phone`: `url` is an address on the Hub Mac, `port` a free local port, and `devices` the Tailscale addresses (IPv4 and IPv6) of the phones allowed in. Then run `tailscale serve --bg --https=7444 http://127.0.0.1:8789`. Only the page goes through the Hub; video goes straight to the phone.
 - If a PC is asleep, **Wake & open** wakes it first.
 - TailRemote asks for no password: every device your Tailscale rules let reach port 7443 can control the machine.
 - Without TailRemote's Remote Unlock, a PC can't be used while it is locked or signed out.

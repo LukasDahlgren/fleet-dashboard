@@ -78,7 +78,6 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
     private let glass: NSView?
     private var offlineHost: NSHostingView<MainWindowOfflineView>?
     private var settingsSheet: NSWindow?
-    private var screen: ScreenPane?
     private var loadedHubURL: URL?
     private var hasLoadedPage = false
     private var loadError: String?
@@ -206,38 +205,9 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         positionTrafficLights()
     }
 
-    // MARK: - Machine screen
-
-    func showScreen(of machine: Machine) {
-        guard let url = machine.screenURL, let container = window.contentView else { return }
-        closeScreen()
-        if !window.isVisible || !hasLoadedPage { show() }
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-        let pane = ScreenPane(name: store.machineLabel(machine), url: url, frame: container.bounds, downloads: self) { [weak self] in
-            self?.closeScreen()
-        }
-        container.addSubview(pane.view)
-        screen = pane
-        pane.focus()
-    }
-
-    private func closeScreen() {
-        guard let screen else { return }
-        self.screen = nil
-        screen.close()
-        window.makeFirstResponder(webView)
-    }
-
-    /// Closing the window ends the session, so nothing keeps streaming out of sight.
-    func windowWillClose(_ notification: Notification) {
-        closeScreen()
-    }
-
     // MARK: - Window lifecycle & navigation
 
     func show(route: String? = nil) {
-        if route != nil { closeScreen() }
         NSApplication.shared.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         positionTrafficLights()
@@ -250,12 +220,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
     }
 
     func hide() {
-        closeScreen()
         window.orderOut(nil)
     }
 
     func reload(ignoreCache: Bool = false) {
-        if let screen { return screen.reload() }
         if loadedHubURL != store.hubURL || loadError != nil || !hasLoadedPage {
             loadHub(route: nil)
             return
@@ -281,7 +249,6 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
     }
 
     func navigateToRoute(_ route: String) {
-        closeScreen()
         if !window.isVisible {
             show(route: route)
             return
@@ -467,7 +434,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
         if isMainFrame, let machine = MainWindowPolicy.screenMachine(for: url, in: store.snapshot?.machines ?? []) {
             decisionHandler(.cancel)
-            showScreen(of: machine)
+            store.onOpenScreen?(machine)
             return
         }
         let targetFrameIsNil = navigationAction.targetFrame == nil

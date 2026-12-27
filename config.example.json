@@ -18,7 +18,11 @@
       "macAddress": "XX:XX:XX:XX:XX:XX",
       "lumexUrl": "https://lumex.example.com",
       "rex": "pc-rex.your-tailnet.ts.net",
-      "remote": { "url": "https://pc.your-tailnet.ts.net:7443", "rdp": "pc.your-tailnet.ts.net" }
+      "remote": {
+        "url": "https://pc.your-tailnet.ts.net:7443",
+        "rdp": "pc.your-tailnet.ts.net",
+        "phone": { "url": "https://mac.your-tailnet.ts.net:7444", "port": 8789, "devices": ["100.64.0.2"] }
+      }
     }
   ],
   "drop": {
