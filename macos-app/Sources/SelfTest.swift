@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 enum Fixture {
     static func load(_ name: String) throws -> FleetSnapshot {
@@ -29,6 +30,7 @@ enum SelfTest {
             try cachingAndThumbnails()
             addresses()
             mainWindowAndRouting()
+            screenWebKitTuning()
             try await live(hub)
         } catch {
             check("\(error)", false)
@@ -661,6 +663,25 @@ enum SelfTest {
         check("url scheme: fleet://machine/pc opens PC in window", AppURLRouter.parse(URL(string: "fleet://machine/pc")!) == .window(route: "/machine/pc"))
         check("url scheme: fleet://popover/drop opens Drop popover", AppURLRouter.parse(URL(string: "fleet://popover/drop")!) == .popover(tab: .drop, pinned: true))
         check("url scheme: fleetbar://drop stays compatible", AppURLRouter.parse(URL(string: "fleetbar://drop")!) == .popover(tab: .drop, pinned: true))
+    }
+
+    private static func screenWebKitTuning() {
+        let config = WKWebViewConfiguration()
+        ScreenWebKitTuning.apply(to: config)
+        check("screen: disables AirPlay for media playback", !config.allowsAirPlayForMediaPlayback)
+        check("screen: disables PreferPageRenderingUpdatesNear60FPSEnabled",
+              ScreenWebKitTuning.isFeatureEnabled(ScreenWebKitTuning.prefer60FPSKey, on: config.preferences) == false)
+        check("screen: disables LowPowerVideoAudioBufferSizeEnabled",
+              ScreenWebKitTuning.isFeatureEnabled(ScreenWebKitTuning.lowPowerAudioBufferKey, on: config.preferences) == false)
+        check("screen: nonexistent WebKit feature key fails cleanly",
+              ScreenWebKitTuning.isFeatureEnabled("NonExistentFleetFeatureKey", on: config.preferences) == nil
+                  && !ScreenWebKitTuning.setFeature("NonExistentFleetFeatureKey", enabled: false, on: config.preferences))
+        let base = URL(string: "https://pc.example.ts.net:7443")!
+        check("screen: codec query builds expected URLs",
+              ScreenCodec.auto.url(for: base) == base
+                  && ScreenCodec.h264.url(for: base).absoluteString == "https://pc.example.ts.net:7443?codec=h264"
+                  && ScreenCodec.h265.url(for: base).absoluteString == "https://pc.example.ts.net:7443?codec=h265"
+                  && MainWindowPolicy.isSameOrigin(ScreenCodec.h264.url(for: base), as: base))
     }
 
     private static func live(_ hub: URL) async throws {

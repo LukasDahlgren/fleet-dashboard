@@ -41,7 +41,10 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     private let message = NSTextField(wrappingLabelWithString: "")
     private let frameName: NSWindow.FrameAutosaveName
     private let fullScreenKey: String
+    private let codecKey: String
+    private let activity = LatencyActivity()
     private var retry: Task<Void, Never>?
+    private(set) var codec: ScreenCodec
 
     private static let retryDelay: Duration = .seconds(4)
 
@@ -49,6 +52,8 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         home = url
         frameName = "FleetScreen-\(id)"
         fullScreenKey = "screenFullScreen-\(id)"
+        codecKey = "screenCodec-\(id)"
+        codec = UserDefaults.standard.string(forKey: codecKey).flatMap(ScreenCodec.init(rawValue:)) ?? .auto
 
         let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
         let width = min(1440, visible.width * 0.85, visible.height * 0.85 * 16 / 9).rounded()
@@ -61,9 +66,7 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         )
 
         let config = WKWebViewConfiguration()
-        // The window has its own full screen, so the page's button for it is left out.
-        config.preferences.isElementFullscreenEnabled = false
-        config.mediaTypesRequiringUserActionForPlayback = []
+        ScreenWebKitTuning.apply(to: config)
         web = WKWebView(frame: rect, configuration: config)
         super.init()
 
@@ -103,6 +106,7 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         NSApplication.shared.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(web)
+        if !window.isMiniaturized { activity.begin() }
         if isNew, UserDefaults.standard.bool(forKey: fullScreenKey) { window.toggleFullScreen(nil) }
     }
 
@@ -111,8 +115,19 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         load()
     }
 
+    func setCodec(_ next: ScreenCodec) {
+        guard codec != next else { return }
+        codec = next
+        if next == .auto {
+            UserDefaults.standard.removeObject(forKey: codecKey)
+        } else {
+            UserDefaults.standard.set(next.rawValue, forKey: codecKey)
+        }
+        reload()
+    }
+
     private func load() {
-        web.load(URLRequest(url: home, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 15))
+        web.load(URLRequest(url: codec.url(for: home), cachePolicy: .useProtocolCachePolicy, timeoutInterval: 15))
     }
 
     /// A machine that just woke up may take a moment to answer.
@@ -137,11 +152,20 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         window.saveFrame(usingName: frameName)
     }
 
+    func windowDidMiniaturize(_ notification: Notification) {
+        activity.end()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        activity.begin()
+    }
+
     /// Closing the window ends the session: the page disconnects when it goes.
     func windowWillClose(_ notification: Notification) {
         let isFullScreen = window.styleMask.contains(.fullScreen)
         UserDefaults.standard.set(isFullScreen, forKey: fullScreenKey)
         if !isFullScreen { window.saveFrame(usingName: frameName) }
+        activity.end()
         retry?.cancel()
         web.stopLoading()
         web.navigationDelegate = nil
@@ -254,4 +278,124 @@ final class ScreenNSWindow: NSWindow {
             && event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.command, .control]
             && event.charactersIgnoringModifiers?.lowercased() == "f"
     }
+}
+
+/// Optional TailRemote codec override passed via `?codec=`.
+enum ScreenCodec: String, CaseIterable {
+    case auto
+    case h265
+    case h264
+
+    var title: String {
+        switch self {
+        case .auto: "Auto"
+        case .h265: "H.265 (HEVC)"
+        case .h264: "H.264"
+        }
+    }
+
+    func url(for base: URL) -> URL {
+        guard self != .auto, var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+            return base
+        }
+        var items = (comps.queryItems ?? []).filter { $0.name != "codec" }
+        items.append(URLQueryItem(name: "codec", value: rawValue))
+        comps.queryItems = items
+        return comps.url ?? base
+    }
+}
+
+/// Tunes WKWebViewConfiguration for low-latency live screen streaming, using runtime selector
+/// lookup for private WebKit feature flags so it degrades safely if Apple changes them.
+@MainActor
+enum ScreenWebKitTuning {
+    static let prefer60FPSKey = "PreferPageRenderingUpdatesNear60FPSEnabled"
+    static let lowPowerAudioBufferKey = "LowPowerVideoAudioBufferSizeEnabled"
+
+    private static let featuresSelector = NSSelectorFromString("_features")
+    private static let keySelector = NSSelectorFromString("key")
+    private static let isEnabledSelector = NSSelectorFromString("_isEnabledForFeature:")
+    private static let setEnabledSelector = NSSelectorFromString("_setEnabled:forFeature:")
+
+    static func apply(to config: WKWebViewConfiguration) {
+        // The window has its own full screen, so the page's button for it is left out.
+        config.preferences.isElementFullscreenEnabled = false
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.allowsAirPlayForMediaPlayback = false
+        // Unlock >60 Hz rAF/compositor/pointer updates and avoid enlarged low-power audio buffering.
+        setFeature(prefer60FPSKey, enabled: false, on: config.preferences)
+        setFeature(lowPowerAudioBufferKey, enabled: false, on: config.preferences)
+    }
+
+    static func isFeatureEnabled(_ key: String, on preferences: WKPreferences) -> Bool? {
+        guard let feature = feature(named: key),
+              preferences.responds(to: isEnabledSelector),
+              let imp = preferences.method(for: isEnabledSelector)
+        else { return nil }
+        typealias IsEnabledIMP = @convention(c) (AnyObject, Selector, AnyObject) -> ObjCBool
+        let getEnabled = unsafeBitCast(imp, to: IsEnabledIMP.self)
+        return getEnabled(preferences, isEnabledSelector, feature).boolValue
+    }
+
+    @discardableResult
+    static func setFeature(_ key: String, enabled: Bool, on preferences: WKPreferences) -> Bool {
+        guard let feature = feature(named: key),
+              preferences.responds(to: setEnabledSelector),
+              let imp = preferences.method(for: setEnabledSelector)
+        else { return false }
+        typealias SetEnabledIMP = @convention(c) (AnyObject, Selector, ObjCBool, AnyObject) -> Void
+        let setEnabled = unsafeBitCast(imp, to: SetEnabledIMP.self)
+        setEnabled(preferences, setEnabledSelector, ObjCBool(enabled), feature)
+        return true
+    }
+
+    private static func feature(named key: String) -> AnyObject? {
+        guard WKPreferences.responds(to: featuresSelector),
+              let imp = WKPreferences.method(for: featuresSelector)
+        else { return nil }
+        typealias FeaturesIMP = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>?
+        let getFeatures = unsafeBitCast(imp, to: FeaturesIMP.self)
+        guard let list = getFeatures(WKPreferences.self, featuresSelector)?.takeUnretainedValue() as? [AnyObject] else {
+            return nil
+        }
+        typealias KeyIMP = @convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?
+        for item in list {
+            guard let obj = item as? NSObject,
+                  obj.responds(to: keySelector),
+                  let keyIMP = obj.method(for: keySelector)
+            else { continue }
+            let getKey = unsafeBitCast(keyIMP, to: KeyIMP.self)
+            if let itemKey = getKey(obj, keySelector)?.takeUnretainedValue() as? String, itemKey == key {
+                return obj
+            }
+        }
+        return nil
+    }
+}
+
+/// Holds at most one latency-critical ProcessInfo activity assertion and releases it on deinit.
+private final class LatencyActivity: @unchecked Sendable {
+    private let lock = NSLock()
+    private var token: NSObjectProtocol?
+
+    func begin() {
+        lock.withLock {
+            guard token == nil else { return }
+            token = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .latencyCritical],
+                reason: "Live remote screen"
+            )
+        }
+    }
+
+    func end() {
+        let old: NSObjectProtocol? = lock.withLock {
+            let current = token
+            token = nil
+            return current
+        }
+        if let old { ProcessInfo.processInfo.endActivity(old) }
+    }
+
+    deinit { end() }
 }

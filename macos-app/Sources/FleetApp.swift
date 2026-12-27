@@ -50,7 +50,9 @@ enum Main {
                 exit(2)
             }
             Task { exit(await SelfTest.run(hub: hub) ? 0 : 1) }
-            dispatchMain()
+            // Keep thread 0 alive (pthread_main_np() == 1) so WebKit can initialize in --self-test.
+            RunLoop.main.add(Port(), forMode: .default)
+            RunLoop.main.run()
         case "--render":
             guard args.count == 2 else {
                 print("Usage: Fleet --render <folder>")
@@ -71,7 +73,7 @@ enum Main {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSMenuItemValidation {
     private let store = FleetStore()
     private let startInBackground: Bool
     private var mainWindow: MainWindowController?
@@ -338,6 +340,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc func zoomReset() {
         if screens.key == nil { mainWindow?.adjustZoom(nil) }
+    }
+
+    @objc func selectScreenCodec(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let codec = ScreenCodec(rawValue: raw)
+        else { return }
+        screens.key?.setCodec(codec)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(selectScreenCodec(_:)) {
+            guard let screen = screens.key,
+                  let raw = menuItem.representedObject as? String,
+                  let codec = ScreenCodec(rawValue: raw)
+            else {
+                menuItem.state = .off
+                return false
+            }
+            menuItem.state = screen.codec == codec ? .on : .off
+            return true
+        }
+        return true
     }
 
     // MARK: - Global ⌘Ö Drop shortcut
