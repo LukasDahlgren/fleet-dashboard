@@ -7,7 +7,12 @@
       "type": "local-mac",
       "name": "M1 Pro",
       "role": "24/7 Home Hub",
-      "rex": true
+      "tailscaleIp": "100.64.0.1",
+      "rex": true,
+      "remote": {
+        "url": "https://mac.your-tailnet.ts.net:7443",
+        "phone": { "url": "https://mac.your-tailnet.ts.net:7445", "port": 8790, "devices": ["100.64.0.2"] }
+      }
     },
     {
       "id": "pc",
@@ -25,6 +30,7 @@
       }
     }
   ],
+  "terminal": { "devices": ["100.64.0.2"] },
   "drop": {
     "secretTtlMs": 600000,
     "maxPendingSecrets": 50

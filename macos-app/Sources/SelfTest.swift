@@ -31,6 +31,8 @@ enum SelfTest {
             addresses()
             mainWindowAndRouting()
             screenWebKitTuning()
+            await screenShortcuts()
+        await screenTitleBar()
             try await live(hub)
         } catch {
             check("\(error)", false)
@@ -682,6 +684,82 @@ enum SelfTest {
                   && ScreenCodec.h264.url(for: base).absoluteString == "https://pc.example.ts.net:7443?codec=h264"
                   && ScreenCodec.h265.url(for: base).absoluteString == "https://pc.example.ts.net:7443?codec=h265"
                   && MainWindowPolicy.isSameOrigin(ScreenCodec.h264.url(for: base), as: base))
+        check("screen: connecting screen's files are bundled", ScreenConnect.script(machine: "PC") != nil)
+        let visible = NSRect(x: 0, y: 0, width: 1440, height: 870)
+        let wide = CGSize(width: 3840, height: 2160)
+        check("screen: window takes the picture's shape and stays on screen",
+              ScreenWindowController.frame(NSRect(x: 10, y: 20, width: 1200, height: 800), fitting: wide, within: visible)
+                  == NSRect(x: 10, y: 145, width: 1200, height: 675)
+                  && ScreenWindowController.frame(visible, fitting: CGSize(width: 1000, height: 1000), within: visible)
+                  == NSRect(x: 0, y: 0, width: 870, height: 870))
+    }
+
+    /// Uses a window that is never shown.
+    private static func screenTitleBar() async {
+        let rect = NSRect(x: 0, y: 0, width: 1000, height: 600)
+        let window = ScreenNSWindow(
+            contentRect: rect,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let content = ScreenContentView(frame: rect)
+        window.contentView = content
+        let bar = ScreenTitleBar(window: window, content: content)
+        let onBar = NSPoint(x: 500, y: 590)
+        check("screen: title bar moves the window, but its buttons and the picture don't",
+              bar.canDrag(from: onBar) && !bar.canDrag(from: NSPoint(x: 20, y: 590)) && !bar.canDrag(from: NSPoint(x: 500, y: 300)))
+        bar.staysVisible = false
+        check("screen: hidden title bar leaves clicks to the machine", !bar.isVisible && !bar.canDrag(from: onBar))
+        bar.pointerMoved(to: NSPoint(x: 500, y: 596), in: rect.size)
+        try? await Task.sleep(for: .milliseconds(600))
+        check("screen: resting anywhere at the top edge brings the title bar back", bar.isVisible && bar.canDrag(from: onBar))
+    }
+
+    /// Runs the screen's scripts in a page that is never shown, and leaves the clipboard alone.
+    private static func screenShortcuts() async {
+        func page(tuned: Bool, stored: String? = nil) async -> WKWebView {
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = .nonPersistent()
+            if tuned { ScreenWebKitTuning.apply(to: config) }
+            if let stored {
+                config.userContentController.addUserScript(WKUserScript(
+                    source: "localStorage.setItem('tailremote.swapCtrlCmd', '\(stored)')",
+                    injectionTime: .atDocumentStart, forMainFrameOnly: true
+                ))
+            }
+            config.userContentController.addUserScript(ScreenPage.commandIsCtrl)
+            let web = WKWebView(frame: .zero, configuration: config)
+            // The page tries this itself, since WebKit counts a script run by the app as a click.
+            // The item never gets its text, so nothing is written: a refusal comes at once, and an allowed write waits.
+            web.loadHTMLString("""
+            <script>
+            Promise.race([
+              navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Promise(() => {}) })]).then(() => 'written', () => 'refused'),
+              new Promise((resolve) => setTimeout(resolve, 500, 'allowed')),
+            ]).then((result) => { document.title = result; });
+            </script>
+            """, baseURL: URL(string: "https://pc.example.ts.net:7443/"))
+            for _ in 0..<100 where web.isLoading { try? await Task.sleep(for: .milliseconds(50)) }
+            return web
+        }
+        func clipboard(_ web: WKWebView) async -> String? {
+            for _ in 0..<40 {
+                if let title = web.title, !title.isEmpty { return title }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return nil
+        }
+        let tuned = await page(tuned: true)
+        let first = await ScreenPage.state(of: tuned)?.commandIsCtrl
+        check("screen: ⌘ is Ctrl on a PC from the start", first == true)
+        let turnedOff = await page(tuned: false, stored: "0")
+        let kept = await ScreenPage.state(of: turnedOff)?.commandIsCtrl
+        check("screen: ⌘ as Ctrl stays off once turned off", kept == false)
+        let allowed = await clipboard(tuned), plain = await clipboard(turnedOff)
+        check("screen: the machine's copied text may reach the clipboard", allowed == "allowed" && plain == "refused")
+        if allowed != "allowed" || plain != "refused" { print("     tuned: \(allowed ?? "-"), plain: \(plain ?? "-")") }
     }
 
     private static func live(_ hub: URL) async throws {

@@ -28,7 +28,7 @@ swiftc -swift-version 6 -O -whole-module-optimization -parse-as-library \
   Sources/*.swift
 
 cp Info.plist "$app/Contents/Info.plist"
-cp fixtures/*.json "$app/Contents/Resources/"
+cp fixtures/*.json ../hub/screen-connect.css ../hub/screen-connect.js "$app/Contents/Resources/"
 if [ -d Resources ]; then cp Resources/* "$app/Contents/Resources/"; fi
 plutil -lint -s "$app/Contents/Info.plist"
 codesign --force --sign - "$app"

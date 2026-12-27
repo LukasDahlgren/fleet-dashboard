@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build Fleet.app, install it, and restart it in the menu bar.
+# Build Fleet.app, install it, and restart it with its window open.
 # --hub also restarts the Hub, needed after changes to hub/*.mjs.
 # Available everywhere as `build-fleet` through a symlink in ~/.local/bin.
 set -euo pipefail
@@ -36,13 +36,22 @@ if pkill -x Fleet; then
   fi
 fi
 
+# The window loads its page from the Hub, so let a restarting Hub answer first.
+if $restart_hub; then
+  port="$(plutil -extract port raw "$repo/config.json" 2>/dev/null)" || port=8788
+  for _ in {1..50}; do
+    curl -fs -m 1 -o /dev/null "http://127.0.0.1:$port/api/health" && break
+    sleep 0.2
+  done
+fi
+
 # Launch Services can lag behind the old process quitting and fail with -600, so retry.
 for attempt in {1..10}; do
-  if err="$(open "$app" --args --background 2>&1)"; then break; fi
+  if err="$(open "$app" 2>&1)"; then break; fi
   if [ "$attempt" = 10 ]; then
     echo "Installed, but Fleet did not start: $err" >&2
     exit 1
   fi
   sleep 0.5
 done
-echo "Fleet restarted in the menu bar."
+echo "Fleet restarted."

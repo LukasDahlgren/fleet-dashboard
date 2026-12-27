@@ -47,6 +47,37 @@ export async function listMacApps(dirs = APP_DIRS) {
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// Drawn by macOS itself, so it works for every kind of app icon. Printed as base64, since osascript only writes text.
+const ICON_SCRIPT = `
+ObjC.import('AppKit');
+function run([bundle]) {
+  const size = 128;
+  const rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null, size, size, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0);
+  const context = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
+  $.NSGraphicsContext.setCurrentContext(context);
+  $.NSWorkspace.sharedWorkspace.iconForFile(bundle).drawInRectFromRectOperationFraction($.NSMakeRect(0, 0, size, size), $.NSZeroRect, $.NSCompositingOperationSourceOver, 1);
+  context.flushGraphics;
+  return ObjC.unwrap(rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({})).base64EncodedStringWithOptions(0));
+}`;
+const ICON_TTL_MS = 86_400_000;
+const iconCache = new Map(); // bundle path -> { at, png: Promise<Buffer|null> }
+
+/** The icon of the app with this name on this Mac, as a PNG. Null when it isn't installed here. */
+export async function macAppIcon(name, apps) {
+  const app = apps.find((a) => a.name.toLowerCase() === String(name).toLowerCase());
+  if (!app) return null;
+  const cached = iconCache.get(app.id);
+  if (cached && Date.now() - cached.at < ICON_TTL_MS) return cached.png;
+  const png = run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', ICON_SCRIPT, app.id]).then((res) => {
+    const body = Buffer.from(res.ok ? res.stdout.trim() : '', 'base64');
+    if (body.length) return body;
+    iconCache.delete(app.id);
+    return null;
+  });
+  iconCache.set(app.id, { at: Date.now(), png });
+  return png;
+}
+
 export async function openMacApp(app) {
   const res = await run('/usr/bin/open', [app.id]);
   if (!res.ok) throw new Error(`Couldn't open ${app.name}.`);

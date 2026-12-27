@@ -22,9 +22,14 @@ const LUMEX_PUBLIC_URL = process.env.LUMEX_PUBLIC_URL || 'https://lumex.lukasdah
 const LUMEX_BROWSER_PORT = 47102;
 
 const CACHE_TTL_MS = 2500;
+const APPS_CACHE_TTL_MS = 60_000;
 const BG_ACTIVE_WINDOW_MS = 60_000;
 let statusCache = { at: 0, data: null };
 let inFlightStatus = null;
+let lumexStreamCache = { mtimeMs: -1, size: -1, value: null };
+let appsCache = { at: 0, apps: null };
+let inFlightApps = null;
+const staticCache = new Map(); // fullPath -> { mtimeMs, size, content, contentType, cacheControl }
 let lastClientPollAt = Date.now();
 let modeBusy = false;
 let modeTarget = null;
@@ -126,18 +131,24 @@ async function queryGpu() {
   };
 }
 
-function readLatestLumexStream() {
+async function readLatestLumexStream() {
   try {
-    const st = fs.statSync(LUMEX_LOG);
+    const st = await fs.promises.stat(LUMEX_LOG);
+    if (st.mtimeMs === lumexStreamCache.mtimeMs && st.size === lumexStreamCache.size) {
+      return lumexStreamCache.value;
+    }
     const readBytes = Math.min(st.size, 24576);
     const buf = Buffer.alloc(readBytes);
-    const fd = fs.openSync(LUMEX_LOG, 'r');
-    try {
-      fs.readSync(fd, buf, 0, readBytes, st.size - readBytes);
-    } finally {
-      fs.closeSync(fd);
+    if (readBytes > 0) {
+      const fh = await fs.promises.open(LUMEX_LOG, 'r');
+      try {
+        await fh.read(buf, 0, readBytes, st.size - readBytes);
+      } finally {
+        await fh.close();
+      }
     }
     const lines = buf.toString('utf8').split(/\r?\n/).reverse();
+    let value = null;
     for (const line of lines) {
       if (line.includes('[Web HLS] pipeline-start')) {
         const tsMatch = line.match(/^(\S+)\s+/);
@@ -145,16 +156,19 @@ function readLatestLumexStream() {
         const encMatch = line.match(/encoder=(\S+)/);
         const movieMatch = line.match(/movie=(\S+)/);
         const isCopy = encMatch && encMatch[1] === 'copy';
-        return {
+        value = {
           at: tsMatch ? tsMatch[1] : null,
           mode: isCopy ? 'Direct Play' : `Transcode (${encMatch ? encMatch[1] : 'gpu'})`,
           variant: variantMatch ? variantMatch[1] : null,
           movieId: movieMatch ? movieMatch[1] : null,
         };
+        break;
       }
     }
-    return null;
+    lumexStreamCache = { mtimeMs: st.mtimeMs, size: st.size, value };
+    return value;
   } catch {
+    lumexStreamCache = { mtimeMs: -1, size: -1, value: null };
     return null;
   }
 }
@@ -205,10 +219,11 @@ function estimateWallWatts(gpu, sys, mode) {
 }
 
 async function collectStatus() {
-  const [gpu, sys, portListening] = await Promise.all([
+  const [gpu, sys, portListening, lastStream] = await Promise.all([
     queryGpu(),
     querySystem(),
     isTcpPortOpen('127.0.0.1', LUMEX_BROWSER_PORT),
+    readLatestLumexStream(),
   ]);
   const now = Date.now();
   let rxKBs = 0;
@@ -224,7 +239,6 @@ async function collectStatus() {
 
   const mode = detectMode(gpu, sys);
   const est = estimateWallWatts(gpu, sys, mode);
-  const lastStream = readLatestLumexStream();
   const hostInfo = sys && sys.lumexHost ? sys.lumexHost : {};
   const appRunning = Boolean(hostInfo.appRunning);
   const caddyRunning = Boolean(hostInfo.caddyRunning);
@@ -314,9 +328,10 @@ async function getStatusFast(forceFresh = false) {
 }
 
 function sendJson(res, code, obj) {
-  const body = JSON.stringify(obj);
+  const body = Buffer.from(JSON.stringify(obj), 'utf8');
   res.writeHead(code, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': String(body.length),
     'Cache-Control': 'no-store',
   });
   res.end(body);
@@ -356,21 +371,34 @@ function verifyMutation(req) {
   return null;
 }
 
-function serveStatic(res, fileName) {
+async function serveStatic(res, fileName) {
   const ext = path.extname(fileName);
   const full = path.join(STATIC_DIR, fileName);
-  fs.readFile(full, (err, content) => {
-    if (err) {
-      res.writeHead(404);
-      res.end('Not found');
-      return;
+  try {
+    const st = await fs.promises.stat(full);
+    let entry = staticCache.get(full);
+    if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
+      const content = await fs.promises.readFile(full);
+      entry = {
+        mtimeMs: st.mtimeMs,
+        size: st.size,
+        content,
+        contentType: CONTENT_TYPES[ext] || 'application/octet-stream',
+        cacheControl: ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+      };
+      staticCache.set(full, entry);
     }
     res.writeHead(200, {
-      'Content-Type': CONTENT_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+      'Content-Type': entry.contentType,
+      'Content-Length': String(entry.content.length),
+      'Cache-Control': entry.cacheControl,
     });
-    res.end(content);
-  });
+    res.end(entry.content);
+  } catch {
+    staticCache.delete(full);
+    res.writeHead(404);
+    res.end('Not found');
+  }
 }
 
 async function startLumexBrowserShare() {
@@ -458,13 +486,29 @@ async function stopLumexBrowserShare() {
 }
 
 /* App shortcuts. Requests carry the id of a Start menu shortcut, which must be in the list scanned here. */
-async function listApps() {
-  const res = await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(STATIC_DIR, 'apps.ps1')], 15_000);
-  try {
-    return JSON.parse(res.stdout.trim()).apps;
-  } catch {
-    throw new Error('Could not list the apps on this PC.');
+async function listApps({ fresh = false } = {}) {
+  const now = Date.now();
+  if (!fresh && appsCache.apps && now - appsCache.at < APPS_CACHE_TTL_MS) {
+    return appsCache.apps;
   }
+  if (!fresh && inFlightApps) {
+    return inFlightApps;
+  }
+  const job = (async () => {
+    const res = await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(STATIC_DIR, 'apps.ps1')], 15_000);
+    try {
+      const apps = JSON.parse(res.stdout.trim()).apps;
+      appsCache = { at: Date.now(), apps };
+      return apps;
+    } catch {
+      throw new Error('Could not list the apps on this PC.');
+    }
+  })();
+  inFlightApps = job;
+  job.finally(() => {
+    if (inFlightApps === job) inFlightApps = null;
+  });
+  return job;
 }
 
 /** Counts the app's processes. With close = true it also closes their windows the way the X button does. */
@@ -600,7 +644,8 @@ async function start() {
 
     if (req.method === 'GET' && urlPath === '/api/apps') {
       try {
-        return sendJson(res, 200, { apps: await listApps() });
+        const fresh = (req.url || '').includes('fresh=1');
+        return sendJson(res, 200, { apps: await listApps({ fresh }) });
       } catch (err) {
         return sendJson(res, 500, { error: err.message });
       }
@@ -619,7 +664,10 @@ async function start() {
         return sendJson(res, 400, { error: 'Action must be "open" or "close".' });
       }
       try {
-        const app = (await listApps()).find((a) => a.id === body.id);
+        let app = (await listApps()).find((a) => a.id === body.id);
+        if (!app) {
+          app = (await listApps({ fresh: true })).find((a) => a.id === body.id);
+        }
         if (!app) return sendJson(res, 404, { error: 'That app is no longer installed.' });
         const result = body.action === 'open' ? await openApp(app) : await closeApp(app);
         await triggerRefresh(true);

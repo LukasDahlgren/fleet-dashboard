@@ -14,23 +14,32 @@ function run(cmd, args = [], timeout = 4000) {
 let prevNet = null;
 let prevCpu = null;
 let staticHardware = null;
+let inFlightStaticHardware = null;
 let caffeinateChild = null;
 
 async function getStaticHardware() {
   if (staticHardware) return staticHardware;
-  const [brandRes, modelRes, compNameRes] = await Promise.all([
-    run('sysctl', ['-n', 'machdep.cpu.brand_string']),
-    run('sysctl', ['-n', 'hw.model']),
-    run('scutil', ['--get', 'ComputerName']),
-  ]);
-  staticHardware = {
-    chip: brandRes.ok && brandRes.stdout.trim() ? brandRes.stdout.trim() : os.cpus()[0]?.model || 'Apple Silicon',
-    modelId: modelRes.ok ? modelRes.stdout.trim() : '',
-    computerName: compNameRes.ok && compNameRes.stdout.trim() ? compNameRes.stdout.trim() : os.hostname(),
-    cores: os.cpus().length,
-    ramTotalGb: Math.round((os.totalmem() / 1024 ** 3) * 10) / 10,
-  };
-  return staticHardware;
+  if (!inFlightStaticHardware) {
+    inFlightStaticHardware = Promise.all([
+      run('sysctl', ['-n', 'machdep.cpu.brand_string']),
+      run('sysctl', ['-n', 'hw.model']),
+      run('scutil', ['--get', 'ComputerName']),
+    ])
+      .then(([brandRes, modelRes, compNameRes]) => {
+        staticHardware = {
+          chip: brandRes.ok && brandRes.stdout.trim() ? brandRes.stdout.trim() : os.cpus()[0]?.model || 'Apple Silicon',
+          modelId: modelRes.ok ? modelRes.stdout.trim() : '',
+          computerName: compNameRes.ok && compNameRes.stdout.trim() ? compNameRes.stdout.trim() : os.hostname(),
+          cores: os.cpus().length,
+          ramTotalGb: Math.round((os.totalmem() / 1024 ** 3) * 10) / 10,
+        };
+        return staticHardware;
+      })
+      .finally(() => {
+        inFlightStaticHardware = null;
+      });
+  }
+  return inFlightStaticHardware;
 }
 
 function sampleCpuPercent() {
@@ -100,10 +109,20 @@ const getMemoryPressureCached = createTtlCache(15_000, async () => {
   return { pressurePct, pressureLevel };
 });
 
+const getSwapUsageCached = createTtlCache(15_000, async () => {
+  const swapRes = await run('sysctl', ['-n', 'vm.swapusage']);
+  let swapUsedMb = 0;
+  if (swapRes.ok) {
+    const m = swapRes.stdout.match(RE_SWAP_USED);
+    if (m) swapUsedMb = Math.round(Number(m[1]));
+  }
+  return swapUsedMb;
+});
+
 async function getMemoryStats() {
-  const [vmRes, swapRes, pressure] = await Promise.all([
+  const [vmRes, swapUsedMb, pressure] = await Promise.all([
     run('vm_stat'),
-    run('sysctl', ['-n', 'vm.swapusage']),
+    getSwapUsageCached(),
     getMemoryPressureCached(),
   ]);
 
@@ -124,12 +143,6 @@ async function getMemoryStats() {
     if (computed > 0 && computed <= totalBytes) {
       usedBytes = computed;
     }
-  }
-
-  let swapUsedMb = 0;
-  if (swapRes.ok) {
-    const m = swapRes.stdout.match(RE_SWAP_USED);
-    if (m) swapUsedMb = Math.round(Number(m[1]));
   }
 
   return {

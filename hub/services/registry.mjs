@@ -163,7 +163,7 @@ export function createServiceRegistry({
     return true;
   }
 
-  async function collectServices(machines) {
+  async function collectServices(machines, { forceFresh = false } = {}) {
     const machineMap = new Map(machines.map((m) => [m.id, m]));
 
     const settled = await Promise.allSettled(
@@ -193,6 +193,7 @@ export function createServiceRegistry({
           transition,
           wakePhase,
           busy,
+          forceFresh,
           fetchJson,
           run,
           isTcpPortOpen,

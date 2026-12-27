@@ -1,5 +1,7 @@
 // Added to TailRemote's page when Fleet shows it on a phone: Esc, Back and Forward buttons.
 // They press keys on the page's own picture, so TailRemote sends them like a real keyboard's.
+import './keys.js';
+
 const stage = document.getElementById('stage');
 const keyboard = document.getElementById('dockKeyboard');
 

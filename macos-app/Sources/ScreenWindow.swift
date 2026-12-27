@@ -4,6 +4,8 @@ import WebKit
 /// The open machine screens, one window per machine.
 @MainActor
 final class ScreenWindows {
+    /// Called when a screen comes to the front or leaves it.
+    var onKeyChange: (() -> Void)?
     private var open: [String: ScreenWindowController] = [:]
 
     /// Brings the machine's window to the front if it's open, so there is never a second session.
@@ -14,7 +16,8 @@ final class ScreenWindows {
             existing.window.close()
         }
         let id = machine.id
-        let controller = ScreenWindowController(id: id, title: title, url: url)
+        let controller = ScreenWindowController(id: id, title: title, url: url, isPC: machine.isPC)
+        controller.onKeyChange = { [weak self] in self?.onKeyChange?() }
         controller.onClose = { [weak self, weak controller] in
             if let self, self.open[id] === controller { self.open[id] = nil }
         }
@@ -34,22 +37,30 @@ final class ScreenWindows {
 /// so it gets its own web view, which has none of Fleet's bridges.
 @MainActor
 final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
-    let window: NSWindow
+    let window: ScreenNSWindow
     let home: URL
+    let isPC: Bool
     var onClose: (() -> Void)?
+    var onKeyChange: (() -> Void)?
+    private(set) var pageState = ScreenPageState()
     private let web: WKWebView
     private let message = NSTextField(wrappingLabelWithString: "")
     private let frameName: NSWindow.FrameAutosaveName
     private let fullScreenKey: String
     private let codecKey: String
     private let activity = LatencyActivity()
+    private let titleBar: ScreenTitleBar
     private var retry: Task<Void, Never>?
+    private var pictureWatch: Task<Void, Never>?
+    private var pictureSize = CGSize.zero
     private(set) var codec: ScreenCodec
 
     private static let retryDelay: Duration = .seconds(4)
+    private static let minWidth: CGFloat = 640
 
-    init(id: String, title: String, url: URL) {
+    init(id: String, title: String, url: URL, isPC: Bool) {
         home = url
+        self.isPC = isPC
         frameName = "FleetScreen-\(id)"
         fullScreenKey = "screenFullScreen-\(id)"
         codecKey = "screenCodec-\(id)"
@@ -60,35 +71,41 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         let rect = NSRect(x: 0, y: 0, width: width, height: (width * 9 / 16).rounded())
         window = ScreenNSWindow(
             contentRect: rect,
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
 
         let config = WKWebViewConfiguration()
         ScreenWebKitTuning.apply(to: config)
+        config.userContentController.addUserScript(ScreenPage.hideToolbar)
+        if isPC { config.userContentController.addUserScript(ScreenPage.commandIsCtrl) }
+        if let connect = ScreenConnect.script(machine: title) { config.userContentController.addUserScript(connect) }
         web = WKWebView(frame: rect, configuration: config)
+        let root = ScreenContentView(frame: rect)
+        window.titlebarAppearsTransparent = true
+        window.contentView = root
+        web.frame = root.bounds
+        web.autoresizingMask = [.width, .height]
+        root.addSubview(web)
+        titleBar = ScreenTitleBar(window: window, content: root)
         super.init()
+        window.canDrag = { [weak titleBar] in titleBar?.canDrag(from: $0) ?? false }
 
         let black = NSColor(red: 0.055, green: 0.055, blue: 0.055, alpha: 1)
         window.title = title
         window.appearance = NSAppearance(named: .darkAqua)
-        window.titlebarAppearsTransparent = true
         window.backgroundColor = black
-        window.minSize = NSSize(width: 640, height: 400)
+        window.minSize = NSSize(width: Self.minWidth, height: 240)
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenPrimary]
         window.tabbingMode = .disallowed
         window.delegate = self
         if !window.setFrameUsingName(frameName) { window.center() }
 
-        let root = NSView(frame: NSRect(origin: .zero, size: window.contentLayoutRect.size))
-        web.frame = root.bounds
-        web.autoresizingMask = [.width, .height]
         web.underPageBackgroundColor = .black
         web.navigationDelegate = self
         web.uiDelegate = self
-        root.addSubview(web)
 
         message.alignment = .center
         message.textColor = .secondaryLabelColor
@@ -97,7 +114,6 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         message.autoresizingMask = [.width, .minYMargin, .maxYMargin]
         message.isHidden = true
         root.addSubview(message)
-        window.contentView = root
         load()
     }
 
@@ -126,7 +142,22 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         reload()
     }
 
+    func perform(_ action: ScreenPageAction) {
+        window.makeFirstResponder(web)
+        Task {
+            await ScreenPage.perform(action, in: web)
+            await refreshPageState()
+        }
+    }
+
+    func refreshPageState() async {
+        pageState = await ScreenPage.state(of: web) ?? ScreenPageState()
+    }
+
     private func load() {
+        pictureWatch?.cancel()
+        pageState = ScreenPageState()
+        titleBar.staysVisible = true
         web.load(URLRequest(url: codec.url(for: home), cachePolicy: .useProtocolCachePolicy, timeoutInterval: 15))
     }
 
@@ -138,6 +169,7 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return }
         message.stringValue = "The screen isn't answering yet. Trying again…\n\(error.localizedDescription)"
         message.isHidden = false
+        titleBar.staysVisible = true
         web.isHidden = true
         retry?.cancel()
         retry = Task { [weak self] in
@@ -146,10 +178,75 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         }
     }
 
+    // MARK: - Picture
+
+    /// Follows the picture's size for as long as the page is open.
+    private func watchPicture() {
+        pictureWatch?.cancel()
+        pictureWatch = Task { [weak self, web] in
+            var size = CGSize.zero
+            while let next = await ScreenPage.nextPictureSize(after: size, in: web), !Task.isCancelled {
+                size = next
+                self?.showPicture(next)
+            }
+        }
+    }
+
+    private func showPicture(_ size: CGSize) {
+        titleBar.staysVisible = false
+        Task { await refreshPageState() }
+        let known = pictureSize
+        pictureSize = size
+        // A smaller stream of the same screen has the same shape.
+        if known != .zero, abs(known.width / known.height - size.width / size.height) < 0.01 { return }
+        guard !titleBar.isFullScreen else { return }
+        window.setFrame(
+            Self.frame(window.frame, fitting: size, within: window.screen?.visibleFrame),
+            display: true
+        )
+    }
+
+    /// The frame in the picture's shape, without the black bars, keeping its top left corner if it can.
+    static func frame(_ frame: NSRect, fitting picture: CGSize, within visible: NSRect?) -> NSRect {
+        var size = NSSize(width: frame.width, height: (frame.width * picture.height / picture.width).rounded())
+        if let visible, size.height > visible.height {
+            size = NSSize(width: (visible.height * picture.width / picture.height).rounded(), height: visible.height)
+        }
+        var fitted = NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height)
+        if let visible, fitted.minY < visible.minY { fitted.origin.y = visible.minY }
+        return fitted
+    }
+
     // MARK: - NSWindowDelegate
+
+    /// Keeps the picture's shape while the window is resized by hand.
+    func windowWillResize(_ sender: NSWindow, to size: NSSize) -> NSSize {
+        guard window.inLiveResize, !titleBar.isFullScreen, pictureSize != .zero else { return size }
+        let shape = pictureSize.width / pictureSize.height
+        // Only the height changes when the top or bottom edge is dragged.
+        let width = max(size.width == window.frame.width ? size.height * shape : size.width, Self.minWidth)
+        return NSSize(width: width.rounded(), height: (width / shape).rounded())
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        onKeyChange?()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        onKeyChange?()
+    }
 
     func windowWillEnterFullScreen(_ notification: Notification) {
         window.saveFrame(usingName: frameName)
+        titleBar.isFullScreen = true
+    }
+
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+        titleBar.isFullScreen = false
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        titleBar.isFullScreen = false
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
@@ -167,12 +264,16 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         if !isFullScreen { window.saveFrame(usingName: frameName) }
         activity.end()
         retry?.cancel()
+        pictureWatch?.cancel()
         web.stopLoading()
         web.navigationDelegate = nil
         web.uiDelegate = nil
         web.loadHTMLString("", baseURL: nil)
         // AppKit still uses the window during this call.
-        Task { self.onClose?() }
+        Task {
+            self.onClose?()
+            self.onKeyChange?()
+        }
     }
 
     // MARK: - WKNavigationDelegate
@@ -180,6 +281,7 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         message.isHidden = true
         web.isHidden = false
+        watchPicture()
         if window.isKeyWindow { window.makeFirstResponder(web) }
     }
 
@@ -265,6 +367,19 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
 
 /// The page sends every shortcut to the machine, so the window takes the one for full screen first.
 final class ScreenNSWindow: NSWindow {
+    /// Whether a press at this point moves the window.
+    var canDrag: ((NSPoint) -> Bool)?
+
+    /// The web view fills the window, so macOS can't be relied on to move it by a title bar that comes and goes.
+    /// A double click is left to macOS, which zooms or minimizes as set in System Settings.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, event.clickCount == 1, canDrag?(event.locationInWindow) == true {
+            makeKeyAndOrderFront(nil)
+            return performDrag(with: event)
+        }
+        super.sendEvent(event)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if Self.isFullScreenShortcut(event) {
             if !event.isARepeat { toggleFullScreen(nil) }
@@ -325,6 +440,16 @@ enum ScreenWebKitTuning {
         // Unlock >60 Hz rAF/compositor/pointer updates and avoid enlarged low-power audio buffering.
         setFeature(prefer60FPSKey, enabled: false, on: config.preferences)
         setFeature(lowPowerAudioBufferKey, enabled: false, on: config.preferences)
+        allowClipboardWrites(on: config.preferences)
+    }
+
+    /// Lets text copied on the machine reach this Mac's clipboard, which otherwise needs a click in the page.
+    /// The page still can't read the clipboard on its own.
+    private static func allowClipboardWrites(on preferences: WKPreferences) {
+        let selector = NSSelectorFromString("_setJavaScriptCanAccessClipboard:")
+        guard preferences.responds(to: selector), let imp = preferences.method(for: selector) else { return }
+        typealias SetIMP = @convention(c) (AnyObject, Selector, ObjCBool) -> Void
+        unsafeBitCast(imp, to: SetIMP.self)(preferences, selector, ObjCBool(true))
     }
 
     static func isFeatureEnabled(_ key: String, on preferences: WKPreferences) -> Bool? {

@@ -73,11 +73,12 @@ enum Main {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let store = FleetStore()
     private let startInBackground: Bool
     private var mainWindow: MainWindowController?
     private let screens = ScreenWindows()
+    private lazy var screenMenu = ScreenMenu(screens: screens)
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
     private var dropNotifications: DropNotificationCenter?
@@ -103,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        MainMenu.install(target: self)
+        MainMenu.install(target: self, screenMenu: screenMenu)
         store.start()
 
         let popover = NSPopover()
@@ -340,28 +341,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSM
 
     @objc func zoomReset() {
         if screens.key == nil { mainWindow?.adjustZoom(nil) }
-    }
-
-    @objc func selectScreenCodec(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let codec = ScreenCodec(rawValue: raw)
-        else { return }
-        screens.key?.setCodec(codec)
-    }
-
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(selectScreenCodec(_:)) {
-            guard let screen = screens.key,
-                  let raw = menuItem.representedObject as? String,
-                  let codec = ScreenCodec(rawValue: raw)
-            else {
-                menuItem.state = .off
-                return false
-            }
-            menuItem.state = screen.codec == codec ? .on : .off
-            return true
-        }
-        return true
     }
 
     // MARK: - Global ⌘Ö Drop shortcut

@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process';
 import { collectMacStatus, setKeepAwake, sleepMac, cleanupMacMetrics } from './mac-metrics.mjs';
 import { sendWakeOnLan } from './wol.mjs';
 import { createPrefsStore, validatePrefs } from './prefs.mjs';
-import { closeMacApp, listMacApps, openMacApp, resolveApps } from './apps.mjs';
+import { closeMacApp, listMacApps, macAppIcon, openMacApp, resolveApps } from './apps.mjs';
 import { aggregateProcesses, resolvePinned, topUnpinned } from './processes.mjs';
 import { evaluateAutoShutdown, validateAutoShutdownInput } from './automation.mjs';
 import {
@@ -34,9 +34,12 @@ import { createWebAuthnStore, resolveWebAuthnOrigin } from './webauthn.mjs';
 import { createLoginReminders } from './login-reminders.mjs';
 import { createServiceRegistry } from './services/registry.mjs';
 import { createTerminals } from './terminals.mjs';
+import { createLiveTerminals, terminalAccess, terminalRefusal } from './terminal-live.mjs';
 import { createCloud } from './cloud/index.mjs';
 import { allRemoteLinks } from './remote.mjs';
 import { startScreenProxies } from './screen-proxy.mjs';
+import { createScreenFirewall } from './screen-firewall.mjs';
+import { createUpdater } from './update.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -101,7 +104,32 @@ const webAuthnStore = createWebAuthnStore({
   rpName: config.hubName || 'Fleet',
 });
 const terminals = createTerminals({ rexPath: process.env.FLEET_REX || config.rexPath });
+const liveTerminals = createLiveTerminals({
+  ...terminals,
+  remove: async (machine, sessionId) => {
+    await terminals.remove(machine, sessionId);
+    invalidateFleetCache();
+  },
+});
+const allowedTerminals = (() => {
+  try {
+    return terminalAccess(config.terminal);
+  } catch (err) {
+    console.error(`[terminal] Turned off: ${err.message}`);
+    return null;
+  }
+})();
+const updater = createUpdater({
+  script: process.env.FLEET_UPDATE_SCRIPT || path.join(ROOT_DIR, 'scripts', 'build-fleet.sh'),
+  logPath: path.join(path.dirname(DROP_DIR), 'update.log'),
+});
+const hubHosts = config.machines.filter((m) => m.type === 'local-mac' && m.dnsName).map((m) => m.dnsName.toLowerCase());
 const remoteLinks = allRemoteLinks(config.machines);
+// Only the Hub's own Mac is shown through Direct Network.
+const screenMac = config.machines.find((m) => m.type === 'local-mac' && m.remote?.phone);
+const screenFirewall = screenMac && createScreenFirewall({
+  notify: (message) => pushStore.notifyAll({ ...message, url: `/#/machine/${screenMac.id}`, tag: 'screen-firewall' }),
+});
 const PORT = Number(process.env.FLEET_PORT || config.port || 8788);
 const LOCAL_ONLY = process.argv.includes('--local');
 
@@ -117,8 +145,11 @@ let inFlightFleet = null;
 let inFlightFreshFleet = null; // { gen, promise }
 const CACHE_TTL_MS = 2000;
 const LOCAL_SSH_TTL_MS = 30_000;
+const REMOTE_SSH_TTL_MS = 30_000;
 let localSshCache = { at: 0, open: false };
 let inFlightLocalSsh = null;
+const remoteSshCache = new Map();         // host -> { at, open }
+const inFlightRemoteSsh = new Map();      // host -> Promise<boolean>
 const lastMachineOnline = new Map();      // machineId -> boolean
 const activeModeTarget = new Map();       // machineId -> 'RemoteLow' | 'RemoteHigh' | 'Normal'
 const activeRestart = new Map();          // machineId -> { startedAt, sawOffline }
@@ -129,7 +160,7 @@ const WAKE_POLL_MS = Number(process.env.FLEET_WAKE_POLL_MS || 2500);
 const WAKE_START_TIMEOUT_MS = Number(process.env.FLEET_WAKE_START_TIMEOUT_MS || 180_000);
 const RESTART_TIMEOUT_MS = 120_000;
 
-const fleetSseClients = new Set();        // { req, res, viewKey, lastEtag, hb }
+const fleetSseClients = new Set();        // { req, res, viewKey, viewer, lastEtag, hb }
 const dropSseClients = new Set();         // { res, hb, unsub }
 let lastClientActivityAt = 0;
 let bgTimer = null;
@@ -210,6 +241,28 @@ async function isLocalSshOpen() {
       });
   }
   return inFlightLocalSsh;
+}
+
+async function isRemoteSshOpen(host, { forceFresh = false } = {}) {
+  if (!host) return false;
+  const now = Date.now();
+  const cached = remoteSshCache.get(host);
+  if (!forceFresh && cached && now - cached.at < REMOTE_SSH_TTL_MS) {
+    return cached.open;
+  }
+  if (!forceFresh && inFlightRemoteSsh.has(host)) {
+    return inFlightRemoteSsh.get(host);
+  }
+  const job = isTcpPortOpen(host, 22, 600)
+    .then((open) => {
+      remoteSshCache.set(host, { at: Date.now(), open });
+      return open;
+    })
+    .finally(() => {
+      if (inFlightRemoteSsh.get(host) === job) inFlightRemoteSsh.delete(host);
+    });
+  inFlightRemoteSsh.set(host, job);
+  return job;
 }
 
 const TAILSCALE_BINS = ['/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', 'tailscale'];
@@ -425,16 +478,22 @@ async function pollWindowsMachine(machineCfg, forceFresh = false) {
   const baseUrl = machineCfg.agentUrl.replace(/\/+$/, '');
   const host = extractHost(baseUrl);
   const statusUrl = forceFresh ? `${baseUrl}/api/status?fresh=1` : `${baseUrl}/api/status`;
-  const wasOffline = lastMachineOnline.get(machineCfg.id) === false;
+  const prevOnline = lastMachineOnline.get(machineCfg.id);
+  const wasOffline = prevOnline === false;
   const isTransitioning = isWaking(machineCfg.id)
     || Boolean(serviceRegistry.getWakePhaseForMachine(machineCfg.id))
     || activeRestart.has(machineCfg.id);
   const timeoutMs = (wasOffline && !isTransitioning) ? 1200 : (forceFresh ? 10_000 : 3500);
-  const [res, sshOpen] = await Promise.all([
+  let [res, sshOpen] = await Promise.all([
     fetchJson(statusUrl, { timeoutMs }),
-    isTcpPortOpen(host, 22, 600),
+    isRemoteSshOpen(host, { forceFresh }),
   ]);
-  if (!res.ok || !res.data) {
+  const nowOnline = Boolean(res.ok && res.data);
+  if (prevOnline !== undefined && prevOnline !== nowOnline) {
+    remoteSshCache.delete(host);
+    if (!forceFresh) sshOpen = await isRemoteSshOpen(host, { forceFresh: true });
+  }
+  if (!nowOnline) {
     lastMachineOnline.set(machineCfg.id, false);
     return {
       id: machineCfg.id,
@@ -472,14 +531,21 @@ async function pollWindowsMachine(machineCfg, forceFresh = false) {
   return normalized;
 }
 
-async function pollRemoteMac(machineCfg) {
+async function pollRemoteMac(machineCfg, forceFresh = false) {
   const baseUrl = machineCfg.agentUrl.replace(/\/+$/, '');
   const host = extractHost(baseUrl);
-  const [res, sshOpen] = await Promise.all([
+  const prevOnline = lastMachineOnline.get(machineCfg.id);
+  let [res, sshOpen] = await Promise.all([
     fetchJson(`${baseUrl}/api/local-mac`, { timeoutMs: 3000 }),
-    isTcpPortOpen(host, 22, 600),
+    isRemoteSshOpen(host, { forceFresh }),
   ]);
-  if (!res.ok || !res.data) {
+  const nowOnline = Boolean(res.ok && res.data);
+  if (prevOnline !== undefined && prevOnline !== nowOnline) {
+    remoteSshCache.delete(host);
+    if (!forceFresh) sshOpen = await isRemoteSshOpen(host, { forceFresh: true });
+  }
+  lastMachineOnline.set(machineCfg.id, nowOnline);
+  if (!nowOnline) {
     return {
       id: machineCfg.id,
       kind: 'mac',
@@ -509,16 +575,17 @@ async function collectFleet(forceFresh = false) {
         return { ...status, sshReachable: sshOpen || Boolean(status.services?.SSH) };
       }
       if (m.type === 'remote-win') return pollWindowsMachine(m, forceFresh);
-      if (m.type === 'remote-mac') return pollRemoteMac(m);
+      if (m.type === 'remote-mac') return pollRemoteMac(m, forceFresh);
       return { id: m.id, name: m.name, online: false, sshReachable: false, error: `Unknown machine type: ${m.type}` };
     })
   );
 
   const [localServices] = await Promise.all([
-    serviceRegistry.collectServices(results),
+    serviceRegistry.collectServices(results, { forceFresh }),
     ...results.map(async (m, i) => {
       m.terminal = await terminals.view(config.machines[i], { online: m.online, fresh: forceFresh });
       m.remote = remoteLinks.get(m.id);
+      if (m.id === screenMac?.id) m.screenWarning = screenFirewall.warning();
     }),
   ]);
   // Sorted by host: machines in config order, then each cloud provider.
@@ -865,21 +932,30 @@ function hashableViewPayload(payload) {
   };
 }
 
+/** The machine this request comes from, if it has a screen. Its own screen is left out of what it gets. */
+async function screenViewer(req) {
+  if (!remoteLinks.size) return '';
+  const { detectedDeviceId } = await resolveDropClient(req);
+  return remoteLinks.has(detectedDeviceId) ? detectedDeviceId : '';
+}
+
 let fleetEncodedMemo = { data: null, prefs: null, views: new Map() };
 
-function getEncodedFleetView(data, viewKey = 'default') {
+function getEncodedFleetView(data, viewKey = 'default', viewer = '') {
   const prefs = prefsStore.get();
   if (fleetEncodedMemo.data !== data || fleetEncodedMemo.prefs !== prefs) {
     fleetEncodedMemo = { data, prefs, views: new Map() };
   }
-  let encoded = fleetEncodedMemo.views.get(viewKey);
+  const memoKey = `${viewKey}|${viewer}`;
+  let encoded = fleetEncodedMemo.views.get(memoKey);
   if (encoded) return encoded;
   const payload = buildFleetView(data, prefs, viewKey);
+  if (viewer) payload.machines = payload.machines.map((m) => (m.id === viewer ? { ...m, remote: undefined } : m));
   const rawStr = JSON.stringify(payload);
   const raw = Buffer.from(rawStr, 'utf8');
   const etag = makeWeakEtag(JSON.stringify(hashableViewPayload(payload)));
   encoded = { etag, rawStr, raw, gzip: null, br: null };
-  fleetEncodedMemo.views.set(viewKey, encoded);
+  fleetEncodedMemo.views.set(memoKey, encoded);
   return encoded;
 }
 
@@ -891,7 +967,7 @@ function broadcastFleetSse(data) {
       fleetSseClients.delete(client);
       continue;
     }
-    const encoded = getEncodedFleetView(data, client.viewKey);
+    const encoded = getEncodedFleetView(data, client.viewKey, client.viewer);
     if (encoded.etag === client.lastEtag) continue;
     client.lastEtag = encoded.etag;
     client.res.write(`event: fleet\nid: ${encoded.etag}\ndata: ${encoded.rawStr}\n\n`);
@@ -1029,7 +1105,7 @@ async function serveStaticFile(req, res, full, { cacheControl, extraHeaders = {}
     }
     const ext = path.extname(full).toLowerCase();
     const contentType = CONTENT_TYPES[ext] || 'application/octet-stream';
-    const compressible = isCompressibleType(contentType);
+    const compressible = isCompressibleType(contentType) && raw.length >= 1024;
     entry = {
       mtimeMs: st.mtimeMs,
       size: st.size,
@@ -1037,8 +1113,8 @@ async function serveStaticFile(req, res, full, { cacheControl, extraHeaders = {}
       contentType,
       compressible,
       raw,
-      gzip: compressible ? compressBuffer(raw, 'gzip') : null,
-      br: compressible ? compressBuffer(raw, 'br') : null,
+      gzip: null,
+      br: null,
     };
     staticCache.set(full, entry);
   }
@@ -1053,8 +1129,18 @@ async function serveStaticFile(req, res, full, { cacheControl, extraHeaders = {}
     res.end();
     return;
   }
-  const enc = entry.compressible ? pickEncoding(req) : null;
-  const body = enc === 'br' ? entry.br : enc === 'gzip' ? entry.gzip : entry.raw;
+  let body = entry.raw;
+  let enc = null;
+  if (entry.compressible) {
+    enc = pickEncoding(req);
+    if (enc === 'br') {
+      if (!entry.br) entry.br = compressBuffer(entry.raw, 'br');
+      body = entry.br;
+    } else if (enc === 'gzip') {
+      if (!entry.gzip) entry.gzip = compressBuffer(entry.raw, 'gzip');
+      body = entry.gzip;
+    }
+  }
   headers['Content-Type'] = entry.contentType;
   headers['Content-Length'] = String(body.length);
   if (enc) headers['Content-Encoding'] = enc;
@@ -1110,6 +1196,13 @@ async function listInstalledApps(machine, { fresh = false } = {}) {
     });
   inFlightInstalledApps.set(machine.id, job);
   return job;
+}
+
+/** Apps on the Mac the Hub runs on. Their icons also stand in for the same apps on other machines. */
+let hubApps = { at: 0, apps: null };
+function listHubApps() {
+  if (!hubApps.apps || Date.now() - hubApps.at >= INSTALLED_APPS_TTL_MS) hubApps = { at: Date.now(), apps: listMacApps() };
+  return hubApps.apps;
 }
 
 async function handleAppAction(machine, action, body) {
@@ -1322,7 +1415,7 @@ function createServer() {
   return http.createServer(async (req, res) => {
     const urlPath = (req.url || '/').split('?')[0];
 
-    if (req.method === 'GET' && urlPath === '/') return serveStatic(req, res, 'index.html');
+    if (req.method === 'GET' && urlPath === '/') return serveStatic(req, res, 'index.html', { 'Content-Security-Policy': "frame-ancestors 'self'" });
     // Opening it starts the app, so no other site may show it in a frame.
     if (req.method === 'GET' && urlPath === '/launch') return serveStatic(req, res, 'launch.html', { 'Content-Security-Policy': "frame-ancestors 'none'" });
     if (req.method === 'GET' && urlPath === '/sw.js') return serveStatic(req, res, 'sw.js', { 'Service-Worker-Allowed': '/' });
@@ -1354,8 +1447,8 @@ function createServer() {
       markClientActivity();
       try {
         const { force, viewKey } = parseFleetViewKey(req.url);
-        const data = await getFleetCached(force, force);
-        const encoded = getEncodedFleetView(data, viewKey);
+        const [data, viewer] = await Promise.all([getFleetCached(force, force), screenViewer(req)]);
+        const encoded = getEncodedFleetView(data, viewKey, viewer);
         return sendEncodedJson(req, res, 200, encoded);
       } catch (err) {
         return sendJson(res, 500, { error: String(err?.message || err) });
@@ -1365,6 +1458,7 @@ function createServer() {
     if (req.method === 'GET' && urlPath === '/api/fleet/events') {
       markClientActivity();
       const { viewKey } = parseFleetViewKey(req.url);
+      const viewer = await screenViewer(req);
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache',
@@ -1381,13 +1475,13 @@ function createServer() {
         }
       }
       if (res.writableEnded || req.destroyed) return;
-      const initialEncoded = getEncodedFleetView(initialData, viewKey);
+      const initialEncoded = getEncodedFleetView(initialData, viewKey, viewer);
       res.write(`event: fleet\nid: ${initialEncoded.etag}\ndata: ${initialEncoded.rawStr}\n\n`);
       const hb = setInterval(() => {
         if (!res.writableEnded) res.write(': ping\n\n');
       }, 25_000);
       hb.unref();
-      const client = { req, res, viewKey, lastEtag: initialEncoded.etag, hb };
+      const client = { req, res, viewKey, viewer, lastEtag: initialEncoded.etag, hb };
       fleetSseClients.add(client);
       bumpPollLoop();
       req.on('close', () => {
@@ -1425,6 +1519,19 @@ function createServer() {
       } catch (err) {
         return sendJson(res, 502, { error: err.message });
       }
+    }
+
+    if (req.method === 'GET' && urlPath === '/api/app-icon') {
+      const name = new URL(req.url, 'http://localhost').searchParams.get('name') || '';
+      const png = await macAppIcon(name, await listHubApps());
+      if (!png) return sendJson(res, 404, { error: 'No icon for that app.' });
+      const headers = { 'Cache-Control': 'private, max-age=86400', ETag: makeWeakEtag(png), 'X-Content-Type-Options': 'nosniff' };
+      if (etagMatches(req, headers.ETag)) {
+        res.writeHead(304, headers);
+        return res.end();
+      }
+      res.writeHead(200, { ...headers, 'Content-Type': 'image/png', 'Content-Length': String(png.length) });
+      return res.end(png);
     }
 
     if (req.method === 'POST' && urlPath === '/api/prefs') {
@@ -1547,6 +1654,50 @@ function createServer() {
         return account ? sendJson(res, 200, { ok: true, id: account.id }) : sendJson(res, 404, { error: 'Account not found.' });
       } catch (err) {
         return sendJson(res, err.code ? 500 : 400, { error: err.message });
+      }
+    }
+
+    // Builds and restarts Fleet, so only for this Mac itself, whatever config.json lists for the terminal.
+    if (urlPath === '/api/update' && (req.method === 'GET' || req.method === 'POST')) {
+      const refused = terminalRefusal(req, { devices: [] }, { hosts: hubHosts });
+      if (req.method === 'GET') return sendJson(res, 200, refused ? { allowed: false } : { allowed: true, ...updater.status() });
+      if (refused) return sendJson(res, 403, { error: 'Fleet can only be updated from the Mac it runs on.' });
+      const guardErr = verifyMutationRequest(req);
+      if (guardErr) return sendJson(res, 403, { error: guardErr });
+      try {
+        if (!updater.start()) return sendJson(res, 409, { error: 'Already updating.' });
+        return sendJson(res, 200, { ok: true });
+      } catch (err) {
+        return sendJson(res, 500, { error: `Could not start the update: ${err.message}` });
+      }
+    }
+
+    if (req.method === 'GET' && urlPath === '/api/terminal') {
+      return sendJson(res, 200, { allowed: !terminalRefusal(req, allowedTerminals, { hosts: hubHosts }) });
+    }
+
+    const terminalMatch = urlPath.match(/^\/api\/machines\/([a-zA-Z0-9_-]+)\/terminal$/);
+    if (terminalMatch && (req.method === 'GET' || req.method === 'POST')) {
+      const refused = terminalRefusal(req, allowedTerminals, { hosts: hubHosts }) || (req.method === 'POST' && verifyMutationRequest(req));
+      if (refused) return sendJson(res, 403, { error: refused });
+      const machine = findMachine(terminalMatch[1]);
+      if (!machine?.rex) return sendJson(res, 404, { error: 'Terminal is not set up for this machine.' });
+      if (req.method === 'GET') {
+        try {
+          if (!await liveTerminals.watch(machine, req, res)) sendJson(res, 404, { error: 'The terminal is closed.' });
+        } catch {
+          sendJson(res, 502, { error: `Rex isn't answering on ${machine.name || machine.id}.` });
+        }
+        return;
+      }
+      let body;
+      try {
+        body = await readJsonBody(req, 512 * 1024);
+        await (body?.size ? liveTerminals.resize(machine, body.size) : liveTerminals.type(machine, body?.parts));
+        return sendJson(res, 200, { ok: true });
+      } catch (err) {
+        // Rex's own errors repeat the whole command line.
+        return sendJson(res, 400, { error: err.cmd ? `Rex isn't answering on ${machine.name || machine.id}.` : err.message });
       }
     }
 
@@ -2342,6 +2493,7 @@ async function start() {
     setInterval(check, 15 * 60_000).unref();
   }
   cloud.start();
+  screenFirewall?.start();
 
   const shutdown = () => {
     bgStopped = true;
@@ -2362,6 +2514,7 @@ async function start() {
       dropSseClients.delete(client);
     }
     dropStore.clearAllSecretTimers();
+    liveTerminals.close();
     shrinker.close();
     cleanupMacMetrics();
     for (const srv of servers) srv.close();

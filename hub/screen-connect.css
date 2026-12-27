@@ -1,0 +1,90 @@
+/* Fleet's look for TailRemote's connecting, error and unlock screen, in Fleet.app and on phones.
+   If TailRemote renames its parts, its own look comes back. */
+#connection, #connection.failed {
+  background:
+    radial-gradient(60% 50% at 50% 42%, rgba(255, 255, 255, 0.05), transparent),
+    rgba(9, 9, 9, 0.8);
+  -webkit-backdrop-filter: blur(28px) saturate(1.3);
+  backdrop-filter: blur(28px) saturate(1.3);
+}
+#connection .connectionCard {
+  gap: 12px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+#connection .connectionBrand { display: none; }
+
+/* A small screen on its stand, with light passing over it until the picture comes. */
+#connection .connectionBadge, #connection.failed .connectionBadge {
+  position: relative;
+  width: 112px;
+  height: 70px;
+  margin-bottom: 26px;
+  border: 0;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.24),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 16px 40px rgba(0, 0, 0, 0.5);
+  color: #f87171;
+}
+#connection .connectionBadge::after {
+  content: '';
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  width: 34px;
+  height: 3px;
+  margin-left: -17px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.2);
+}
+#connection .spinner {
+  position: absolute;
+  inset: 1px;
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: 11px;
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.34) 50%, transparent 65%) no-repeat;
+  background-size: 250% 100%;
+  animation: fleetSweep 1.8s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+}
+@keyframes fleetSweep {
+  from { background-position: 130% 0; }
+  to { background-position: -30% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #connection .spinner { background: rgba(255, 255, 255, 0.16); animation: fleetPulse 2.4s ease-in-out infinite; }
+  @keyframes fleetPulse { 50% { opacity: 0.3; } }
+}
+
+#connection #connectionTitle { font-size: 15px; font-weight: 500; color: #f3f3f3; }
+#connection .connectionSub { margin-top: -6px; color: #a8a8a8; }
+#connection .connectionActions { margin-top: 10px; }
+#connection :is(#reconnect, #switchDirection, #dataSaverButton, #fallbackH264Button, #unlockSubmit) {
+  border-color: transparent;
+  background: #ededed;
+  color: #111;
+}
+#connection :is(#reconnect, #switchDirection, #dataSaverButton, #fallbackH264Button, #unlockSubmit):hover:not(:disabled) {
+  border-color: transparent;
+  background: #d4d4d4;
+}
+#connection :is(#addVirtualButton, #keepDirection, #copyForAI) {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.11);
+  color: #f3f3f3;
+}
+#connection .authForm:not(.invalid) input {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.055);
+}
+#connection .authForm:not(.invalid) input:focus {
+  border-color: rgba(255, 255, 255, 0.5);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12);
+}

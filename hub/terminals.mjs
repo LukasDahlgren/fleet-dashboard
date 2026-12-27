@@ -1,14 +1,16 @@
 // Terminal button: lists each machine's Rex sessions and opens one named "fleet".
-// The Hub only ever lists sessions and creates an empty one. It never sends input or reads a screen;
-// clients open the session in the Rex app through its rex:// link.
+// Clients open the session in the Rex app through its rex:// link. Allowed devices can also use it inside
+// Fleet: terminal-live.mjs decides who, and reads and types through call().
 import fs from 'node:fs';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
+import { NotConnected, createRexConnections } from './rex-connection.mjs';
 
 export const FLEET_SESSION = 'fleet';
 const SESSION_ID_RE = /^session:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SERVER_RE = /^(?:(?:https?|ssh):\/\/)?[a-z0-9][a-z0-9.@_-]*(?::\d{1,5})?$/i;
 const MAX_AGE_MS = 15_000;
+const RECONNECT_MS = 30_000;
 const FIRST_LOOK_MS = 1500;
 const REX_PATHS = [
   '/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex',
@@ -36,7 +38,8 @@ export function parseSessions(stdout) {
   });
 }
 
-export function createTerminals({ rexPath, runRex } = {}) {
+export function createTerminals({ rexPath, runRex, connections = createRexConnections() } = {}) {
+  const cliUntil = new Map(); // server -> when to try an open connection again
   const cache = new Map();    // machine id -> { at, ready, sessions }
   const inFlight = new Map(); // machine id -> Promise of the refreshed entry
   const opening = new Map();  // machine id -> Promise, so a double tap makes one session
@@ -45,12 +48,12 @@ export function createTerminals({ rexPath, runRex } = {}) {
   // A Hub started from inside a Rex terminal must not inherit that terminal's server.
   const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('REX_')));
 
-  const exec = runRex || ((args) => new Promise((resolve, reject) => {
+  const exec = runRex || ((args, input) => new Promise((resolve, reject) => {
     if (resolvedBin === undefined) {
       resolvedBin = rexPath || REX_PATHS.find((p) => fs.existsSync(p)) || null;
     }
     if (!resolvedBin) return reject(new Error('Rex is not installed on the Hub.'));
-    execFile(resolvedBin, ['--autostart=false', '--timeout', '10s', ...args], { timeout: 12_000, env: cleanEnv }, (err, stdout) => {
+    const child = execFile(resolvedBin, ['--autostart=false', '--timeout', '10s', ...args], { timeout: 12_000, maxBuffer: 8 * 1024 * 1024, env: cleanEnv }, (err, stdout) => {
       if (err) {
         if (!rexPath && err.code === 'ENOENT') resolvedBin = undefined;
         reject(err);
@@ -58,6 +61,8 @@ export function createTerminals({ rexPath, runRex } = {}) {
         resolve(String(stdout));
       }
     });
+    child.stdin?.on('error', () => {}); // it may exit without reading
+    child.stdin?.end(input);
   }));
 
   function refresh(machine) {
@@ -129,5 +134,33 @@ export function createTerminals({ rexPath, runRex } = {}) {
     return opening.get(machine.id);
   }
 
-  return { view, open };
+  /** The ID of the machine's "fleet" session, or null when it has none. */
+  async function find(machine) {
+    const server = rexServerArgs(machine.rex);
+    if (!server) return null;
+    return parseSessions(await exec([...server, 'ls', '--json'])).find((s) => s.label === FLEET_SESSION)?.id || null;
+  }
+
+  /** Runs a method of the session's focused terminal. What was typed goes through stdin, so it never shows in a process list. */
+  async function call(machine, sessionId, method, args = {}) {
+    const server = rexServerArgs(machine.rex)[1];
+    // This Mac's own server only has a socket the CLI knows, and ssh:// needs the CLI too.
+    if (/^https?:/.test(server || '') && !(cliUntil.get(server) > Date.now())) {
+      try {
+        return await connections.call(server, sessionId, method, args);
+      } catch (err) {
+        if (!(err instanceof NotConnected)) throw err;
+        cliUntil.set(server, Date.now() + RECONNECT_MS);
+      }
+    }
+    return JSON.parse(await exec([...rexServerArgs(machine.rex), 'block', 'call', '-s', sessionId, method, '-'], JSON.stringify(args)));
+  }
+
+  async function remove(machine, sessionId) {
+    await exec([...rexServerArgs(machine.rex), 'kill', sessionId]);
+    await inFlight.get(machine.id); // a list asked for earlier still has it
+    cache.delete(machine.id);
+  }
+
+  return { view, open, find, call, remove };
 }

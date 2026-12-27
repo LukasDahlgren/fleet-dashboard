@@ -4,7 +4,41 @@ import { dayText, loginState } from '../../login-reminders.mjs';
 import { defaultRun } from '../drivers.mjs';
 
 const BINS = ['/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale'];
-const tailscaleBin = () => BINS.find((p) => fs.existsSync(p)) || 'tailscale';
+let cachedBin = null;
+function tailscaleBin() {
+  if (cachedBin !== null) return cachedBin;
+  cachedBin = BINS.find((p) => fs.existsSync(p)) || 'tailscale';
+  return cachedBin;
+}
+
+const STATUS_TTL_MS = 15_000;
+const statusCacheByRun = new WeakMap(); // runFn -> { at, res, inFlight }
+
+async function getTailscaleStatusRes(run, { forceFresh = false } = {}) {
+  let state = statusCacheByRun.get(run);
+  if (!state) {
+    state = { at: 0, res: null, inFlight: null };
+    statusCacheByRun.set(run, state);
+  }
+  const now = Date.now();
+  if (!forceFresh && state.at > 0 && now - state.at < STATUS_TTL_MS) {
+    return state.res;
+  }
+  if (!forceFresh && state.inFlight) {
+    return state.inFlight;
+  }
+  const job = run(tailscaleBin(), ['status', '--json'], 1500)
+    .then((res) => {
+      state.res = res;
+      state.at = Date.now();
+      return res;
+    })
+    .finally(() => {
+      if (state.inFlight === job) state.inFlight = null;
+    });
+  state.inFlight = job;
+  return job;
+}
 function agoText(ms) {
   const minutes = Math.max(0, Math.floor(ms / 60_000));
   if (minutes < 1) return 'just now';
@@ -80,7 +114,7 @@ export default {
 
   async probe(spec, ctx) {
     const run = ctx.run || defaultRun;
-    const res = await run(tailscaleBin(), ['status', '--json'], 1500);
+    const res = await getTailscaleStatusRes(run, { forceFresh: Boolean(ctx.forceFresh) });
     let status = null;
     try { status = res.ok ? JSON.parse(res.stdout) : null; } catch { /* shown as not responding */ }
 
@@ -130,7 +164,7 @@ export default {
     const ip = op.startsWith('ping-') ? op.slice('ping-'.length) : null;
     if (!ip) return { status: 400, data: { error: `Unsupported action: ${op}` } };
     // Only devices on the tailnet can be pinged, never an address from the request.
-    const { stdout } = await run(tailscaleBin(), ['status', '--json'], 1500);
+    const { stdout } = await getTailscaleStatusRes(run, { forceFresh: Boolean(ctx.forceFresh) });
     const device = parseTailscaleStatus(stdout).list.find((d) => d.tailscaleIp === ip && !d.isSelf);
     if (!device) return { status: 404, data: { error: 'That device is not on your tailnet.' } };
     // Stops at the first direct answer. The first ones often use a relay while a direct path is found.

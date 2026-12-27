@@ -8,8 +8,10 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - `hub/mac-metrics.mjs` — Apple Silicon CPU, load, memory pressure, swap, APFS SSD free, battery/AC state, thermal state, net RX/TX, Keep Awake (`caffeinate`)
   - `hub/wol.mjs` — Pure Node.js UDP Wake-on-LAN magic packet broadcaster (no `wakeonlan` binary needed)
   - `hub/processes.mjs` — Process aggregation and pinned-process matching (whole name, ignoring case and `.exe`)
-  - `hub/apps.mjs` — App shortcuts on the machine pages: lists installed Mac apps, opens and quits them. Only apps from a machine's own list can be added or opened
+  - `hub/apps.mjs` — App shortcuts on the machine pages: lists installed Mac apps, opens and quits them, and reads their icons. PC apps use the icon of the same-named app on the Hub's Mac, or a letter. Only apps from a machine's own list can be added or opened
   - `hub/terminals.mjs` — Terminal button: lists each machine's [Rex](https://www.superlogical.com/rex) sessions and creates the `fleet` one
+  - `hub/terminal-live.mjs` — the terminal inside Fleet: who may use it, the live screen and typing
+  - `hub/rex-connection.mjs` — the open connection it uses to another machine's Rex server, which keeps typing fast
   - `hub/shrink.mjs` — Shrinks photos and videos sent through Drop, with `ffmpeg`, `sips` and `cwebp`
   - `hub/accounts.mjs` — Accounts: the services you use and pay for, with costs, renewal dates and reminders
   - `hub/logos.mjs` — Finds and saves the logos shown in Accounts
@@ -48,7 +50,7 @@ Unified native macOS app combining the full Lumex-style desktop window (Dock, Sp
 open /Applications/Fleet.app
 ```
 
-To build, install and restart in one go, run `build-fleet` from any folder. Add `--hub` to restart the Hub too, needed after changes to `hub/*.mjs`. It is `scripts/build-fleet.sh`; on a new Mac, link it once from the repo root with `ln -s "$PWD/scripts/build-fleet.sh" ~/.local/bin/build-fleet`.
+To build, install and restart in one go, run `build-fleet` from any folder. Fleet's window opens when it's done. Add `--hub` to restart the Hub too, needed after changes to `hub/*.mjs`; **Update** at the bottom of the sidebar does the same, only on the Mac the Hub runs on, and logs to `data/update.log`. It is `scripts/build-fleet.sh`; on a new Mac, link it once from the repo root with `ln -s "$PWD/scripts/build-fleet.sh" ~/.local/bin/build-fleet`.
 
 - Closing the main window (`⌘W`) keeps `Fleet.app` running in the menu bar and Dock; clicking the Dock icon or **Open Fleet** in the menu bar reopens the window.
 - Pass `--background` (used by `./scripts/install-fleet-launchd.sh --install`) to start silently in the menu bar at login.
@@ -113,13 +115,18 @@ Shows whether the Hub Mac is connected and every device on your tailnet. Add the
 
 A machine's page has a **Screen** group, and the menu bar a screen button, that open its live desktop. [TailRemote](https://github.com/LewisOrton/tailremote), a separate app installed on the machine, does the streaming; Fleet only opens its page.
 
-- Set `remote` per machine in `config.json`. `url` is the address TailRemote shows, such as `https://pc.your-tailnet.ts.net:7443`. On a PC, the optional `rdp` host name adds a Windows App button. Leave `remote` out to hide the group.
+- Set `remote` per machine in `config.json`. `url` is the address TailRemote shows, such as `https://pc.your-tailnet.ts.net:7443`. On a PC, the optional `rdp` host name adds a Windows App button. Leave `remote` out to hide the group. A machine never shows its own screen.
 - `Fleet.app` gives each machine its own window, and closing it ends the session. It remembers its size and full screen. Shortcuts go to the machine, except ⌃⌘F for full screen.
+- On a PC, ⌘ works as Ctrl, so ⌘C and ⌘V copy and paste, also between the PC and the Mac. ⌃ is then the Windows key. Turn it off with **Use ⌘ as Ctrl** in the Screen menu.
+- That window has no title bar: rest the pointer at its top edge to get it back, then drag it to move the window. TailRemote's floating toolbar is replaced by a **Screen** menu in the menu bar, there while a screen is in front, with sound, Data Saver, size, stats, codec, displays, ⌘ as Ctrl, Ctrl+Alt+Del and Reconnect.
 - On a phone it opens on top of Fleet; close it to get back. Other browsers open a new tab.
-- To show it full screen inside Fleet on a phone, without Safari's buttons and with the mouse, Esc, Back and Forward buttons beside the picture in landscape, set `remote.phone`: `url` is an address on the Hub Mac, `port` a free local port, and `devices` the Tailscale addresses (IPv4 and IPv6) of the phones allowed in. Then run `tailscale serve --bg --https=7444 http://127.0.0.1:8789`. Only the page goes through the Hub; video goes straight to the phone.
+- To show it full screen inside Fleet on a phone, without Safari's buttons and with the mouse, Esc, Back and Forward buttons beside the picture in landscape, set `remote.phone`: `url` is an address on the Hub Mac, `port` a free local port, and `devices` the Tailscale addresses (IPv4 and IPv6) of the phones allowed in. Then run `tailscale serve --bg --https=7444 http://127.0.0.1:8789`. Only the page goes through the Hub; video goes straight to the phone. Each machine needs its own pair of ports, such as 7445 and 8790 for the next one. For the Hub's own Mac, also set the machine's `tailscaleIp` and run `/Applications/TailRemote.app/Contents/MacOS/TailRemote direct on --port 7446`, because TailRemote refuses to show a Mac to itself. Fleet reads its passcode from TailRemote's settings. That also opens the port to every network the Mac is on, so block it with `sudo ./scripts/install-screen-firewall.sh --install 7446`: only the Mac itself can then use it. The rule is checked every 5 minutes, and Fleet shows a warning and sends a notification when it is missing.
+- The keyboard button there opens Fleet's own keys. In landscape that is a row of shortcuts, with **ABC** for see-through letters; upright, the same shortcuts sit above the iPhone's keyboard. **More** has further shortcuts, and Ctrl, Alt and Win stay on for the next key.
+- A line above the keys shows what you typed. Tap it to show dots instead, for passwords. **Type** opens a box for longer text, with autocorrect and dictation, and sends it when you are done.
 - If a PC is asleep, **Wake & open** wakes it first.
+- On a Mac, install `TailRemote.app` in `/Applications`, run `/Applications/TailRemote.app/Contents/MacOS/TailRemote start --headless`, and allow it under Screen Recording and Accessibility in System Settings. Run it with `status` to see its address and what is missing. For a Mac without a display, add one with `display add --width 1920 --height 1080 --hidpi`.
 - TailRemote asks for no password: every device your Tailscale rules let reach port 7443 can control the machine.
-- Without TailRemote's Remote Unlock, a PC can't be used while it is locked or signed out.
+- Without TailRemote's Remote Unlock, a machine can't be used while it is locked or signed out.
 
 ## Terminal
 
@@ -127,7 +134,11 @@ Each machine has a **Terminal** button that opens a session named `fleet` in the
 
 - Set `rex` per machine in `config.json`: `true` for the Hub's own Rex server, or another server's address, such as `pc-rex.your-tailnet.ts.net`. Leave it out to hide the button.
 - The device you open it from needs Rex, with that machine saved as a host.
-- The Hub only lists sessions and creates empty ones. It never sends input or reads the screen, and Rex decides who may connect.
+- To use the terminal inside Fleet, add `"terminal": { "devices": [] }` to `config.json`. That allows the Hub Mac; list the Tailscale addresses (IPv4 and IPv6) of other devices that may use it, such as your phone. Restart the Hub afterwards.
+- **An allowed device can run any command on every machine that has `rex` set.** Without the `terminal` block the Hub never types or reads the screen. Other devices, other websites and Tailscale Funnel are refused.
+- Click the terminal to type, or expand it. On a phone it opens full screen, with Esc, Tab, Ctrl+C and arrow keys below. Type `exit` to end the session.
+- It is the same session as in Rex, so you can switch between them. While it is open in the Rex app, Rex decides its size.
+- Fleet shows the last 600 to 1,200 lines and has no mouse support. Use Rex for full-screen programs.
 - The Hub finds `rex` inside `Rex.app` or Homebrew. Set `rexPath` in `config.json` if it is somewhere else.
 
 ## Drop Shrink

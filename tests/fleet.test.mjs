@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { buildMagicPacket, normalizeMac } from '../hub/wol.mjs';
 import { collectMacStatus } from '../hub/mac-metrics.mjs';
 import { aggregateProcesses, resolvePinned, topUnpinned } from '../hub/processes.mjs';
-import { bundleOf, closeMacApp, listMacApps, openMacApp, resolveApps } from '../hub/apps.mjs';
+import { bundleOf, closeMacApp, listMacApps, macAppIcon, openMacApp, resolveApps } from '../hub/apps.mjs';
 import { MAX_NAME_LENGTH, MAX_PINS, MAX_QUICK_ACCESS, createPrefsStore, validatePrefs } from '../hub/prefs.mjs';
 import { evaluateAutoShutdown, validateAutoShutdownInput } from '../hub/automation.mjs';
 import {
@@ -48,8 +48,11 @@ import railway, { railwayApps, railwayState } from '../hub/cloud/railway.mjs';
 import cloudflare from '../hub/cloud/cloudflare.mjs';
 import gdrive from '../hub/cloud/gdrive.mjs';
 import { allRemoteLinks, remoteLinks } from '../hub/remote.mjs';
-import { createScreenProxy, phoneScreen } from '../hub/screen-proxy.mjs';
+import { createScreenFirewall, portIsOpen } from '../hub/screen-firewall.mjs';
+import { createScreenProxy, readDirect, phoneScreen } from '../hub/screen-proxy.mjs';
 import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
+import { NotConnected, createRexConnections } from '../hub/rex-connection.mjs';
+import { BOLD, CURSOR, UNDERLINE, checkInput, checkSize, createLiveTerminals, exceedsMaxLines, parseScreen, screenDelta, terminalAccess, terminalRefusal } from '../hub/terminal-live.mjs';
 import {
   batchMessage,
   classifyMedia,
@@ -96,11 +99,46 @@ test('remote screen links are checked, and a wrong one is left out', (t) => {
   assert.deepEqual([...allRemoteLinks([pc({ url: 'nope' }), { id: 'mac', remote: { url: 'https://mac.ts.net' } }]).keys()], ['mac']);
 });
 
+test('a machine is not offered its own screen', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-own-screen-'));
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({ machines: [
+    { id: 'mac', type: 'local-mac', name: 'Mac', tailscaleIp: '100.64.0.1', remote: { url: 'https://mac.ts.net:7443' } },
+    { id: 'pc', type: 'remote-win', name: 'PC', agentUrl: 'http://127.0.0.1:9', tailscaleIp: '100.64.0.3', remote: { url: 'https://pc.ts.net:7443' } },
+  ] }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => { hub.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await once(hub.stdout, 'data');
+  const base = `http://127.0.0.1:${port}/api/fleet`;
+  const offered = (data) => data.machines.filter((m) => m.remote).map((m) => m.id);
+  const from = (ip) => ({ headers: ip ? { 'X-Forwarded-For': ip } : {} });
+  const get = async (ip, view) => offered(await (await fetch(`${base}?view=${view}`, from(ip))).json());
+  for (const view of ['web', 'compact', 'default']) {
+    assert.deepEqual(await get('', view), ['pc'], view);
+    assert.deepEqual(await get('100.64.0.1', view), ['pc'], view);
+    assert.deepEqual(await get('100.64.0.3', view), ['mac'], view);
+    assert.deepEqual(await get('100.64.0.2', view), ['mac', 'pc'], view);
+  }
+  // Live updates leave it out too.
+  const events = await fetch(`${base}/events?view=web`, from('100.64.0.1'));
+  const reader = events.body.getReader();
+  let text = '';
+  while (!text.includes('\n\n')) text += Buffer.from((await reader.read()).value).toString('utf8');
+  await reader.cancel();
+  assert.deepEqual(offered(JSON.parse(/^data: (.*)$/m.exec(text)[1])), ['pc']);
+});
+
 test('phone screen setup is checked', () => {
   const phone = { url: 'https://mac.ts.net:7444/', port: 8789, devices: ['100.64.0.2', 'fd7a:115c:a1e0::2'] };
   const pc = (change) => ({ id: 'pc', remote: { url: 'https://pc.ts.net:7443', phone: { ...phone, ...change } } });
   assert.equal(phoneScreen({ id: 'pc', remote: { url: 'https://pc.ts.net:7443' } }), undefined);
   assert.deepEqual(phoneScreen(pc()), { origin: 'https://mac.ts.net:7444', port: 8789, devices: phone.devices });
+  assert.throws(() => phoneScreen({ ...pc(), type: 'local-mac' }));
+  assert.equal(phoneScreen({ ...pc(), type: 'local-mac', tailscaleIp: '100.64.0.1' }).port, 8789);
   // What clients get must not include the port or the allowed devices.
   assert.deepEqual(remoteLinks(pc()), { url: 'https://pc.ts.net:7443', phoneUrl: 'https://mac.ts.net:7444' });
   for (const bad of [{ url: 'http://mac.ts.net' }, { port: 80 }, { port: '8789' }, { devices: [] }, { devices: undefined }, { devices: ['*'] }, { devices: ['100.64.0.0/10'] }]) {
@@ -126,7 +164,7 @@ test('phone screen lets in only the listed devices and passes on nothing about t
   await once(upstream, 'listening');
   const origin = 'https://mac.ts.net:7444';
   const target = `http://127.0.0.1:${upstream.address().port}`;
-  const proxy = createScreenProxy({ upstream: target, origin, devices: ['100.64.0.2'] }).listen(0, '127.0.0.1');
+  const proxy = createScreenProxy({ upstream: target, origin, devices: ['100.64.0.2'], name: 'My "$&" <PC>' }).listen(0, '127.0.0.1');
   await once(proxy, 'listening');
   t.after(() => { proxy.close(); proxy.closeAllConnections(); upstream.close(); upstream.closeAllConnections(); });
 
@@ -152,7 +190,7 @@ test('phone screen lets in only the listed devices and passes on nothing about t
     'another site': { ...phone, 'sec-fetch-site': 'cross-site' },
   };
   for (const [who, headers] of Object.entries(refused)) {
-    for (const url of ['/', '/api/clipboard', '/__fleet/phone.css', '/__fleet/phone.js']) assert.equal((await ask(url, { headers })).status, 403, `${who}: ${url}`);
+    for (const url of ['/', '/api/clipboard', '/__fleet/phone.css', '/__fleet/phone.js', '/__fleet/keys.js', '/__fleet/connect.css', '/__fleet/connect.js']) assert.equal((await ask(url, { headers })).status, 403, `${who}: ${url}`);
   }
   for (const from of [undefined, 'null', 'https://mac.ts.net:8443', 'https://evil.example']) {
     const headers = { ...phone, ...(from && { origin: from }) };
@@ -162,11 +200,15 @@ test('phone screen lets in only the listed devices and passes on nothing about t
 
   const page = await ask('/', { headers: phone });
   assert.equal(page.status, 200);
-  assert.match(page.text, /<title>å<\/title><link rel="stylesheet" href="\/__fleet\/phone\.css"><script type="module" src="\/__fleet\/phone\.js"><\/script><\/head>/);
+  assert.ok(page.text.includes('<title>å</title><link rel="stylesheet" href="/__fleet/connect.css"><link rel="stylesheet" href="/__fleet/phone.css">'
+    + '<script defer src="/__fleet/connect.js" data-machine="My &#34;$&#38;&#34; &#60;PC&#62;"></script><script type="module" src="/__fleet/phone.js"></script></head>'));
   assert.equal(Number(page.headers['content-length']), Buffer.byteLength(page.text));
   assert.equal(page.headers['x-frame-options'], undefined);
   assert.equal(page.headers['content-security-policy'], 'frame-ancestors https://mac.ts.net:*');
   assert.match((await ask('/__fleet/phone.css', { headers: phone })).text, /mouseDock/);
+  assert.match((await ask('/__fleet/connect.css', { headers: phone })).text, /connectionBadge/);
+  assert.match((await ask('/__fleet/connect.js', { headers: phone })).text, /connectionTitle/);
+  assert.match((await ask('/__fleet/keys.js', { headers: phone })).headers['content-type'], /javascript/);
   assert.match((await ask('/__fleet/phone.js', { headers: phone })).headers['content-type'], /javascript/);
 
   const sent = await ask('/api/offer', {
@@ -180,6 +222,56 @@ test('phone screen lets in only the listed devices and passes on nothing about t
   assert.equal(last.headers.host, new URL(target).host);
   assert.equal(last.headers['x-filename'], 'a.txt');
   for (const name of ['cookie', 'tailscale-user-login', 'x-forwarded-for', 'x-forwarded-host']) assert.equal(last.headers[name], undefined, name);
+});
+
+test("phone screen reaches the Hub's own Mac through Direct Network", async (t) => {
+  const seen = [];
+  const upstream = http.createServer((req, res) => { seen.push(req.headers); res.setHeader('Set-Cookie', 'tr_direct=SECRET'); res.end('ok'); }).listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const { port } = upstream.address();
+  const file = path.join(tempDir(t), 'settings.json');
+  const proxy = createScreenProxy({ upstream: 'https://mac.ts.net:7443', origin: 'https://mac.ts.net:7445', devices: ['100.64.0.2'], own: { ip: '100.64.0.1', direct: () => readDirect(file) } }).listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  t.after(() => { proxy.close(); proxy.closeAllConnections(); upstream.close(); upstream.closeAllConnections(); });
+  const ask = (from, method = 'GET') => new Promise((resolve, reject) => {
+    http.request({ host: '127.0.0.1', port: proxy.address().port, path: '/api/offer', method, headers: { host: 'mac.ts.net:7445', origin: 'https://mac.ts.net:7445', 'x-forwarded-for': from, cookie: 'tr_direct=mine' } }, (res) => { res.resume(); res.on('end', () => resolve(res)); }).on('error', reject).end();
+  });
+
+  assert.equal((await ask('100.64.0.2')).statusCode, 503);
+  fs.writeFileSync(file, JSON.stringify({ directNetwork: { enabled: false, port, token: 'SECRET' } }));
+  assert.equal((await ask('100.64.0.2')).statusCode, 503);
+  fs.writeFileSync(file, JSON.stringify({ directNetwork: { enabled: true, port, token: 'SECRET' } }));
+  assert.equal((await ask('100.64.0.3')).statusCode, 403);
+  assert.equal(seen.length, 0);
+  const res = await ask('100.64.0.2', 'POST');
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers['set-cookie'], undefined, 'the passcode stays on the Mac');
+  assert.equal(seen[0].cookie, 'tr_direct=SECRET');
+  assert.equal(seen[0].host, `100.64.0.1:${port}`);
+  assert.equal(seen[0].origin, `http://100.64.0.1:${port}`);
+});
+
+test('screen firewall: warns once when the rule is missing, and not right after sleep', async (t) => {
+  const now = 1_800_000_000_000;
+  const at = (secondsAgo, port = 7446) => `${port} ${now / 1000 - secondsAgo}\n`;
+  const on = { port: 7446 };
+  assert.equal(portIsOpen(null, '', now), false);
+  assert.equal(portIsOpen(on, at(200), now), false);
+  for (const bad of ['', undefined, 'x', '7446', at(3600), at(200, 7447), at(-3600)]) assert.equal(portIsOpen(on, bad, now), true, String(bad));
+
+  const statusFile = path.join(tempDir(t), 'status');
+  const sent = [];
+  const firewall = createScreenFirewall({ statusFile, direct: () => on, notify: async (m) => sent.push(m) });
+  await firewall.check();
+  await firewall.check();
+  assert.equal(firewall.warning(), undefined);
+  await firewall.check();
+  await firewall.check();
+  assert.match(firewall.warning(), /firewall rule is missing/);
+  assert.equal(sent.length, 1);
+  fs.writeFileSync(statusFile, `7446 ${Math.floor(Date.now() / 1000)}\n`);
+  await firewall.check();
+  assert.equal(firewall.warning(), undefined);
 });
 
 test('buildMagicPacket produces valid 102-byte WOL payload', () => {
@@ -2113,6 +2205,14 @@ test('app shortcuts: bundle names, Mac app scan and live state', async (t) => {
   assert.equal(running({ online: false, processes: [] }), null);
 });
 
+test('app shortcuts: reads an installed Mac app\'s icon by name', { skip: process.platform !== 'darwin' }, async () => {
+  const apps = [{ id: '/System/Applications/Calculator.app', name: 'Calculator', process: 'Calculator.app' }];
+  const png = await macAppIcon('calculator', apps);
+  assert.equal(png.subarray(1, 4).toString(), 'PNG');
+  assert.ok(png.length > 2000, 'the icon is not blank');
+  assert.equal(await macAppIcon('Steam', apps), null);
+});
+
 test('app shortcuts: Tailscale on Windows counts as running from its service, without the tray app', () => {
   const saved = [{ id: 'ts', name: 'Tailscale', process: 'tailscale-ipn' }];
   const running = (...names) => resolveApps(saved, { online: true, processes: names.map((name) => ({ name, pct: 0 })) })[0].running;
@@ -2189,6 +2289,7 @@ test('Hub API only opens and closes apps that were added from the PC\'s own list
   assert.deepEqual(received, []);
 
   assert.equal((await act('app-add', steam.id)).status, 200);
+  assert.equal((await fetch(`${base}/api/app-icon?name=${encodeURIComponent('../../etc/passwd')}`)).status, 404);
   assert.deepEqual(await apps(), [{ id: steam.id, name: 'Steam', running: true }]);
   assert.deepEqual(createPrefsStore(prefsPath, ['pc']).get().apps, { pc: [steam] });
   assert.equal((await act('app-open', steam.id)).status, 200);
@@ -2273,8 +2374,169 @@ esac
   assert.equal(fs.existsSync(log), false);
   assert.deepEqual((await (await fetch(`${base}/api/fleet`)).json()).machines[0].terminal, { ready: true, sessions: [] });
   assert.deepEqual(await (await open({ 'X-Fleet-Action': '1' })).json(), { ok: true, url: `rex://session/${REX_ID}` });
+  // Terminals inside Fleet are off unless config.json turns them on.
+  assert.deepEqual(await (await fetch(`${base}/api/terminal`)).json(), { allowed: false });
+  assert.equal((await fetch(`${base}/api/machines/mac/terminal`)).status, 403);
+  assert.equal((await fetch(`${base}/api/machines/mac/terminal`, { method: 'POST', headers: { 'X-Fleet-Action': '1' }, body: '{"parts":[{"text":"id"}]}' })).status, 403);
   // Nothing the client sends reaches Rex.
   assert.match(fs.readFileSync(log, 'utf8'), new RegExp(`new fleet --cwd ${os.homedir()} --json\\n$`));
+});
+
+test('update: runs the build script once at a time, only for this Mac, and reports why it failed', async (t) => {
+  const dir = tempDir(t);
+  const script = path.join(dir, 'build.sh');
+  const go = path.join(dir, 'go');
+  fs.writeFileSync(script, `#!/bin/sh
+echo "args: $*"
+for _ in $(seq 100); do [ -f '${go}' ] && break; sleep 0.05; done
+echo "a.swift:1:2: error: broken"
+echo "last line"
+exit 1
+`, { mode: 0o755 });
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({ machines: [{ id: 'mac', type: 'local-mac', name: 'Mac' }] }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_UPDATE_SCRIPT: script, FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const ask = async (headers, method = 'POST') => {
+    const res = await fetch(`http://127.0.0.1:${port}/api/update`, { method, headers });
+    return { status: res.status, body: await res.json() };
+  };
+  const ok = { 'X-Fleet-Action': '1' };
+  const phone = { 'X-Forwarded-For': '100.64.0.9' };
+  assert.equal((await ask({})).status, 403);
+  assert.equal((await ask({ ...ok, Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await ask({ ...ok, ...phone })).status, 403);
+  assert.deepEqual((await ask(phone, 'GET')).body, { allowed: false });
+  assert.deepEqual((await ask({}, 'GET')).body, { allowed: true, running: false, error: null });
+
+  assert.equal((await ask(ok)).status, 200);
+  assert.equal((await ask(ok)).status, 409);
+  assert.equal((await ask({}, 'GET')).body.running, true);
+  fs.writeFileSync(go, '');
+  let state;
+  for (let i = 0; i < 100; i++) {
+    state = (await ask({}, 'GET')).body;
+    if (!state.running) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.deepEqual(state, { allowed: true, running: false, error: 'a.swift:1:2: error: broken' });
+  assert.match(fs.readFileSync(path.join(dir, 'update.log'), 'utf8'), /^args: --hub\n/);
+});
+
+test('terminal: off without a config block, and only for this Mac and listed devices', () => {
+  assert.equal(terminalAccess(undefined), null);
+  assert.throws(() => terminalAccess({ devices: ['iphone'] }), /Tailscale addresses/);
+  const access = terminalAccess({ devices: ['100.64.0.2', 'fd7a:115c:a1e0::2'] });
+  const opts = { hosts: ['mac.x.ts.net'], own: ['127.0.0.1', '100.64.0.1'] };
+  const ask = (remoteAddress, headers = {}, a = access) => terminalRefusal({ socket: { remoteAddress }, headers: { host: '127.0.0.1:8788', ...headers } }, a, opts);
+  assert.match(ask('127.0.0.1', {}, null), /turned off/);
+  assert.equal(ask('127.0.0.1'), null);
+  assert.equal(ask('::ffff:127.0.0.1', { host: 'localhost:8788', 'sec-fetch-site': 'same-origin' }), null);
+  assert.equal(ask('100.64.0.1', { host: '100.64.0.1:8788' }), null);
+  assert.equal(ask('100.64.0.2', { host: '100.64.0.1:8788' }), null);
+  assert.equal(ask('127.0.0.1', { host: 'mac.x.ts.net:8443', 'x-forwarded-for': '100.64.0.2' }), null);
+  assert.equal(ask('127.0.0.1', { 'x-forwarded-for': 'fd7a:115c:a1e0::2' }), null);
+  // Others, and anyone claiming to be someone else
+  assert.match(ask('100.64.0.9'), /This device/);
+  assert.match(ask('100.64.0.9', { 'x-forwarded-for': '100.64.0.2' }), /This device/);
+  assert.match(ask('127.0.0.1', { 'x-forwarded-for': '100.64.0.2, 100.64.0.9' }), /This device/);
+  assert.match(ask('127.0.0.1', { 'x-forwarded-for': '' }), /This device/);
+  assert.match(ask('127.0.0.1', { 'tailscale-funnel-request': '?1' }), /internet/);
+  // Other websites, also through a name that points here
+  assert.match(ask('127.0.0.1', { host: 'evil.example:8788' }), /Wrong address/);
+  for (const site of ['cross-site', 'same-site']) assert.match(ask('127.0.0.1', { 'sec-fetch-site': site }), /Cross-site/);
+});
+
+test('terminal: input is text, a paste or a known key', () => {
+  const ok = [{ text: 'dir' }, { key: 'enter' }, { key: 'ctrl+c' }, { key: 'alt+shift+left' }, { paste: 'a\nb' }];
+  assert.deepEqual(checkInput(ok), ok);
+  for (const bad of [undefined, [], [null], [{}], [{ text: '' }], [{ text: 'a\x1b[A' }], [{ text: 'a', key: 'enter' }], [{ key: 'super+q' }], [{ method: 'x' }], [{ text: 'x'.repeat(100_001) }]]) {
+    assert.throws(() => checkInput(bad));
+  }
+  assert.deepEqual(checkSize({ columns: 80, rows: 24, x: 1 }), { columns: 80, rows: 24 });
+  for (const bad of [null, { columns: 1, rows: 24 }, { columns: 80.5, rows: 24 }, { columns: 80, rows: 9999 }]) assert.throws(() => checkSize(bad));
+});
+
+test('terminal: reads colors, styles and the cursor, and drops other escapes', () => {
+  assert.deepEqual(parseScreen('\x1b[?1004hhi \x1b[0m\x1b[1;38;5;9mred\x1b[0m <b>\r\n\x1b[4;38;2;1;2;255mu\x1b[0m\x1b]8;;http://x\x07link\x1b[2;3H', 2), [
+    [['hi ', null, null, 0], ['red', 9, null, BOLD], [' <b>', null, null, 0]],
+    [['u', '#0102ff', null, UNDERLINE], ['l', null, null, 0], ['i', null, null, CURSOR], ['nk', null, null, 0]],
+  ]);
+  // Two rows of scrollback above a three-row screen; unused rows below the cursor are left out.
+  assert.deepEqual(parseScreen('a\r\nb\r\n$ \r\n\r\n\x1b[1;3H', 3), [
+    [['a', null, null, 0]], [['b', null, null, 0]], [['$ ', null, null, 0], [' ', null, null, CURSOR]]]);
+  assert.deepEqual(parseScreen('日x\x1b[1;3H', 1), [[['日', null, null, 0], ['x', null, null, CURSOR]]]);
+  assert.deepEqual(parseScreen('x\x1b[?25l\x1b[1;1H', 1), [[['x', null, null, 0]]]);
+});
+
+test('terminal: sends only the lines that changed', () => {
+  assert.deepEqual(screenDelta(['a', 'b'], ['a', 'c', 'd']), { drop: 0, keep: 1, lines: ['c', 'd'] });
+  assert.deepEqual(screenDelta(['a', 'b', 'c'], ['b', 'c', 'd'], 1), { drop: 1, keep: 2, lines: ['d'] });
+  assert.deepEqual(screenDelta(['a'], ['x'], -5), { drop: 0, keep: 0, lines: ['x'] });
+});
+
+test('terminal: starts near the end of a long scrollback and ends when the session does', async () => {
+  let total = 5000;
+  let gone = false;
+  const asked = [];
+  const removed = [];
+  const live = createLiveTerminals({
+    remove: async (_m, id) => { removed.push(id); },
+    find: async () => REX_ID,
+    call: async (_m, _s, method, args) => {
+      if (gone) throw new Error('block target default not found: session has no windows');
+      if (method === 'size') return { columns: 80, rows: 2 };
+      if (method !== 'format') return {};
+      const { y } = args.area.from;
+      asked.push(y);
+      if (y >= total) throw new Error(`from: position screen 0,${y} is outside the terminal, whose screen rows are numbered 0 to ${total - 1} (status=400 code=bad_request)`);
+      return { content: `${Array.from({ length: total - y }, (_, i) => y + i).join('\r\n')}\x1b[2;1H` };
+    },
+  });
+  const sent = [];
+  const res = Object.assign(new (await import('node:events')).EventEmitter(), {
+    writableLength: 0, writeHead() {}, write: (s) => sent.push(s), end(s) { if (s) sent.push(s); this.emit('close'); },
+  });
+  const until = async (test) => { for (let i = 0; i < 300 && !test(); i += 1) await new Promise((r) => setTimeout(r, 10)); assert.ok(test()); };
+  assert.equal(await live.watch({ id: 'pc' }, {}, res), true);
+  await until(() => sent.length === 1);
+  assert.deepEqual(asked.slice(0, 2), [1e9, 4400]);
+  const event = (s) => JSON.parse(s.split('data: ')[1]);
+  assert.equal(event(sent[0]).lines.length, 600);
+  total += 1;
+  await until(() => sent.length === 2);
+  assert.deepEqual([event(sent[1]).drop, event(sent[1]).keep, event(sent[1]).lines.length], [0, 599, 2]); // the cursor moved off line 600
+  gone = true;
+  await until(() => /event: ended/.test(sent.at(-1)));
+  assert.deepEqual(removed, [REX_ID]); // Rex keeps the empty session after `exit`
+});
+
+test('terminal: another machine is reached over one connection, and the CLI only when that fails', async () => {
+  const cli = [];
+  let error = null;
+  const terminals = createTerminals({
+    runRex: async (args, input) => { cli.push([args.join(' '), input]); return '{"via":"cli"}'; },
+    connections: { call: async (...args) => { if (error) throw error; return { via: args.slice(0, 3).join(' ') }; } },
+  });
+  const pc = { id: 'pc', rex: 'pc-rex.example.ts.net' };
+  assert.deepEqual(await terminals.call(pc, REX_ID, 'size'), { via: `https://pc-rex.example.ts.net ${REX_ID} size` });
+  // It may have arrived, so typing it again through the CLI could run it twice.
+  error = new Error('The connection to Rex closed.');
+  await assert.rejects(terminals.call(pc, REX_ID, 'input', {}), /closed/);
+  assert.equal(cli.length, 0);
+  error = new NotConnected('refused');
+  assert.deepEqual(await terminals.call(pc, REX_ID, 'input', { parts: [{ text: 'secret' }] }), { via: 'cli' });
+  assert.equal(cli[0][0].includes('secret'), false);
+  error = null;
+  assert.deepEqual(await terminals.call(pc, REX_ID, 'size'), { via: 'cli' }); // for a while
+  assert.deepEqual(await terminals.call({ id: 'mac', rex: true }, REX_ID, 'size'), { via: 'cli' });
+  await assert.rejects(createRexConnections().call('http://127.0.0.1:1', REX_ID, 'size'), NotConnected);
 });
 
 /* ---------- Accounts ---------- */
@@ -2974,10 +3236,10 @@ test('Hub static assets negotiate Brotli/Gzip, return ETag/304, and logos cache 
   assert.equal(html304.status, 304);
   assert.equal(html304.body.length, 0);
 
-  // icon.svg: max-age=3600, compressed, ETag/304
+  // icon.svg (< 1024 bytes): max-age=3600, skipped compression, ETag/304
   const iconBr = await rawHttpGet(`${base}/icon.svg`, { 'Accept-Encoding': 'br' });
   assert.equal(iconBr.status, 200);
-  assert.equal(iconBr.headers['content-encoding'], 'br');
+  assert.equal(iconBr.headers['content-encoding'], undefined);
   assert.equal(iconBr.headers['cache-control'], 'public, max-age=3600');
   const icon304 = await rawHttpGet(`${base}/icon.svg`, { 'If-None-Match': iconBr.headers.etag });
   assert.equal(icon304.status, 304);
@@ -3676,4 +3938,311 @@ test('Tailscale login reminders go out once per expiry, in the daytime, and surv
   // Logging in again gives a new date, which gets its own reminder.
   assert.equal(await reminders.send(send(1), [device('pc', 10)], noon), 1);
   assert.equal(messages.length, 3);
+});
+
+test('terminal-live: exceedsMaxLines counts newlines without allocation and unchanged frames skip redundant broadcasts', async () => {
+  assert.equal(exceedsMaxLines('', 5), false);
+  assert.equal(exceedsMaxLines('a\nb\nc\nd\ne', 5), false);   // 4 newlines -> 5 lines (not > 5)
+  assert.equal(exceedsMaxLines('a\nb\nc\nd\ne\nf', 5), true); // 5 newlines -> 6 lines (> 5)
+  assert.equal(exceedsMaxLines('\n'.repeat(1200), 1200), true);
+  assert.equal(exceedsMaxLines('\n'.repeat(1199), 1200), false);
+
+  let screenContent = 'hello\nworld\x1b[2;6H';
+  let formatCalls = 0;
+  const live = createLiveTerminals({
+    find: async () => 'sess-1',
+    remove: async () => {},
+    call: async (_m, _s, method) => {
+      if (method === 'size') return { columns: 80, rows: 24 };
+      if (method === 'format') {
+        formatCalls += 1;
+        return { content: screenContent };
+      }
+      return {};
+    },
+  });
+
+  const makeRes = () => {
+    const chunks = [];
+    const handlers = {};
+    return {
+      chunks,
+      destroyed: false,
+      writableEnded: false,
+      writableLength: 0,
+      writeHead() {},
+      write(s) { chunks.push(s); },
+      end(s) { if (s) chunks.push(s); this.writableEnded = true; handlers.close?.(); },
+      destroy() { this.destroyed = true; handlers.close?.(); },
+      on(ev, fn) { handlers[ev] = fn; },
+    };
+  };
+
+  try {
+    const machine = { id: 'mac' };
+    const res1 = makeRes();
+    assert.equal(await live.watch(machine, {}, res1), true);
+    await new Promise((r) => setTimeout(r, 120));
+    const events1 = () => res1.chunks.filter((c) => c.startsWith('event: screen'));
+    assert.equal(events1().length, 1);
+    assert.ok(formatCalls >= 2, 'multiple ticks should have polled format');
+
+    // A second viewer joining during unchanged frames still receives the initial full screen.
+    const res2 = makeRes();
+    assert.equal(await live.watch(machine, {}, res2), true);
+    await new Promise((r) => setTimeout(r, 80));
+    const events2 = () => res2.chunks.filter((c) => c.startsWith('event: screen'));
+    assert.equal(events2().length, 1);
+    assert.equal(events1().length, 1);
+
+    // Changing content emits a delta to both viewers.
+    screenContent = 'hello\nupdated\x1b[2;8H';
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(events1().length, 2);
+    assert.equal(events2().length, 2);
+  } finally {
+    live.close();
+  }
+});
+
+test('drop store memoizes targets, tracks nextExpiryAt accurately, and computes scoped list stats in one pass', (t) => {
+  const dataDir = tempDir(t);
+  const store = createDropStore({
+    dataDir,
+    targets: [
+      { id: 'mac', name: 'Mac', kind: 'mac', tailscaleIp: '100.64.0.1' },
+      { id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.64.0.2' },
+    ],
+  });
+  t.after(() => store.clearAllSecretTimers());
+
+  // Memoized targets reference
+  const t1 = store.getTargets();
+  const t2 = store.getTargets();
+  assert.equal(t1, t2);
+  store.upsertDevice({ id: 'ipad', name: 'iPad', kind: 'tablet', tailscaleIp: '100.64.0.3' });
+  const t3 = store.getTargets();
+  assert.notEqual(t3, t1);
+  assert.equal(t3.some((d) => d.id === 'ipad'), true);
+  assert.equal(store.removeDevice('ipad'), true);
+  const t4 = store.getTargets();
+  assert.notEqual(t4, t3);
+  assert.equal(t4.some((d) => d.id === 'ipad'), false);
+
+  // Expiry tracking with nextExpiryAt
+  const base = 1_700_000_000_000;
+  const shortItem = store.addText({ text: 'short', target: 'iphone', fromDeviceId: 'mac', ttlMs: 1000, now: base });
+  const longItem = store.addText({ text: 'long', target: 'all', fromDeviceId: 'iphone', ttlMs: 5000, now: base });
+  const pinnedItem = store.addText({ text: 'pinned', target: 'mac', fromDeviceId: 'iphone', ttlMs: 1000, now: base });
+  store.extend(pinnedItem.id, { pinned: true }, base);
+  store.addSecret({ text: 's3cr3t', target: 'iphone', fromDeviceId: 'mac', ttlMs: 2000, now: base });
+
+  // Single-pass scoped list stats (secrets excluded from totalBytes)
+  const iphoneView = store.list({ viewerDeviceId: 'iphone', now: base + 500 });
+  assert.equal(iphoneView.stats.count, 2); // shortItem + secret
+  assert.equal(iphoneView.stats.sentCount, 2); // longItem + pinnedItem
+  assert.equal(iphoneView.stats.totalBytes, shortItem.size + longItem.size + pinnedItem.size);
+
+  // Before earliest expiry -> O(1) no-op
+  assert.equal(store.sweepExpired(base + 999), 0);
+  // At first item expiry -> removes shortItem only
+  assert.equal(store.sweepExpired(base + 1000), 1);
+  assert.equal(store.get(shortItem.id, base + 1000), null);
+  assert.ok(store.get(longItem.id, base + 1000));
+  // At secret expiry -> removes secret only
+  assert.equal(store.sweepExpired(base + 2000), 1);
+  // Before longItem expiry -> 0
+  assert.equal(store.sweepExpired(base + 4999), 0);
+  // At longItem expiry -> removes longItem; pinnedItem survives
+  assert.equal(store.sweepExpired(base + 5000), 1);
+  assert.ok(store.get(pinnedItem.id, base + 999_999));
+});
+
+test('screen-proxy caches added static assets with ETag and 304 Not Modified', async (t) => {
+  const upstream = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<html><head></head><body>ok</body></html>');
+  });
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  t.after(() => upstream.close());
+
+  const proxyPort = await freePort();
+  const origin = `https://hub.ts.net:${proxyPort}`;
+  const proxy = createScreenProxy({
+    upstream: `http://127.0.0.1:${upstream.address().port}`,
+    origin,
+    devices: ['100.64.0.2'],
+    name: 'PC',
+  });
+  await new Promise((r) => proxy.listen(proxyPort, '127.0.0.1', r));
+  t.after(() => proxy.close());
+
+  const reqHeaders = { Host: `hub.ts.net:${proxyPort}`, 'X-Forwarded-For': '100.64.0.2' };
+  const first = await rawHttpGet(`http://127.0.0.1:${proxyPort}/__fleet/phone.js`, reqHeaders);
+  assert.equal(first.status, 200);
+  const etag = first.headers.etag;
+  assert.ok(etag);
+  assert.equal(Number(first.headers['content-length']), first.body.length);
+  assert.ok(first.body.length > 0);
+
+  const second = await rawHttpGet(`http://127.0.0.1:${proxyPort}/__fleet/phone.js`, {
+    ...reqHeaders,
+    'If-None-Match': etag,
+  });
+  assert.equal(second.status, 304);
+  assert.equal(second.headers.etag, etag);
+  assert.equal(second.body.length, 0);
+});
+
+test('logos store compresses SVG logos lazily and skips compression for raster images', async (t) => {
+  const dataDir = tempDir(t);
+  const svgBody = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${'<rect width="10" height="10"/>'.repeat(20)}</svg>`);
+  const pngBody = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(32)]);
+  const store = createLogoStore({
+    dataDir,
+    find: async (host) => (host === 'svg.example'
+      ? { type: 'image/svg+xml', body: svgBody }
+      : { type: 'image/png', body: pngBody }),
+  });
+
+  store.keyFor({ url: 'https://svg.example' });
+  store.keyFor({ url: 'https://png.example' });
+  for (let i = 0; i < 40 && store.isLoading(); i += 1) await new Promise((r) => setTimeout(r, 15));
+
+  const svgKey = store.keyFor({ url: 'https://svg.example' });
+  const pngKey = store.keyFor({ url: 'https://png.example' });
+  assert.ok(svgKey && pngKey);
+
+  const svgMeta = store.readMeta(svgKey);
+  assert.deepEqual(zlib.gunzipSync(svgMeta.gzip), svgBody);
+  assert.deepEqual(zlib.brotliDecompressSync(svgMeta.br), svgBody);
+
+  const pngMeta = store.readMeta(pngKey);
+  assert.equal(pngMeta.gzip, null);
+  assert.equal(pngMeta.br, null);
+});
+
+test('Tailscale adapter caches status for 15s and deduplicates concurrent probes', async () => {
+  const status = {
+    BackendState: 'Running',
+    Health: [],
+    Self: { DNSName: 'hub.x.ts.net.', TailscaleIPs: ['100.64.0.1'], Online: true },
+    Peer: { a: { DNSName: 'phone.x.ts.net.', TailscaleIPs: ['100.64.0.2'], Online: true } },
+  };
+  let statusCalls = 0;
+  const registry = createServiceRegistry({
+    config: {
+      machines: [{ id: 'mac', type: 'local-mac', name: 'Mac' }],
+      services: [{ id: 'tailscale', name: 'Tailscale', machineId: 'mac', adapter: 'tailscale' }],
+    },
+    run: async (_bin, args) => {
+      if (args[0] === 'status') {
+        statusCalls += 1;
+        await new Promise((r) => setTimeout(r, 15));
+        return { ok: true, stdout: JSON.stringify(status) };
+      }
+      return { ok: false, stdout: 'pong from phone (100.64.0.2) via 192.168.1.5:41641 in 5ms\n' };
+    },
+  });
+
+  // Concurrent probes deduplicate into one `tailscale status --json` call.
+  await Promise.all([
+    registry.collectServices([{ id: 'mac', name: 'Mac', online: true }]),
+    registry.collectServices([{ id: 'mac', name: 'Mac', online: true }]),
+  ]);
+  assert.equal(statusCalls, 1);
+
+  // Subsequent probe and ping action reuse the 15s cached status.
+  await registry.collectServices([{ id: 'mac', name: 'Mac', online: true }]);
+  const { spec, op } = registry.parseServiceAction('mac', 'service:tailscale:ping-100.64.0.2');
+  const res = await registry.executeServiceAction(spec, op);
+  assert.equal(res.status, 200);
+  assert.equal(statusCalls, 1);
+});
+
+test('Hub skips compressing small static files, lazily compresses large ones, and refreshes remote state on online flip', async (t) => {
+  let agentOnline = true;
+  const agent = http.createServer((req, res) => {
+    if (req.url?.startsWith('/api/status')) {
+      if (!agentOnline) {
+        res.writeHead(500);
+        return res.end('down');
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({
+        agentVersion: 4,
+        hostname: 'PC',
+        mode: 'Normal',
+        est: { totalWallW: 40 },
+        sys: { cpuPct: 10, ramUsedGb: 8, ramTotalGb: 32, diskFreeGb: 100, diskTotalGb: 500, services: {} },
+        lumex: { appRunning: false, caddyRunning: false, gatewayRunning: false, browserListening: false, browserReady: false },
+      }));
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((r) => agent.listen(0, '127.0.0.1', r));
+  t.after(() => agent.close());
+
+  const dir = tempDir(t);
+  const cfgPath = path.join(dir, 'config.json');
+  const port = await freePort();
+  fs.writeFileSync(cfgPath, JSON.stringify({
+    port,
+    machines: [
+      { id: 'pc', name: 'PC', type: 'remote-win', agentUrl: `http://127.0.0.1:${agent.address().port}` },
+    ],
+  }));
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: {
+      ...process.env,
+      FLEET_PORT: String(port),
+      FLEET_CONFIG: cfgPath,
+      FLEET_PREFS: path.join(dir, 'prefs.json'),
+      FLEET_DROP_DIR: path.join(dir, 'drop'),
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const rawGet = (reqPath, headers = {}) => new Promise((resolve, reject) => {
+    http.get(`http://127.0.0.1:${port}${reqPath}`, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    }).on('error', reject);
+  });
+
+  // Small file (< 1024 bytes): never compressed even when client accepts br/gzip.
+  const manifest = await rawGet('/manifest.json', { 'accept-encoding': 'br, gzip' });
+  assert.equal(manifest.status, 200);
+  assert.equal(manifest.headers['content-encoding'], undefined);
+
+  // Large file (> 1024 bytes): lazily compressed on demand for gzip and br, plus 304.
+  const idxGzip = await rawGet('/', { 'accept-encoding': 'gzip' });
+  assert.equal(idxGzip.status, 200);
+  assert.equal(idxGzip.headers['content-encoding'], 'gzip');
+  assert.match(zlib.gunzipSync(idxGzip.body).toString('utf8'), /<!DOCTYPE html>/i);
+
+  const idxBr = await rawGet('/', { 'accept-encoding': 'br' });
+  assert.equal(idxBr.status, 200);
+  assert.equal(idxBr.headers['content-encoding'], 'br');
+  assert.match(zlib.brotliDecompressSync(idxBr.body).toString('utf8'), /<!DOCTYPE html>/i);
+
+  const idx304 = await rawGet('/', { 'if-none-match': idxGzip.headers.etag });
+  assert.equal(idx304.status, 304);
+
+  // Remote machine online -> offline -> online transition + fresh poll works cleanly.
+  const f1 = await (await fetch(`http://127.0.0.1:${port}/api/fleet?fresh=1`)).json();
+  assert.equal(f1.machines[0].online, true);
+  assert.equal(typeof f1.machines[0].sshReachable, 'boolean');
+
+  agentOnline = false;
+  const f2 = await (await fetch(`http://127.0.0.1:${port}/api/fleet?fresh=1`)).json();
+  assert.equal(f2.machines[0].online, false);
+
+  agentOnline = true;
+  const f3 = await (await fetch(`http://127.0.0.1:${port}/api/fleet?fresh=1`)).json();
+  assert.equal(f3.machines[0].online, true);
 });

@@ -84,13 +84,13 @@
     background: rgba(59, 130, 246, 0.36);
   }
 
-  /* Above right click, on the picture's side so the camera cutout never covers it. */
+  /* Above right click, in the middle of the bar. */
   body.touch-mode #mouseDock > .mouseWheel {
     position: absolute;
-    right: calc(var(--bar) - var(--key-edge) - 34px);
-    bottom: 114px;
-    width: 34px;
-    height: 100px;
+    right: calc((var(--bar) - 42px) / 2);
+    bottom: 126px;
+    width: 42px;
+    height: 118px;
     margin: 0;
   }
 
@@ -135,4 +135,125 @@
   }
   body.touch-mode .fleet-forward { left: calc(var(--bar) / 2 + 2px); }
   body.touch-mode .fleet-esc { left: calc(var(--bar) / 2 - 28px); top: 56px; width: 56px; }
+}
+
+/* Fleet's keys, from screen-keys.js, in TailRemote's key bar. */
+#keyBar:has(.fleet-keys) {
+  --key-face: rgba(255, 255, 255, 0.13);
+  --key-face-strong: rgba(255, 255, 255, 0.2);
+  --key-blue: #2f7bf6;
+  padding: 6px 6px 7px;
+  border-top: 0;
+  background: rgba(24, 24, 28, 0.9);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+}
+#keyBar:has(.fleet-keys) > .keyBarRow { display: none; }
+/* The picture glows through behind the letters. */
+#keyBar.fk-clear { background: rgba(24, 24, 28, 0.76); -webkit-backdrop-filter: blur(14px) saturate(160%); backdrop-filter: blur(14px) saturate(160%); }
+
+.fleet-keys { display: flex; flex-direction: column; gap: 6px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.fleet-keys > div { gap: 5px; }
+#keyBar .fleet-keys button {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: var(--key-face);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.32);
+  color: #fff;
+  font: 500 12px/1 -apple-system, system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}
+#keyBar .fleet-keys button:active { background: rgba(255, 255, 255, 0.42); }
+#keyBar .fleet-keys [aria-pressed='true'] { background: var(--key-blue); }
+#keyBar .fleet-keys .is-on { background: #f4f4f5; color: #18181b; }
+
+/* What you typed. */
+#keyBar .fleet-keys .fk-typed {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  background: rgba(0, 0, 0, 0.36);
+  box-shadow: none;
+}
+.fk-typed span {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end; /* the end of a long text stays visible */
+  min-width: 0;
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 20px;
+  white-space: pre;
+}
+.fk-typed span::after { content: ''; flex: none; width: 2px; height: 17px; margin: 0 auto 0 1px; border-radius: 1px; background: #5b9bff; }
+.fk-typed.is-empty span { color: rgba(255, 255, 255, 0.5); font-size: 12.5px; }
+.fk-typed.is-empty span::after { visibility: hidden; }
+.fk-typed svg { flex: none; width: 17px; height: 17px; margin-left: 8px; opacity: 0.55; }
+.fk-typed.is-masked svg { color: #8ab8ff; opacity: 1; }
+
+/* Shortcuts, in groups. */
+.fk-strip { display: flex; }
+#keyBar .fk-strip :is([data-act='copy'], [data-act='paste'], [data-act='more'], [data-act='type']) { flex-grow: 1.3; }
+#keyBar .fk-more button { font-size: 11.5px; letter-spacing: -0.1px; }
+#keyBar .fk-strip .fk-gap { margin-left: 7px; }
+.fk-more, .fk-abc, .fk-box { display: none; }
+.has-more .fk-more { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+
+/* Letters, brighter than the keys around them. */
+.has-abc .fk-abc { display: grid; grid-template-columns: repeat(12, 1fr); gap: 6px 5px; }
+#keyBar .has-abc .fk-abc [data-char] { background: var(--key-face-strong); font-size: 19px; font-weight: 400; }
+#keyBar .has-abc .fk-abc [data-char]:active { background: rgba(255, 255, 255, 0.55); }
+#keyBar .has-abc .fk-strip [data-act='space'] { flex-grow: 4.5; background: var(--key-face-strong); }
+.fleet-keys:not(.has-abc) .only-abc, .has-abc .no-abc, .fleet-keys:not(.is-tall) .only-tall { display: none !important; }
+
+/* Upright: two rows of ten. */
+.is-tall .fk-strip { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px 5px; }
+#keyBar .is-tall .fk-strip .fk-gap { margin-left: 0; }
+#keyBar .is-tall .fk-strip button { font-size: 11.5px; letter-spacing: -0.2px; }
+.is-tall.has-more .fk-more { grid-auto-flow: row; grid-template-columns: repeat(4, 1fr); gap: 6px 5px; }
+
+/* The box for longer text. */
+.fleet-keys[data-mode='type'] :is(.fk-typed, .fk-strip) { display: none !important; }
+.fleet-keys[data-mode='type'] .fk-box { display: flex; align-items: flex-end; gap: 6px; }
+#keyBar .fk-box button { flex: none; width: 38px; }
+#keyBar .fk-box .is-main { width: 62px; background: var(--key-blue); font-size: 14px; font-weight: 600; }
+.fk-box textarea {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  field-sizing: content;
+  min-height: 36px;
+  max-height: 80px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.22);
+  color: #fff;
+  caret-color: #5b9bff;
+  font: 16px/20px -apple-system, system-ui, sans-serif; /* iOS zooms in on smaller text */
+  resize: none;
+  touch-action: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.fk-box textarea::placeholder { color: rgba(255, 255, 255, 0.45); }
+@supports (field-sizing: content) { .fk-box textarea { height: auto; } }
+
+/* TailRemote's Copy prompt, above the keys. */
+body.touch-mode #viewer:has(#keyBar:not([hidden])) #transferStack { z-index: 7; bottom: calc(var(--fk-height, 80px) + 12px); }
+
+@media (orientation: landscape) {
+  /* Clear of the camera cutout and the round corners, whichever way it is turned. */
+  #keyBar:has(.fleet-keys) { padding-inline: 52px; }
 }

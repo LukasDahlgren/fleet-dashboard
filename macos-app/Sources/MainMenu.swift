@@ -3,7 +3,7 @@ import AppKit
 /// Builds the standard macOS top menu bar for Fleet.app so Cmd+C/V/W/R/Q/1/2/etc. work natively.
 @MainActor
 enum MainMenu {
-    static func install(target: AppDelegate) {
+    static func install(target: AppDelegate, screenMenu: ScreenMenu) {
         let main = NSMenu()
 
         // App menu ("Fleet")
@@ -97,19 +97,10 @@ enum MainMenu {
         let fullScreen = NSMenuItem(title: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fullScreen.keyEquivalentModifierMask = [.command, .control]
         viewMenu.addItem(fullScreen)
-        viewMenu.addItem(.separator())
-        let codecItem = NSMenuItem(title: "Screen Codec", action: nil, keyEquivalent: "")
-        let codecMenu = NSMenu(title: "Screen Codec")
-        for codec in ScreenCodec.allCases {
-            let item = NSMenuItem(title: codec.title, action: #selector(AppDelegate.selectScreenCodec(_:)), keyEquivalent: "")
-            item.representedObject = codec.rawValue
-            item.target = target
-            codecMenu.addItem(item)
-        }
-        codecItem.submenu = codecMenu
-        viewMenu.addItem(codecItem)
         viewItem.submenu = viewMenu
         main.addItem(viewItem)
+
+        main.addItem(screenMenu.item)
 
         // Window menu
         let windowItem = NSMenuItem()

@@ -172,12 +172,22 @@ export function createLogoStore({ dataDir, find = findLogo }) {
   function putMem(key, type, body) {
     const etag = `W/"${crypto.createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
     const isSvg = type === 'image/svg+xml';
+    let gzipCache;
+    let brCache;
     const entry = {
       type,
       body,
       etag,
-      gzip: isSvg ? zlib.gzipSync(body, { level: 6 }) : null,
-      br: isSvg ? zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }) : null,
+      get gzip() {
+        if (!isSvg) return null;
+        if (gzipCache === undefined) gzipCache = zlib.gzipSync(body, { level: 6 });
+        return gzipCache;
+      },
+      get br() {
+        if (!isSvg) return null;
+        if (brCache === undefined) brCache = zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } });
+        return brCache;
+      },
     };
     if (memCache.has(key)) memCache.delete(key);
     else if (memCache.size >= MAX_MEM_ENTRIES) {

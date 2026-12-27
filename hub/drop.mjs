@@ -442,8 +442,25 @@ export function createDropStore({
 
   let items = loadIndex();
   let customDevices = loadDevices();
+  let cachedTargets = null;
+  let nextExpiryAt = Infinity;
   // In-memory only: secret text is never written to items.json or any file.
   const secrets = new Map(); // id -> { meta, text, timer }
+
+  function recomputeNextExpiry() {
+    let min = Infinity;
+    for (const it of items) {
+      if (!it.pinned && typeof it.expiresAt === 'number' && it.expiresAt < min) {
+        min = it.expiresAt;
+      }
+    }
+    for (const entry of secrets.values()) {
+      if (typeof entry.meta.expiresAt === 'number' && entry.meta.expiresAt < min) {
+        min = entry.meta.expiresAt;
+      }
+    }
+    nextExpiryAt = min;
+  }
 
   function publicSecretMeta(meta) {
     return { ...meta, text: null, fileName: null, mimeType: null, size: null, pinned: false };
@@ -454,6 +471,7 @@ export function createDropStore({
     if (!entry) return false;
     if (entry.timer) clearTimeout(entry.timer);
     secrets.delete(id);
+    recomputeNextExpiry();
     return true;
   }
 
@@ -508,6 +526,7 @@ export function createDropStore({
   }
 
   function getTargets() {
+    if (cachedTargets) return cachedTargets;
     const byId = new Map();
     const order = [];
     for (const d of seededDevices) {
@@ -532,7 +551,12 @@ export function createDropStore({
         order.push(d.id);
       }
     }
-    return [{ id: 'all', name: 'All', kind: 'all' }, ...order.map((id) => byId.get(id))];
+    const list = [
+      Object.freeze({ id: 'all', name: 'All', kind: 'all' }),
+      ...order.map((id) => Object.freeze(byId.get(id))),
+    ];
+    cachedTargets = Object.freeze(list);
+    return cachedTargets;
   }
 
   function upsertDevice({ id: rawId, name: rawName, kind: rawKind, tailscaleIp, dnsName }) {
@@ -582,6 +606,7 @@ export function createDropStore({
     };
     if (idx >= 0) customDevices[idx] = record;
     else customDevices.push(record);
+    cachedTargets = null;
 
     // A device id that now points at another machine must not hand it secrets meant for the old one.
     const before = currentTargets.find((t) => t.id === id);
@@ -605,6 +630,7 @@ export function createDropStore({
     const idx = customDevices.findIndex((d) => d.id === cleanId);
     if (idx < 0) return false;
     customDevices.splice(idx, 1);
+    cachedTargets = null;
     for (const [secretId, entry] of [...secrets.entries()]) {
       if (entry.meta.target === cleanId || entry.meta.fromDeviceId === cleanId) {
         clearSecretEntry(secretId);
@@ -664,8 +690,10 @@ export function createDropStore({
       if (typeof arg1.now === 'number') now = arg1.now;
       checkBlobs = Boolean(arg1.checkBlobs);
     }
+    if (!checkBlobs && now < nextExpiryAt) return 0;
     const kept = [];
     let removedItems = 0;
+    let nextMin = Infinity;
     for (const it of items) {
       const expired = !it.pinned && typeof it.expiresAt === 'number' && it.expiresAt <= now;
       const missingBlob = checkBlobs && (it.kind === 'file' || it.kind === 'image') && !fs.existsSync(filePathFor(it.id) || '');
@@ -674,15 +702,22 @@ export function createDropStore({
         removedItems += 1;
       } else {
         kept.push(it);
+        if (!it.pinned && typeof it.expiresAt === 'number' && it.expiresAt < nextMin) {
+          nextMin = it.expiresAt;
+        }
       }
     }
     let removedSecrets = 0;
     for (const [secretId, entry] of [...secrets.entries()]) {
       if (typeof entry.meta.expiresAt === 'number' && entry.meta.expiresAt <= now) {
-        clearSecretEntry(secretId);
+        if (entry.timer) clearTimeout(entry.timer);
+        secrets.delete(secretId);
         removedSecrets += 1;
+      } else if (typeof entry.meta.expiresAt === 'number' && entry.meta.expiresAt < nextMin) {
+        nextMin = entry.meta.expiresAt;
       }
     }
+    nextExpiryAt = nextMin;
     if (removedItems > 0) {
       items = kept;
       saveIndex();
@@ -746,13 +781,18 @@ export function createDropStore({
     }
     const combined = allPublicItems();
     if (scoped) {
-      const received = combined.filter((it) => isInboxDropItem(it, viewerDeviceId));
-      const sent = combined.filter((it) => isSentDropItem(it, viewerDeviceId));
-      const visible = combined.filter((it) => canViewDropItem(it, viewerDeviceId));
-      const visibleBytes = visible.reduce(
-        (sum, it) => sum + (it.kind !== 'secret' && Number.isFinite(it.size) ? it.size : 0),
-        0
-      );
+      const received = [];
+      const sent = [];
+      let visibleBytes = 0;
+      for (const it of combined) {
+        const isSent = isSentDropItem(it, viewerDeviceId);
+        const isInbox = !isSent && (it.target === viewerDeviceId || it.target === 'all');
+        if (isInbox) received.push(it);
+        if (isSent) sent.push(it);
+        if ((isInbox || isSent) && it.kind !== 'secret' && Number.isFinite(it.size)) {
+          visibleBytes += it.size;
+        }
+      }
       return {
         authorized: true,
         viewerDeviceId,
@@ -832,12 +872,14 @@ export function createDropStore({
     const timer = setTimeout(() => {
       if (secrets.has(id)) {
         secrets.delete(id);
+        recomputeNextExpiry();
         emitChange('expire');
       }
     }, delayMs);
     timer.unref?.();
 
     secrets.set(id, { meta, text, timer });
+    if (meta.expiresAt < nextExpiryAt) nextExpiryAt = meta.expiresAt;
     emitChange('add');
     return publicSecretMeta(meta);
   }
@@ -903,6 +945,7 @@ export function createDropStore({
       size,
     };
     items.unshift(item);
+    if (item.expiresAt < nextExpiryAt) nextExpiryAt = item.expiresAt;
     saveIndex();
     emitChange('add');
     return item;
@@ -941,6 +984,7 @@ export function createDropStore({
       ...(originalSize ? { originalSize } : {}),
     };
     items.unshift(item);
+    if (item.expiresAt < nextExpiryAt) nextExpiryAt = item.expiresAt;
     saveIndex();
     emitChange('add');
     return item;
@@ -967,6 +1011,7 @@ export function createDropStore({
       item.expiresAt = base + addHours * 60 * 60 * 1000;
     }
 
+    recomputeNextExpiry();
     saveIndex();
     emitChange('update');
     return item;
@@ -981,6 +1026,7 @@ export function createDropStore({
     if (idx < 0) return false;
     const [gone] = items.splice(idx, 1);
     removeBlob(gone.id);
+    recomputeNextExpiry();
     saveIndex();
     emitChange('delete');
     return true;
@@ -991,6 +1037,7 @@ export function createDropStore({
       if (entry.timer) clearTimeout(entry.timer);
     }
     secrets.clear();
+    recomputeNextExpiry();
   }
 
   function subscribe(fn) {

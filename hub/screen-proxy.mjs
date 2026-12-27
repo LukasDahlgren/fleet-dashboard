@@ -6,12 +6,19 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 
 const ADDED = {
+  '/__fleet/connect.css': { file: new URL('./screen-connect.css', import.meta.url), type: 'text/css; charset=utf-8' },
+  '/__fleet/connect.js': { file: new URL('./screen-connect.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
   '/__fleet/phone.css': { file: new URL('./screen-phone.css', import.meta.url), type: 'text/css; charset=utf-8' },
+  '/__fleet/keys.js': { file: new URL('./screen-keys.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
   '/__fleet/phone.js': { file: new URL('./screen-phone.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
 };
-const ADDED_TAGS = '<link rel="stylesheet" href="/__fleet/phone.css"><script type="module" src="/__fleet/phone.js"></script>';
+const escapeHtml = (text) => String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const addedTags = (name) => '<link rel="stylesheet" href="/__fleet/connect.css"><link rel="stylesheet" href="/__fleet/phone.css">'
+  + `<script defer src="/__fleet/connect.js" data-machine="${escapeHtml(name)}"></script><script type="module" src="/__fleet/phone.js"></script>`;
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const PASS_ON = new Set(['accept', 'accept-language', 'content-type', 'content-length', 'range', 'user-agent']);
@@ -29,7 +36,34 @@ export function phoneScreen(machine) {
   if (!Array.isArray(phone.devices) || !phone.devices.length || !phone.devices.every((ip) => net.isIP(ip))) {
     fail('devices must list the Tailscale addresses that may open the screen.');
   }
+  if (machine.type === 'local-mac' && !net.isIPv4(machine.tailscaleIp)) fail("needs the machine's tailscaleIp.");
   return { origin: url.origin, port: phone.port, devices: phone.devices };
+}
+
+const TAILREMOTE_SETTINGS = path.join(os.homedir(), 'Library/Application Support/TailRemote/settings.json');
+
+/**
+ * TailRemote's Direct Network on this Mac as { port, token }, or null when it is off.
+ * Read every time, so a new passcode works at once and is kept nowhere else.
+ */
+export function readDirect(file = TAILREMOTE_SETTINGS) {
+  try {
+    const { enabled, port, token } = JSON.parse(fs.readFileSync(file, 'utf8')).directNetwork;
+    return enabled === true && Number.isInteger(port) && /^[\w-]+$/.test(token) ? { port, token } : null;
+  } catch {
+    return null;
+  }
+}
+
+const originHostCache = new Map();
+function hostOfOrigin(origin) {
+  let host = originHostCache.get(origin);
+  if (host === undefined) {
+    host = new URL(origin).host;
+    if (originHostCache.size >= 64) originHostCache.clear();
+    originHostCache.set(origin, host);
+  }
+  return host;
 }
 
 /** Why a request is refused, or null. Tailscale Serve sets X-Forwarded-For itself, so a device can't pick its own. */
@@ -38,14 +72,32 @@ export function refusal(req, { origin, devices }) {
   if (!LOOPBACK.has(req.socket?.remoteAddress)) return 'Only Tailscale Serve may connect.';
   if (h['tailscale-funnel-request'] !== undefined) return 'Not open to the internet.';
   if (!devices.includes(h['x-forwarded-for'])) return 'This device may not open the screen.';
-  if (h.host !== new URL(origin).host) return 'Wrong address.';
+  if (h.host !== hostOfOrigin(origin)) return 'Wrong address.';
   if (h['sec-fetch-site'] === 'cross-site') return 'Cross-site request.';
   if (req.method !== 'GET' && req.method !== 'HEAD' && h.origin !== origin) return 'Cross-origin request.';
   return null;
 }
 
-export function createScreenProxy({ upstream, origin, devices }) {
-  const target = new URL(upstream);
+const addedCache = new Map(); // reqUrl -> { mtimeMs, size, etag, data }
+
+function etagMatches(req, etag) {
+  const inm = req.headers['if-none-match'];
+  if (!inm || !etag) return false;
+  const clean = (s) => s.trim().replace(/^W\//, '');
+  const target = clean(etag);
+  return inm.split(',').some((tag) => {
+    const t = tag.trim();
+    return t === '*' || clean(t) === target;
+  });
+}
+
+/**
+ * `own` is for the Hub's own Mac, as { ip, direct }. TailRemote refuses viewers on its own Mac, and through here a phone
+ * looks like one, so it goes through Direct Network instead. `ip` tells it where the phone can reach the video.
+ */
+export function createScreenProxy({ upstream, origin, devices, name = '', own }) {
+  const tags = addedTags(name);
+  const target = own ? new URL('http://127.0.0.1') : new URL(upstream);
   const client = target.protocol === 'https:' ? https : http;
   const agent = new client.Agent({ keepAlive: true, maxSockets: 16 });
   // Fleet runs on the same host, on another port.
@@ -66,23 +118,42 @@ export function createScreenProxy({ upstream, origin, devices }) {
     }
     if (Object.hasOwn(ADDED, req.url)) {
       const { file, type } = ADDED[req.url];
-      return fs.readFile(file, (err, data) => {
-        if (err) return plain(res, 500, 'File missing.');
-        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
-        res.end(data);
+      fs.promises.stat(file).then(async (st) => {
+        let entry = addedCache.get(req.url);
+        if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
+          const data = await fs.promises.readFile(file);
+          entry = { mtimeMs: st.mtimeMs, size: st.size, etag: `W/"${st.size}-${Math.trunc(st.mtimeMs)}"`, data };
+          addedCache.set(req.url, entry);
+        }
+        const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: entry.etag };
+        if (etagMatches(req, entry.etag)) {
+          res.writeHead(304, headers);
+          return res.end();
+        }
+        headers['Content-Length'] = String(entry.data.length);
+        res.writeHead(200, headers);
+        res.end(entry.data);
+      }).catch(() => {
+        addedCache.delete(req.url);
+        plain(res, 500, 'File missing.');
       });
+      return;
     }
     // A full address here would replace the machine's own.
     if (!req.url.startsWith('/')) return plain(res, 400, 'Bad address.');
 
-    const headers = { host: target.host, 'accept-encoding': 'identity' };
+    const direct = own?.direct();
+    if (own && !direct) return plain(res, 503, 'Turn on Direct Network in TailRemote on the Mac.');
+    const host = own ? `${own.ip}:${direct.port}` : target.host;
+    const headers = { host, 'accept-encoding': 'identity' };
     for (const [name, value] of Object.entries(req.headers)) {
       if (PASS_ON.has(name) || (name.startsWith('x-') && !name.startsWith('x-forwarded') && name !== 'x-real-ip')) headers[name] = value;
     }
-    if (req.method !== 'GET' && req.method !== 'HEAD') headers.origin = target.origin;
+    if (req.method !== 'GET' && req.method !== 'HEAD') headers.origin = `${target.protocol}//${host}`;
+    if (own) headers.cookie = `tr_direct=${direct.token}`;
 
     const out = client.request({
-      agent, hostname: target.hostname, port: target.port, method: req.method, path: req.url, headers,
+      agent, hostname: target.hostname, port: own ? direct.port : target.port, method: req.method, path: req.url, headers,
     }, (reply) => {
       const back = Object.fromEntries(Object.entries(reply.headers).filter(([name]) => !NOT_BACK.has(name)));
       back['content-security-policy'] = policy;
@@ -104,7 +175,7 @@ export function createScreenProxy({ upstream, origin, devices }) {
       });
       reply.on('end', () => {
         if (res.headersSent) return;
-        const page = Buffer.concat(chunks).toString('utf8').replace('</head>', `${ADDED_TAGS}</head>`);
+        const page = Buffer.concat(chunks).toString('utf8').replace('</head>', () => `${tags}</head>`);
         delete back.etag;
         back['content-length'] = Buffer.byteLength(page);
         res.writeHead(reply.statusCode, back);
@@ -127,7 +198,8 @@ export async function startScreenProxies(machines) {
     try {
       const phone = phoneScreen(machine);
       if (!phone) continue;
-      const server = createScreenProxy({ upstream: new URL(machine.remote.url).origin, ...phone });
+      const own = machine.type === 'local-mac' ? { ip: machine.tailscaleIp, direct: readDirect } : undefined;
+      const server = createScreenProxy({ upstream: new URL(machine.remote.url).origin, name: machine.name ?? machine.id, own, ...phone });
       await new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(phone.port, '127.0.0.1', resolve);
