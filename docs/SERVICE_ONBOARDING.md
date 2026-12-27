@@ -15,7 +15,7 @@ Start from [services/TEMPLATE.service.json](../services/TEMPLATE.service.json). 
 - `id` — unique lowercase slug (`^[a-z0-9][a-z0-9_-]{0,47}$`)
 - `name` — display name in the sidebar, overview, and `Fleet.app`
 - `machineId` — host machine ID from `config.machines`
-- `icon` — built-in icon (`server`, `globe`, `terminal`, `database`, `cpu`, `sparkles`, `file`, `play`, `mac`, `pc`, `lumex`) or a custom image at `/icons/<name>.png` / `.svg` (stored in `hub/public/icons/`)
+- `icon` — built-in icon (`server`, `globe`, `terminal`, `database`, `cpu`, `sparkles`, `file`, `play`, `mac`, `pc`, `lumex`, `gdrive`) or a custom image at `/icons/<name>.png` / `.svg` (stored in `hub/public/icons/`)
 - `url` *(optional)* — `http://` or `https://` web UI link shown as the **Open** button and **Access** card
 - `port` *(optional)* — host port, used by the validator to catch collisions on the same machine
 - `description` *(optional)* — short one-liner for the service page header
@@ -54,7 +54,8 @@ Do not guess what the user wants on the dashboard or silently enable lifecycle c
 - **Tier 2 — Service Adapter (only when bespoke logic is needed):**
   If the user asked for custom telemetry (e.g., parsing logs, combining multi-endpoint stats, detecting active work) or custom actions, copy [services/ADAPTER_TEMPLATE.mjs](../services/ADAPTER_TEMPLATE.mjs) to `hub/services/adapters/<name>.mjs` and reference `"adapter": "<name>"` in `config.json`.
   - Use [hub/services/adapters/lumex.mjs](../hub/services/adapters/lumex.mjs) as a real-world reference.
-  - Return custom detail cards via `sections` using only the 4 safe UI primitives: `status`, `kv`, `time`, and `action`.
+  - Return custom detail cards via `sections` using only the 4 safe UI primitives: `status`, `kv`, `time`, and `action`. Give rows an `icon` where one fits.
+  - Put the two or three most important signals in `facts`, which sit next to the status at the top of the page, and set `alert` when something is wrong. Don't repeat either in `sections`.
 
 ### 4. Validate Before Going Live
 
@@ -83,7 +84,7 @@ Show the user the validated service summary (and dry-run probe output), and only
 
 These are enforced in [hub/services/schema.mjs](../hub/services/schema.mjs) and [scripts/validate-service.mjs](../scripts/validate-service.mjs):
 
-1. **No per-service UI code:** Never add `if (svc.id === ...)` branches to `hub/public/index.html` or `macos-app/`. All custom details flow through `sections` (`status`, `kv`, `time`, `action`).
+1. **No per-service UI code:** Never add `if (svc.id === ...)` branches to `hub/public/index.html` or `macos-app/`. All custom details flow through `facts`, `alert`, and `sections` (`status`, `kv`, `time`, `action`).
 2. **No arbitrary shell commands:** Config entries cannot contain raw shell strings (`command`, `exec`, `shell`, `startCmd`, `stopCmd`). Controls use whitelisted drivers or reviewed `execFile` calls inside a checked-in adapter.
 3. **No npm dependencies:** Adapters and Hub code use Node.js built-ins only.
 4. **Network safety:** Local services bind to `127.0.0.1` or the Tailscale IP (never `0.0.0.0` on the LAN). Service `url` fields only allow `http://` and `https://` with no embedded credentials.

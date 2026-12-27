@@ -5,7 +5,7 @@ import UserNotifications
 enum DropNotificationContent {
     static func make(for item: DropItem) -> (title: String, body: String) {
         let sender = item.from?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = "Drop from \(sender?.isEmpty == false ? sender! : "Home Fleet")"
+        let title = "Drop from \(sender?.isEmpty == false ? sender! : "Fleet")"
 
         let body: String = switch item.kind {
         case "image": "New image"

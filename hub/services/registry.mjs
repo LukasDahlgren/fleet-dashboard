@@ -227,7 +227,6 @@ export function createServiceRegistry({
           {
             id: 'error',
             title: 'Status',
-            column: 1,
             rows: [],
             emptyNote: 'Health check failed. See Hub logs for details.',
           },

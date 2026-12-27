@@ -1,3 +1,8 @@
+/** `up` is undefined when the PC agent couldn't tell. */
+const part = (label, icon, up, { sub, on = 'Running', off = 'Off' } = {}) => ({
+  kind: 'status', label, icon, sub, ok: typeof up === 'boolean' ? up : null, value: up === true ? on : up === false ? off : '–',
+});
+
 /**
  * Built-in Tier 2 adapter for Lumex Browser Sharing on a Windows PC host.
  * Also serves as the reference adapter for custom multi-component services.
@@ -50,46 +55,18 @@ export default {
     if (m?.online) {
       sections.push({
         id: 'svc-components',
-        title: 'Browser sharing',
-        column: 1,
+        title: 'Runs on',
         rows: [
-          {
-            kind: 'status',
-            label: 'Browser share',
-            ok: Boolean(lx.browserReady),
-            value: lx.browserReady ? 'Live' : 'Off',
-          },
-          {
-            kind: 'status',
-            label: 'Lumex app',
-            ok: Boolean(lx.appRunning),
-            value: lx.appRunning ? 'Running' : 'Off',
-          },
-          {
-            kind: 'status',
-            label: 'Port 47102',
-            ok: typeof lx.browserListening === 'boolean' ? lx.browserListening : null,
-            value: lx.browserListening === true ? 'Open' : lx.browserListening === false ? 'Closed' : '–',
-          },
-          {
-            kind: 'status',
-            label: 'Gateway',
-            ok: typeof lx.gatewayRunning === 'boolean' ? lx.gatewayRunning : null,
-            value: lx.gatewayRunning === true ? 'Running' : lx.gatewayRunning === false ? 'Off' : '–',
-          },
-          {
-            kind: 'status',
-            label: 'Caddy',
-            ok: typeof lx.caddyRunning === 'boolean' ? lx.caddyRunning : null,
-            value: lx.caddyRunning === true ? 'Running' : lx.caddyRunning === false ? 'Off' : '–',
-          },
+          part('Lumex app', 'lumex', lx.appRunning ?? false),
+          part('Browser port', 'plug', lx.browserListening, { sub: 'Port 47102', on: 'Open', off: 'Closed' }),
+          part('Gateway', 'server', lx.gatewayRunning),
+          part('Caddy', 'caddy', lx.caddyRunning, { sub: 'Serves the web address' }),
         ],
       });
     } else {
       sections.push({
         id: 'svc-components',
-        title: 'Browser sharing',
-        column: 1,
+        title: 'Runs on',
         rows: [],
         emptyNote: m
           ? hostWaking
@@ -99,28 +76,10 @@ export default {
       });
     }
 
-    if (streaming || last || m?.online) {
-      const streamRows = [];
-      if (streaming) {
-        streamRows.push({ kind: 'status', label: 'Session', ok: true, value: 'Streaming' });
-      }
-      if (last?.mode) {
-        streamRows.push({ kind: 'kv', label: 'Playback', value: last.mode });
-      }
-      if (last?.variant) {
-        streamRows.push({ kind: 'kv', label: 'Quality', value: last.variant });
-      }
-      if (last?.at) {
-        streamRows.push({ kind: 'time', label: 'Last stream', at: last.at });
-      }
-      sections.push({
-        id: 'svc-stream',
-        title: 'Stream',
-        column: 2,
-        rows: streamRows,
-        emptyNote: streamRows.length === 0 ? 'No recent stream recorded.' : null,
-      });
-    }
+    const facts = [
+      last?.at && { label: 'Last stream', at: last.at },
+      last?.mode && { label: 'Playback', value: last.mode },
+    ].filter(Boolean);
 
     return {
       id: spec.id,
@@ -145,6 +104,7 @@ export default {
       startAction,
       stopAction,
       actions: [],
+      facts,
       sections,
     };
   },

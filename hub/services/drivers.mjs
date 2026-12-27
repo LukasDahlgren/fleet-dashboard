@@ -340,7 +340,6 @@ export async function evaluateDeclarativeService(spec, ctx) {
         {
           id: 'health',
           title: 'Status',
-          column: 1,
           rows: [],
           emptyNote: `${machine?.name || spec.machineId} is ${hostWaking ? 'waking' : 'offline'}.${!canWakeStart ? '' : hostWaking ? ' Use Start when ready to launch this service once it is on.' : ' Use Wake & Start to power it on and launch this service.'}`,
         },
@@ -377,7 +376,6 @@ export async function evaluateDeclarativeService(spec, ctx) {
     sections.push({
       id: 'health',
       title: 'Checks',
-      column: 1,
       rows: results.map((r) => ({
         kind: 'status',
         label: r.label,
@@ -388,7 +386,7 @@ export async function evaluateDeclarativeService(spec, ctx) {
     });
   }
 
-  // Group extracted declarative details into column 2 sections.
+  // Group extracted declarative details into their own sections.
   const detailGroups = new Map();
   for (const r of results) {
     for (const ex of r.extracted || []) {
@@ -401,7 +399,6 @@ export async function evaluateDeclarativeService(spec, ctx) {
     sections.push({
       id: `details-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       title,
-      column: 2,
       rows,
     });
   }

@@ -44,6 +44,7 @@ import { createLogoStore, findLogo, iconLinks, imageType, isPublicAddress, logoH
 import { checkSite, cloudAlerts, cloudService, createCloud, validateCloudConfig, withIds } from '../hub/cloud/index.mjs';
 import { railwayApps, railwayState } from '../hub/cloud/railway.mjs';
 import cloudflare from '../hub/cloud/cloudflare.mjs';
+import gdrive from '../hub/cloud/gdrive.mjs';
 import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
 import {
   batchMessage,
@@ -98,6 +99,7 @@ test('collectMacStatus returns populated Apple Silicon metrics', async () => {
   assert.ok(status.ramTotalGb > 0);
   assert.ok(status.diskTotalGb > 0);
   assert.ok(status.diskFreeGb >= 0);
+  assert.ok(status.gpuPct === null || (typeof status.gpuPct === 'number' && status.gpuPct >= 0 && status.gpuPct <= 100));
   assert.ok(['Normal', 'Warn', 'Critical'].includes(status.memoryPressure));
   assert.equal(typeof status.services.Tailscale, 'boolean');
 });
@@ -1943,8 +1945,8 @@ test('Hub serves declarative services + Lumex sections and validates via scripts
 
   assert.ok(lumex);
   assert.equal(lumex.running, true);
-  assert.ok(lumex.sections.some((s) => s.title === 'Browser sharing'));
-  assert.ok(lumex.sections.some((s) => s.title === 'Stream'));
+  assert.ok(lumex.sections.some((s) => s.title === 'Runs on'));
+  assert.ok(Array.isArray(lumex.facts));
 
   assert.ok(sample);
   assert.equal(sample.running, true);
@@ -2327,9 +2329,16 @@ test('cloud: Railway apps get their databases, main environment and live state',
   }, { id: 'p2', name: 'Gone', deletedAt: '2026-01-01', environments: edges() }], { b1: { sizeBytes: '2500000000', objectCount: '1200' } });
   assert.deepEqual(apps.map((a) => a.name), ['web', 'sleepy']);
   assert.equal(apps[0].checkUrl, 'https://shop.example.com/health');
-  assert.deepEqual(apps[0].parts, [{ name: 'Postgres', state: 'running', version: '18', disk: { usedMB: 4700, totalMB: 5000 } }]);
-  const attached = cloudService({ ...apps[0], id: 'railway-web' }, { name: 'Railway' }).sections.find((s) => s.title === 'Attached');
-  assert.deepEqual(attached.rows.map((r) => [r.label, r.value, r.sub]), [
+  assert.deepEqual(apps[0].parts, [{ name: 'Postgres', icon: 'postgres', state: 'running', version: '18', disk: { usedMB: 4700, totalMB: 5000 } }]);
+  const page = cloudService({ ...apps[0], id: 'railway-web', site: { ok: true, text: '80 ms' } }, { id: 'railway', name: 'Railway' });
+  assert.deepEqual(page.facts, [
+    { label: 'Response', value: '80 ms' }, { label: 'Last deploy', at: '2026-12-26T10:00:00Z' }, { label: 'Storage', value: '7.2 GB', tone: 'warn' },
+  ]);
+  assert.equal(page.alert.text, 'The previous version is still running and answers in 80 ms.');
+  assert.deepEqual(page.sections.map((s) => s.title), ['Runs on']);
+  assert.deepEqual(page.sections[0].rows.map((r) => [r.label, r.value, r.sub]), [
+    ['Railway', 'Running', 'Hosts the app'],
+    ['GitHub', 'Failed', 'Title'],
     ['Postgres', 'Almost full', 'Version 18 · 4.7 GB of 5 GB used'],
     ['uploads', '2.5 GB', 'Bucket · 1,200 files'],
   ]);
@@ -2373,6 +2382,13 @@ test('cloud: apps that were never deployed are off, not broken', () => {
   assert.deepEqual(pick(view({ deploy: { ...cloudApp().deploy, result: 'failed' } })), [true, true, 'Running · Deploy failed']);
   assert.deepEqual(pick(view({ parts: [{ name: 'Postgres', state: 'crashed' }] })), [true, true, 'Postgres crashed']);
   assert.deepEqual(pick(view({}, { stale: true })), [false, true, 'Status unknown']);
+  const alert = (over, opts) => view(over, opts).alert?.title;
+  assert.equal(alert(), undefined);
+  assert.equal(alert({ state: 'off', site: null, deploy: null }), undefined);
+  assert.equal(alert({ state: 'crashed', site: null }), 'The app crashed');
+  assert.equal(alert({ site: { ok: false, text: 'HTTP 502' } }), 'The website is not responding');
+  assert.equal(alert({}, { stale: true }), 'Status unknown');
+  assert.equal(view({}, { icon: 'lumex' }).icon, 'lumex');
   assert.equal(view().startAction, null);
   assert.equal(view().stopAction, null);
 });
@@ -2441,6 +2457,29 @@ test('cloud: poller hides apps, survives an outage and remembers alerts across r
   cloud = make();
   await cloud.refresh();
   assert.deepEqual(cloud.services().map((s) => [s.id, s.statusText]), [['railway', 'Not answering']]);
+});
+
+test('cloud: Google Drive shows total and used storage without a token', async (t) => {
+  const TB = 1024 ** 4;
+  let about = { total: 5 * TB, used: 2.5 * TB, other: 0.5 * TB, trashed: 0 };
+  const cloud = createCloud({
+    dataDir: tempDir(t), config: { gdrive: { remote: 'gdrive' } },
+    deps: { readToken: async () => { throw new Error('should not be read'); }, rcloneAbout: async () => about },
+  });
+  const show = async () => { await cloud.refresh(); return cloud.services()[0]; };
+  let svc = await show();
+  assert.deepEqual([svc.icon, svc.running, svc.degraded, svc.statusText, svc.alert], ['gdrive', true, false, '3 TB of 5 TB used', null]);
+  assert.deepEqual(svc.facts, [{ label: 'Free', value: '2 TB' }, { label: 'Total', value: '5 TB' }]);
+  about = { ...about, used: 4.2 * TB };
+  svc = await show();
+  assert.deepEqual([svc.degraded, svc.alert.title], [true, 'Storage is almost full']);
+  about = { used: 2 * TB }; // no limit
+  svc = await show();
+  assert.deepEqual([svc.statusText, svc.facts], ['2 TB used', []]);
+  const [app] = await gdrive.load({ options: {}, rcloneAbout: async () => ({ used: 1 }) });
+  assert.equal(gdrive.service({ ...app, id: 'x' }, { stale: true }).statusText, 'Status unknown');
+  assert.throws(() => validateCloudConfig({ gdrive: {} }), /rclone remote/);
+  assert.throws(() => validateCloudConfig({ gdrive: { remote: '--config' } }), /rclone remote/);
 });
 
 test('cloud: config is checked, ids stay unique, and no cloud config means no services', async (t) => {

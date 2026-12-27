@@ -1,5 +1,5 @@
 {
-  "hubName": "Home Fleet",
+  "hubName": "Fleet",
   "port": 8788,
   "machines": [
     {
@@ -30,6 +30,8 @@
     "cloudflare": {
       "workers": { "my-site": { "repo": "owner/my-site", "workflow": "deploy.yml" } }
     },
-    "hidden": []
+    "gdrive": { "remote": "gdrive" },
+    "hidden": [],
+    "icons": { "railway-my-app": "lumex" }
   }
 }

@@ -141,7 +141,7 @@ function validateSpkiKey(spkiB64, alg) {
 export function createWebAuthnStore({
   dataDir,
   challengeTtlMs = WEBAUTHN_CHALLENGE_TTL_MS,
-  rpName = 'Home Fleet',
+  rpName = 'Fleet',
 }) {
   const storePath = path.join(dataDir, 'webauthn.json');
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });

@@ -12,7 +12,11 @@ export const ALLOWED_ICONS = new Set([
   'lumex',
   'mac',
   'pc',
+  'gdrive',
 ]);
+
+/** Icons for rows: the service icons plus logos and parts. The web UI draws them. */
+export const ROW_ICONS = new Set([...ALLOWED_ICONS, 'railway', 'cloudflare', 'github', 'postgres', 'caddy', 'bucket', 'disk', 'plug']);
 
 export const PROBE_TYPES = new Set(['http', 'tcp', 'process', 'launchd', 'docker', 'file']);
 export const CONTROL_TYPES = new Set(['launchd', 'docker']);
@@ -391,6 +395,8 @@ export function sanitizeRow(raw) {
   const label = String(raw.label || '').trim().slice(0, 80);
   if (!label) return null;
   const sub = raw.sub ? String(raw.sub).trim().slice(0, 140) : null;
+  const url = raw.url ? sanitizeSafeWebUrl(raw.url) : null;
+  const extra = { ...(sub ? { sub } : {}), ...(ROW_ICONS.has(raw.icon) ? { icon: raw.icon } : {}), ...(url ? { url } : {}) };
 
   if (kind === 'status') {
     const ok = typeof raw.ok === 'boolean' ? raw.ok : null;
@@ -400,7 +406,7 @@ export function sanitizeRow(raw) {
     const value = raw.value !== undefined && raw.value !== null
       ? String(raw.value).trim().slice(0, 80)
       : ok === true ? 'Running' : ok === false ? 'Off' : '–';
-    return { kind: 'status', label, ok, tone, value, ...(sub ? { sub } : {}) };
+    return { kind: 'status', label, ok, tone, value, ...extra };
   }
 
   if (kind === 'kv') {
@@ -413,21 +419,20 @@ export function sanitizeRow(raw) {
       value,
       mono: raw.mono !== false,
       ...(tone ? { tone } : {}),
-      ...(sub ? { sub } : {}),
+      ...extra,
     };
   }
 
   if (kind === 'time') {
     const at = typeof raw.at === 'string' && !Number.isNaN(Date.parse(raw.at)) ? raw.at : null;
     if (!at) return null;
-    return { kind: 'time', label, at, ...(sub ? { sub } : {}) };
+    return { kind: 'time', label, at, ...extra };
   }
 
   if (kind === 'action') {
     const buttonLabel = String(raw.buttonLabel || '').trim().slice(0, 40);
     if (!buttonLabel) return null;
     const action = raw.action ? String(raw.action).trim().slice(0, 100) : null;
-    const url = raw.url ? sanitizeSafeWebUrl(raw.url) : null;
     const copyText = raw.copyText ? String(raw.copyText).slice(0, 500) : null;
     if (!action && !url && !copyText) return null;
     const tone = ['primary', 'danger', ''].includes(raw.tone) ? raw.tone : '';
@@ -435,9 +440,8 @@ export function sanitizeRow(raw) {
       kind: 'action',
       label,
       buttonLabel,
-      ...(sub ? { sub } : {}),
+      ...extra,
       ...(action ? { action } : {}),
-      ...(url ? { url } : {}),
       ...(copyText ? { copyText } : {}),
       ...(raw.confirm === true ? { confirm: true } : {}),
       ...(tone ? { tone } : {}),
@@ -456,19 +460,47 @@ export function sanitizeSections(rawSections) {
     const title = String(sec.title || '').trim().slice(0, 64);
     if (!title) continue;
     const id = String(sec.id || `sec-${i}`).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 48);
-    const column = sec.column === 2 ? 2 : 1;
     const rows = Array.isArray(sec.rows) ? sec.rows.map(sanitizeRow).filter(Boolean) : [];
     const emptyNote = sec.emptyNote ? String(sec.emptyNote).trim().slice(0, 240) : null;
     if (rows.length === 0 && !emptyNote) continue;
     out.push({
       id,
       title,
-      column,
       rows,
       ...(emptyNote ? { emptyNote } : {}),
     });
   }
   return out;
+}
+
+/** Up to three facts shown next to the status: a short `value`, or a time in `at`. */
+export function sanitizeFacts(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((fact) => {
+    const row = isPlainObject(fact) ? sanitizeRow({ ...fact, kind: fact.at ? 'time' : 'kv' }) : null;
+    if (!row) return null;
+    const { label, at, value, tone } = row;
+    return at ? { label, at } : { label, value: value.slice(0, 40), ...(tone ? { tone } : {}) };
+  }).filter(Boolean).slice(0, 3);
+}
+
+function sanitizeLink(raw) {
+  const url = isPlainObject(raw) ? sanitizeSafeWebUrl(raw.url) : null;
+  const label = url && String(raw.label || '').trim().slice(0, 40);
+  return label ? { label, url } : null;
+}
+
+/** What is wrong and what it means, shown above everything else. `status` is a shorter status text for the facts. */
+function sanitizeAlert(raw) {
+  const title = isPlainObject(raw) ? String(raw.title || '').trim().slice(0, 80) : '';
+  if (!title) return null;
+  return {
+    title,
+    text: raw.text ? String(raw.text).trim().slice(0, 200) : null,
+    tone: raw.tone === 'warn' ? 'warn' : 'bad',
+    status: raw.status ? String(raw.status).trim().slice(0, 40) : null,
+    link: sanitizeLink(raw.link),
+  };
 }
 
 export function sanitizeActionRef(raw) {
@@ -516,6 +548,9 @@ export function sanitizeServiceOutput(raw) {
     startAction,
     stopAction,
     actions: extraActions,
+    link: sanitizeLink(raw.link),
+    alert: sanitizeAlert(raw.alert),
+    facts: sanitizeFacts(raw.facts),
     sections,
   };
 }

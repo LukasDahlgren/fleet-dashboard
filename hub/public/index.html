@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Home Fleet</title>
+<title>Fleet</title>
 <meta name="theme-color" content="#090909">
 <meta name="color-scheme" content="dark">
 <meta name="mobile-web-app-capable" content="yes">
@@ -326,13 +326,26 @@ body.keyboard-nav .nav-alert:focus-visible { background: rgba(251, 191, 36, 0.16
 html.fleet-app { background: transparent; }
 html.fleet-app .glow { opacity: 0.18; }
 html.fleet-app .nav { padding-top: 52px; }
-html.fleet-app .nav-brand { padding: 0 10px 14px; }
+/* Logo and title sit beside the window buttons, which don't scale with the app's zoom (the app sets --app-zoom). */
+html.fleet-app .nav-brand {
+  position: absolute;
+  top: calc(21px / var(--app-zoom, 1));
+  left: calc(82px / var(--app-zoom, 1));
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  line-height: 1;
+}
+html.fleet-app .nav-brand svg { flex: none; width: 21px; height: 17px; }
 /* macOS 26+: Fleet.app draws the pane and the active pill as native Liquid Glass under the page (see syncNativeGlass). */
 @media (min-width: 640.02px) {
   html.native-glass .glow { opacity: 0.1; }
   html.native-glass .pane { background: none; border-color: transparent; box-shadow: none; }
   html.native-glass .nav::before { display: none; }
 }
+@media (max-width: 640px) { html.fleet-app .nav-brand { display: none; } }
 
 /* ---------- Buttons ---------- */
 .btn {
@@ -483,6 +496,12 @@ body.keyboard-nav :is(.power-btn, .timer-btn, .pill, .lightbox-close):focus-visi
 .pop-menu-item .icon { width: 14px; height: 14px; color: var(--text-2); }
 .pop-menu-item.is-danger { color: var(--red); }
 .pop-menu-item.is-danger .icon { color: var(--red); }
+.pop-menu-item.is-mode { min-height: 42px; padding: 5px 9px; gap: 10px; justify-content: space-between; }
+.pop-menu-item.is-mode.is-active { background: var(--fill-hover); }
+.pop-menu-copy { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.pop-menu-sub { font-size: 11px; font-weight: 400; color: var(--text-2); }
+.pop-menu-check { width: 14px; height: 14px; flex: none; color: var(--text); }
+.pop-menu-check.is-empty { visibility: hidden; }
 body.keyboard-nav .pop-menu-item:focus-visible { background: var(--surface-active); }
 body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix(in srgb, var(--red) 14%, transparent); }
 .pop-panel {
@@ -520,6 +539,7 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
 .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
 .dot.is-off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
 .dot.is-warn { background: var(--yellow); }
+.dot.is-bad { background: var(--red); }
 .warn { color: var(--yellow); }
 .bad { color: var(--red); }
 .dim { color: var(--text-2); }
@@ -550,13 +570,14 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
 .facts > li { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .fact-link { color: inherit; text-decoration: none; transition: color 0.14s ease; }
 
-.machines { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; margin-top: 22px; }
+.machines { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(232px, 1fr)); gap: 12px; margin-top: 22px; }
+.machines.is-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .machines:has(.is-pop-open) { z-index: 25; }
 .machine {
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 16px 18px 14px;
+  padding: 14px 15px 13px;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -565,16 +586,42 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
   transition: background 0.14s ease, border-color 0.14s ease;
 }
 .machine.is-pop-open { z-index: 30; }
-.machine-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
-.machine-title { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.machine h2 { min-width: 0; font-size: 15px; font-weight: 600; }
+.machine-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.machine-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.machine h2 { min-width: 0; font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .machine h2 a { color: inherit; text-decoration: none; }
 .machine h2 a::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-md); }
 .machine:has(h2 a:active) { background: var(--surface-hover); }
 body.keyboard-nav .machine:has(h2 a:focus-visible) { background: var(--surface-hover); border-color: var(--border-strong); }
-.machine-top-right { display: flex; align-items: center; gap: 8px; flex: none; }
-.machine-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--radius-sm); background: var(--fill-active); color: var(--text); font-size: 11.5px; font-weight: 600; }
+.machine-top-right { display: flex; align-items: center; gap: 4px; flex: none; }
+.machine-top-right .power-btn, .machine-top-right .timer-btn { min-width: 28px; height: 28px; padding: 0 6px; }
+.machine-top-right .power-btn.is-busy { padding: 0 8px; }
+.machine-top-right .timer-btn.is-on { padding: 0 8px; }
+.machine-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 7px; border-radius: var(--radius-sm); background: var(--fill-active); color: var(--text); font-size: 11px; font-weight: 600; }
+.mode-btn {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 6px 0 8px;
+  border-radius: var(--radius-soft);
+  background: var(--fill-active);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.mode-btn .icon { width: 11px; height: 11px; color: var(--text-2); }
+.mode-btn .spin { width: 10px; height: 10px; border-width: 1.5px; }
+.mode-btn.is-open { background: var(--surface-active); }
+.mode-btn:disabled { opacity: 0.65; }
+body.keyboard-nav .mode-btn:focus-visible { background: var(--surface-active); }
 .machine-empty { padding: 4px 0 2px; color: var(--muted); font-size: 12.5px; }
+.machine .vital { padding: 5px 0 7px; }
+.machine-state { display: none; flex: none; color: var(--muted); font-size: 13px; }
 
 /* Segmented energy mode switcher (Overview PC card) */
 .seg {
@@ -650,8 +697,9 @@ body.keyboard-nav .machine:has(h2 a:focus-visible) { background: var(--surface-h
 }
 .svc-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .svc-icon .icon { width: 16px; height: 16px; }
-.svc-icon.is-lg { width: 32px; height: 32px; border-radius: 9px; }
-.svc-icon.is-lg .icon { width: 18px; height: 18px; }
+.svc-icon.is-lg { width: 44px; height: 44px; border-radius: 12px; font-size: 17px; }
+.svc-icon.is-lg .icon { width: 22px; height: 22px; }
+.svc-letter { font-weight: 600; }
 .svc-name { display: block; font-weight: 500; line-height: 1.3; }
 .svc-name-link { color: inherit; text-decoration: none; }
 /* The name's link covers the whole row; the action buttons sit above it. */
@@ -667,8 +715,40 @@ body.keyboard-nav .svc-row:has(.svc-name-link:focus-visible) { background: var(-
 .head-title { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .svc-empty-note { padding: 12px 14px; color: var(--text-2); font-size: 12.5px; line-height: 1.5; }
 
+/* Service pages */
+.svc-title { min-width: 0; }
+.svc-title h1 { overflow-wrap: anywhere; }
+.svc-title .facts { margin-top: 3px; font-size: 13px; }
+.svc-title .facts > li { overflow-wrap: anywhere; }
+.svc-title button.fact-link { padding: 0; text-align: left; font: inherit; overflow-wrap: anywhere; }
+.svc-body { display: grid; gap: 24px; margin-top: 22px; }
+.svc-body .row-value { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.svc-alert {
+  --tone: var(--red);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+}
+.svc-alert.is-warn { --tone: var(--yellow); }
+.svc-alert strong { color: var(--tone); font-weight: 600; }
+.svc-alert p { color: var(--text-2); font-size: 12.5px; }
+.svc-alert .btn { flex: none; }
+.svc-facts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; }
+.svc-facts > div { padding: 13px 14px; }
+.svc-facts > div + div { border-left: 1px solid var(--divider); }
+.svc-facts dt { color: var(--text-2); font-size: 12px; }
+.svc-facts dd { margin: 2px 0 0; font-size: 17px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.svc-facts dd .dot { display: inline-block; margin-right: 8px; vertical-align: 2px; }
+.svc-facts dd.is-warn { color: var(--yellow); }
+.svc-facts dd.is-bad { color: var(--red); }
+
 /* Accounts */
 .group-actions { display: flex; align-items: center; }
+.group-actions .icon { width: 14px; height: 14px; }
 .group-actions .btn-ghost + .btn-ghost { margin-left: 0; }
 .group-actions .btn-ghost:not(:last-child) { margin-right: 0; }
 /* White, because many logos are dark on a transparent background. */
@@ -704,8 +784,6 @@ body.keyboard-nav .svc-row:has(.svc-name-link:focus-visible) { background: var(-
 .head { position: relative; display: flex; flex-direction: column; gap: 10px; }
 .head:has(.pop-wrap.is-open) { z-index: 25; }
 .head-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; margin-top: 24px; align-items: start; }
-.column { display: grid; gap: 24px; min-width: 0; }
 .group-head { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin: 0 0 8px 2px; }
 .group-head h2 { font-size: 13px; font-weight: 600; color: var(--text-2); }
 .group-head .btn { min-height: 26px; margin-block: -2px; padding: 0 9px; }
@@ -1258,6 +1336,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   :is(.power-btn, .timer-btn):not(.is-on):not(:disabled):hover { background: var(--fill-hover); color: var(--text); }
   .power-btn.is-on:not(:disabled):hover { background: var(--fill-hover); }
   .timer-btn.is-on:not(:disabled):hover { background: rgba(255, 255, 255, 0.15); }
+  .mode-btn:not(:disabled):hover { background: rgba(255, 255, 255, 0.16); }
   .seg-btn:not(:disabled):not([aria-checked="true"]):hover { background: var(--surface-hover); color: var(--text); }
   .switch-row:not(:disabled):hover { background: var(--surface-hover); }
   .pill:not([aria-pressed="true"]):hover { background: var(--fill-hover); color: var(--text); }
@@ -1270,9 +1349,27 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .toast-action:hover { background: var(--accent); color: var(--on-accent); }
 }
 
-@media (max-width: 940px) {
-  .columns { grid-template-columns: minmax(0, 1fr); }
+/* Pull to refresh in the iOS home-screen app; see the touch handlers near the end of the script. */
+.pull {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  left: 50%;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-left: -17px;
+  border-radius: 50%;
+  background: #1c1c1e;
+  color: var(--muted);
+  opacity: 0;
+  pointer-events: none;
 }
+.pull.is-ready { color: var(--text); }
+.pull.is-reloading { opacity: 1 !important; color: var(--text); }
+.pull.is-reloading .icon { animation: spin 0.65s linear infinite; }
+
 @media (max-width: 860px) {
   :root { --sidebar-width: 176px; --gutter: 22px; }
   .nav-tag { display: none; }
@@ -1281,8 +1378,10 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
 /* ---------- Phone: Lumex Web Sharing's flush bottom tab bar ---------- */
 @media (max-width: 640px) {
   :root { --row: 48px; --control: 40px; --gutter: 16px; --tab-bar-height: 50px; }
-  html { height: auto; overflow: visible; background: var(--base); }
+  /* The page itself scrolls here, so let it bounce at the ends and pull to refresh. The bounce shows html's background. */
+  html { height: auto; overflow: visible; overscroll-behavior: auto; background: var(--surface); }
   body {
+    overscroll-behavior: auto;
     position: static;
     inset: auto;
     display: block;
@@ -1332,8 +1431,18 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .nav-item[aria-current="page"] { color: var(--text); }
   .nav-item .icon { width: 22px; height: 22px; }
   .nav-label { flex: none; max-width: 100%; }
-  .machines { margin-top: 18px; gap: 12px; }
+  .machines, .machines.is-even { grid-template-columns: minmax(0, 1fr); margin-top: 18px; gap: 12px; }
+  .machine { padding: 15px 16px 14px; }
   .machine h2 { font-size: 16px; }
+  /* Overview keeps just the top bar; the Machines tab has the full cards. */
+  .machines.is-compact { gap: 8px; }
+  .is-compact .machine { justify-content: center; min-height: 54px; padding: 8px 10px 8px 16px; }
+  .is-compact .machine-top { margin-bottom: 0; }
+  .is-compact .vital, .is-compact .machine-empty { display: none; }
+  .is-compact .machine-state { display: inline; }
+  .machine-top-right { gap: 6px; }
+  .machine-top-right .power-btn, .machine-top-right .timer-btn { min-width: 36px; height: 36px; padding: 0 8px; }
+  .mode-btn { height: 28px; padding: 0 8px 0 10px; font-size: 12px; }
   .power-btn, .timer-btn { min-width: 36px; height: 36px; }
   .mobile-refresh-btn { display: grid; width: 36px; height: 36px; }
   .back-btn { display: grid; place-items: center; position: relative; width: 38px; height: 38px; border-radius: 50%; background: var(--fill-active); color: var(--text); }
@@ -1343,6 +1452,14 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .hero .back-btn { margin-bottom: 12px; }
   .seg-btn { min-height: 36px; font-size: 13px; }
   .svc-icon { width: 34px; height: 34px; }
+  .svc-head .head-bar { flex-wrap: wrap; }
+  .svc-head .head-title { flex: 1 1 100%; }
+  .svc-head .head-actions { flex: 1; flex-wrap: wrap; }
+  .svc-facts { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .svc-facts > div:nth-child(odd) { border-left: 0; }
+  .svc-facts > div:nth-child(n + 3) { border-top: 1px solid var(--divider); }
+  .svc-facts > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .svc-alert { flex-direction: column; align-items: flex-start; }
   .svc-actions .btn { min-height: 34px; padding: 0 13px; font-size: 13px; }
   .row-sub, .svc-status, .group-note, .proc-state { font-size: 13px; }
   .group-head .btn { min-height: 34px; margin-block: -6px; }
@@ -1400,8 +1517,9 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
 <nav class="nav" id="nav" aria-label="Main"></nav>
 <main class="pane" id="pane" tabindex="-1"><div class="page" id="page"></div></main>
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image preview" hidden></div>
+<div class="pull" id="pull" aria-hidden="true"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<noscript>Home Fleet needs JavaScript.</noscript>
+<noscript>Fleet needs JavaScript.</noscript>
 
 <script>
 'use strict';
@@ -1444,6 +1562,9 @@ function patchChildren(parent, next) {
 
 /* ==================== Icons ==================== */
 const PATHS = {
+  bucket: html`<ellipse cx="12" cy="6.5" rx="7.5" ry="2.5"/><path d="m4.5 6.5 2 11.500c.3 1.300 2.600 2.300 5.500 2.300s5.200-1 5.500-2.300l2-11.500"/>`,
+  disk: html`<rect x="3.5" y="7" width="17" height="10" rx="2"/><path d="M7 12h6M16.500 12v.01"/>`,
+  plug: html`<path d="M9 3.500v5M15 3.500v5M6.500 8.500h11V11a5.500 5.500 0 0 1-11 0zM12 16.500v4"/>`,
   back: html`<path d="M14.5 5.5 8 12l6.5 6.5"/>`,
   home: html`<path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/>`,
   inbox: html`<path d="M4 13.5 6.4 6a1.5 1.5 0 0 1 1.4-1h8.4a1.5 1.5 0 0 1 1.4 1L20 13.5V18a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z"/><path d="M4 13.5h4.5l1.5 2h4l1.5-2H20"/>`,
@@ -1495,7 +1616,24 @@ const PATHS = {
 const icon = (name, cls = '') => html`<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name] || PATHS.server}</svg>`;
 const spinner = () => html`<span class="spin" aria-hidden="true"></span>`;
 
+// Logos from simple-icons (CC0).
+const BRANDS = {
+  railway: ['#fff', 'M.113 10.27A13.026 13.026 0 000 11.48h18.23c-.064-.125-.15-.237-.235-.347-3.117-4.027-4.793-3.677-7.19-3.78-.8-.034-1.34-.048-4.524-.048-1.704 0-3.555.005-5.358.01-.234.63-.459 1.24-.567 1.737h9.342v1.216H.113v.002zm18.26 2.426H.009c.02.326.05.645.094.961h16.955c.754 0 1.179-.429 1.315-.96zm-17.318 4.28s2.81 6.902 10.93 7.024c4.855 0 9.027-2.883 10.92-7.024H1.056zM11.988 0C7.5 0 3.593 2.466 1.531 6.108l4.75-.005v-.002c3.71 0 3.849.016 4.573.047l.448.016c1.563.052 3.485.22 4.996 1.364.82.621 2.007 1.99 2.712 2.965.654.902.842 1.94.396 2.934-.408.914-1.289 1.458-2.353 1.458H.391s.099.42.249.886h22.748A12.026 12.026 0 0024 12.005C24 5.377 18.621 0 11.988 0z'],
+  cloudflare: ['#f38020', 'M16.5088 16.8447c.1475-.5068.0908-.9707-.1553-1.3154-.2246-.3164-.6045-.499-1.0615-.5205l-8.6592-.1123a.1559.1559 0 0 1-.1333-.0713c-.0283-.042-.0351-.0986-.021-.1553.0278-.084.1123-.1484.2036-.1562l8.7359-.1123c1.0351-.0489 2.1601-.8868 2.5537-1.9136l.499-1.3013c.0215-.0561.0293-.1128.0147-.168-.5625-2.5463-2.835-4.4453-5.5499-4.4453-2.5039 0-4.6284 1.6177-5.3876 3.8614-.4927-.3658-1.1187-.5625-1.794-.499-1.2026.119-2.1665 1.083-2.2861 2.2856-.0283.31-.0069.6128.0635.894C1.5683 13.171 0 14.7754 0 16.752c0 .1748.0142.3515.0352.5273.0141.083.0844.1475.1689.1475h15.9814c.0909 0 .1758-.0645.2032-.1553l.12-.4268zm2.7568-5.5634c-.0771 0-.1611 0-.2383.0112-.0566 0-.1054.0415-.127.0976l-.3378 1.1744c-.1475.5068-.0918.9707.1543 1.3164.2256.3164.6055.498 1.0625.5195l1.8437.1133c.0557 0 .1055.0263.1329.0703.0283.043.0351.1074.0214.1562-.0283.084-.1132.1485-.204.1553l-1.921.1123c-1.041.0488-2.1582.8867-2.5527 1.914l-.1406.3585c-.0283.0713.0215.1416.0986.1416h6.5977c.0771 0 .1474-.0489.169-.126.1122-.4082.1757-.837.1757-1.2803 0-2.6025-2.125-4.727-4.7344-4.727'],
+  github: ['#fff', 'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12'],
+  postgres: ['#7ba6d8', 'M23.5594 14.7228a.5269.5269 0 0 0-.0563-.1191c-.139-.2632-.4768-.3418-1.0074-.2321-1.6533.3411-2.2935.1312-2.5256-.0191 1.342-2.0482 2.445-4.522 3.0411-6.8297.2714-1.0507.7982-3.5237.1222-4.7316a1.5641 1.5641 0 0 0-.1509-.235C21.6931.9086 19.8007.0248 17.5099.0005c-1.4947-.0158-2.7705.3461-3.1161.4794a9.449 9.449 0 0 0-.5159-.0816 8.044 8.044 0 0 0-1.3114-.1278c-1.1822-.0184-2.2038.2642-3.0498.8406-.8573-.3211-4.7888-1.645-7.2219.0788C.9359 2.1526.3086 3.8733.4302 6.3043c.0409.818.5069 3.334 1.2423 5.7436.4598 1.5065.9387 2.7019 1.4334 3.582.553.9942 1.1259 1.5933 1.7143 1.7895.4474.1491 1.1327.1441 1.8581-.7279.8012-.9635 1.5903-1.8258 1.9446-2.2069.4351.2355.9064.3625 1.39.3772a.0569.0569 0 0 0 .0004.0041 11.0312 11.0312 0 0 0-.2472.3054c-.3389.4302-.4094.5197-1.5002.7443-.3102.064-1.1344.2339-1.1464.8115-.0025.1224.0329.2309.0919.3268.2269.4231.9216.6097 1.015.6331 1.3345.3335 2.5044.092 3.3714-.6787-.017 2.231.0775 4.4174.3454 5.0874.2212.5529.7618 1.9045 2.4692 1.9043.2505 0 .5263-.0291.8296-.0941 1.7819-.3821 2.5557-1.1696 2.855-2.9059.1503-.8707.4016-2.8753.5388-4.1012.0169-.0703.0357-.1207.057-.1362.0007-.0005.0697-.0471.4272.0307a.3673.3673 0 0 0 .0443.0068l.2539.0223.0149.001c.8468.0384 1.9114-.1426 2.5312-.4308.6438-.2988 1.8057-1.0323 1.5951-1.6698zM2.371 11.8765c-.7435-2.4358-1.1779-4.8851-1.2123-5.5719-.1086-2.1714.4171-3.6829 1.5623-4.4927 1.8367-1.2986 4.8398-.5408 6.108-.13-.0032.0032-.0066.0061-.0098.0094-2.0238 2.044-1.9758 5.536-1.9708 5.7495-.0002.0823.0066.1989.0162.3593.0348.5873.0996 1.6804-.0735 2.9184-.1609 1.1504.1937 2.2764.9728 3.0892.0806.0841.1648.1631.2518.2374-.3468.3714-1.1004 1.1926-1.9025 2.1576-.5677.6825-.9597.5517-1.0886.5087-.3919-.1307-.813-.5871-1.2381-1.3223-.4796-.839-.9635-2.0317-1.4155-3.5126zm6.0072 5.0871c-.1711-.0428-.3271-.1132-.4322-.1772.0889-.0394.2374-.0902.4833-.1409 1.2833-.2641 1.4815-.4506 1.9143-1.0002.0992-.126.2116-.2687.3673-.4426a.3549.3549 0 0 0 .0737-.1298c.1708-.1513.2724-.1099.4369-.0417.156.0646.3078.26.3695.4752.0291.1016.0619.2945-.0452.4444-.9043 1.2658-2.2216 1.2494-3.1676 1.0128zm2.094-3.988-.0525.141c-.133.3566-.2567.6881-.3334 1.003-.6674-.0021-1.3168-.2872-1.8105-.8024-.6279-.6551-.9131-1.5664-.7825-2.5004.1828-1.3079.1153-2.4468.079-3.0586-.005-.0857-.0095-.1607-.0122-.2199.2957-.2621 1.6659-.9962 2.6429-.7724.4459.1022.7176.4057.8305.928.5846 2.7038.0774 3.8307-.3302 4.7363-.084.1866-.1633.3629-.2311.5454zm7.3637 4.5725c-.0169.1768-.0358.376-.0618.5959l-.146.4383a.3547.3547 0 0 0-.0182.1077c-.0059.4747-.054.6489-.115.8693-.0634.2292-.1353.4891-.1794 1.0575-.11 1.4143-.8782 2.2267-2.4172 2.5565-1.5155.3251-1.7843-.4968-2.0212-1.2217a6.5824 6.5824 0 0 0-.0769-.2266c-.2154-.5858-.1911-1.4119-.1574-2.5551.0165-.5612-.0249-1.9013-.3302-2.6462.0044-.2932.0106-.5909.019-.8918a.3529.3529 0 0 0-.0153-.1126 1.4927 1.4927 0 0 0-.0439-.208c-.1226-.4283-.4213-.7866-.7797-.9351-.1424-.059-.4038-.1672-.7178-.0869.067-.276.1831-.5875.309-.9249l.0529-.142c.0595-.16.134-.3257.213-.5012.4265-.9476 1.0106-2.2453.3766-5.1772-.2374-1.0981-1.0304-1.6343-2.2324-1.5098-.7207.0746-1.3799.3654-1.7088.5321a5.6716 5.6716 0 0 0-.1958.1041c.0918-1.1064.4386-3.1741 1.7357-4.4823a4.0306 4.0306 0 0 1 .3033-.276.3532.3532 0 0 0 .1447-.0644c.7524-.5706 1.6945-.8506 2.802-.8325.4091.0067.8017.0339 1.1742.081 1.939.3544 3.2439 1.4468 4.0359 2.3827.8143.9623 1.2552 1.9315 1.4312 2.4543-1.3232-.1346-2.2234.1268-2.6797.779-.9926 1.4189.543 4.1729 1.2811 5.4964.1353.2426.2522.4522.2889.5413.2403.5825.5515.9713.7787 1.2552.0696.087.1372.1714.1885.245-.4008.1155-1.1208.3825-1.0552 1.717-.0123.1563-.0423.4469-.0834.8148-.0461.2077-.0702.4603-.0994.7662zm.8905-1.6211c-.0405-.8316.2691-.9185.5967-1.0105a2.8566 2.8566 0 0 0 .135-.0406 1.202 1.202 0 0 0 .1342.103c.5703.3765 1.5823.4213 3.0068.1344-.2016.1769-.5189.3994-.9533.6011-.4098.1903-1.0957.333-1.7473.3636-.7197.0336-1.0859-.0807-1.1721-.151zm.5695-9.2712c-.0059.3508-.0542.6692-.1054 1.0017-.055.3576-.112.7274-.1264 1.1762-.0142.4368.0404.8909.0932 1.3301.1066.887.216 1.8003-.2075 2.7014a3.5272 3.5272 0 0 1-.1876-.3856c-.0527-.1276-.1669-.3326-.3251-.6162-.6156-1.1041-2.0574-3.6896-1.3193-4.7446.3795-.5427 1.3408-.5661 2.1781-.463zm.2284 7.0137a12.3762 12.3762 0 0 0-.0853-.1074l-.0355-.0444c.7262-1.1995.5842-2.3862.4578-3.4385-.0519-.4318-.1009-.8396-.0885-1.2226.0129-.4061.0666-.7543.1185-1.0911.0639-.415.1288-.8443.1109-1.3505.0134-.0531.0188-.1158.0118-.1902-.0457-.4855-.5999-1.938-1.7294-3.253-.6076-.7073-1.4896-1.4972-2.6889-2.0395.5251-.1066 1.2328-.2035 2.0244-.1859 2.0515.0456 3.6746.8135 4.8242 2.2824a.908.908 0 0 1 .0667.1002c.7231 1.3556-.2762 6.2751-2.9867 10.5405zm-8.8166-6.1162c-.025.1794-.3089.4225-.6211.4225a.5821.5821 0 0 1-.0809-.0056c-.1873-.026-.3765-.144-.5059-.3156-.0458-.0605-.1203-.178-.1055-.2844.0055-.0401.0261-.0985.0925-.1488.1182-.0894.3518-.1226.6096-.0867.3163.0441.6426.1938.6113.4186zm7.9305-.4114c.0111.0792-.049.201-.1531.3102-.0683.0717-.212.1961-.4079.2232a.5456.5456 0 0 1-.075.0052c-.2935 0-.5414-.2344-.5607-.3717-.024-.1765.2641-.3106.5611-.352.297-.0414.6111.0088.6356.1851z'],
+  caddy: ['#3fc06a', 'M11.094.47c-.842 0-1.696.092-2.552.288a11.37 11.37 0 0 0-4.87 2.423 10.632 10.632 0 0 0-2.36 2.826A10.132 10.132 0 0 0 .305 8.582c-.398 1.62-.4 3.336-.043 5.048.085.405.183.809.31 1.212a11.85 11.85 0 0 0 1.662 3.729 3.273 3.273 0 0 0-.086.427 3.323 3.323 0 0 0 2.848 3.71 3.279 3.279 0 0 0 1.947-.346c1.045.51 2.17.864 3.339 1.04a11.66 11.66 0 0 0 4.285-.155 11.566 11.566 0 0 0 4.936-2.485 10.643 10.643 0 0 0 2.352-2.894 11.164 11.164 0 0 0 1.356-4.424 11.214 11.214 0 0 0-.498-4.335c.175-.077.338-.175.486-.293a.444.444 89.992 0 0 .001 0c.402-.322.693-.794.777-1.342a2.146 2.146 0 0 0-1.79-2.434 2.115 2.115 0 0 0-1.205.171c-.038-.043-.078-.086-.113-.13a11.693 11.693 0 0 0-3.476-2.93 13.348 13.348 0 0 0-1.76-.81 13.55 13.55 0 0 0-2.06-.613A12.121 12.121 0 0 0 11.093.47Zm.714.328c.345-.004.688.01 1.028.042a9.892 9.892 0 0 1 2.743.639c.984.39 1.89.958 2.707 1.632.803.662 1.502 1.45 2.091 2.328.026.039.048.08.07.12a2.12 2.12 0 0 0-.435 2.646c-.158.114-.97.692-1.634 1.183-.414.308-.733.557-.733.557l.581.68s.296-.276.665-.638c.572-.562 1.229-1.233 1.395-1.403a2.122 2.122 0 0 0 1.907.677 11.229 11.229 0 0 1-.013 4.046 11.41 11.41 0 0 1-1.475 3.897 12.343 12.343 0 0 1-2.079 2.587c-1.19 1.125-2.633 2.022-4.306 2.531a10.826 10.826 0 0 1-3.973.484 11.04 11.04 0 0 1-3.057-.652 3.304 3.304 0 0 0 1.417-2.294 3.275 3.275 0 0 0-.294-1.842c.18-.162.403-.363.656-.6 1.015-.955 2.353-2.303 2.353-2.303l-.47-.599s-1.63.972-2.801 1.728c-.307.198-.573.378-.777.517a3.273 3.273 0 0 0-1.516-.611c-1.507-.198-2.927.672-3.487 2.017a10.323 10.323 0 0 1-.695-1.078A10.92 10.92 0 0 1 .728 14.8a10.35 10.35 0 0 1-.2-1.212c-.164-1.653.103-3.258.629-4.754a12.95 12.95 0 0 1 1.087-2.288c.57-.968 1.248-1.872 2.069-2.656A11.013 11.013 0 0 1 11.808.797Zm-.147 3.257a3.838 3.838 0 0 0-3.82 3.82v2.36h-.94c-.751 0-1.377.625-1.377 1.377v3.8h1.46v-3.718h9.354v6.264H10.02v1.46h6.4c.751 0 1.377-.625 1.377-1.377v-6.43c0-.751-.626-1.377-1.377-1.377h-.94v-2.36a3.838 3.838 0 0 0-3.82-3.819zm0 1.46a2.371 2.371 0 0 1 2.36 2.36v2.36H9.3v-2.36a2.372 2.372 0 0 1 2.36-2.36zm10.141.392a1.253 1.253 0 0 1 1.296 1.434c-.049.319-.217.59-.453.78-.266.213-.61.318-.968.264a1.253 1.253 0 0 1-1.045-1.42 1.255 1.255 0 0 1 1.17-1.058zM5.384 17.425a2.02 2.02 0 0 1 1.917 1.298c.116.3.159.628.114.967a2.015 2.015 0 0 1-2.249 1.728 2.016 2.016 0 0 1-1.727-2.25 2.017 2.017 0 0 1 1.945-1.743z'],
+  gdrive: ['#4285f4', 'M12.01 1.485c-2.082 0-3.754.02-3.743.047.01.02 1.708 3.001 3.774 6.62l3.76 6.574h3.76c2.081 0 3.753-.02 3.742-.047-.005-.02-1.708-3.001-3.775-6.62l-3.76-6.574zm-4.76 1.73a789.828 789.861 0 0 0-3.63 6.319L0 15.868l1.89 3.298 1.885 3.297 3.62-6.335 3.618-6.33-1.88-3.287C8.1 4.704 7.255 3.22 7.25 3.214zm2.259 12.653-.203.348c-.114.198-.96 1.672-1.88 3.287a423.93 423.948 0 0 1-1.698 2.97c-.01.026 3.24.042 7.222.042h7.244l1.796-3.157c.992-1.734 1.85-3.23 1.906-3.323l.104-.167h-7.249z'],
+  bitwarden: ['#175ddc', 'M3.75 0A3.75 3.75 0 000 3.75v16.5A3.75 3.75 0 003.75 24h16.5A3.75 3.75 0 0024 20.25V3.75A3.75 3.75 0 0020.25 0zm1.36 2.92h13.8c.208 0 .388.076.54.228a.737.737 0 01.227.539v9.2c0 .687-.134 1.367-.401 2.042a7.618 7.618 0 01-.995 1.797 11.097 11.097 0 01-1.413 1.528c-.547.495-1.052.906-1.515 1.234-.464.327-.947.636-1.45.928-.503.291-.86.489-1.072.593-.212.104-.381.184-.51.24a.687.687 0 01-.31.071.688.688 0 01-.312-.072 13.784 13.784 0 01-.51-.24 20.61 20.61 0 01-1.071-.592 19.133 19.133 0 01-1.45-.928 16.457 16.457 0 01-1.515-1.234 11.11 11.11 0 01-1.414-1.528 7.617 7.617 0 01-.994-1.797 5.502 5.502 0 01-.401-2.042v-9.2c0-.208.076-.387.227-.54a.737.737 0 01.54-.227zm6.9 2.3v13.62c.95-.502 1.801-1.05 2.552-1.64 1.877-1.47 2.815-2.907 2.815-4.313V5.22Z'],
+};
+
 function serviceIconMarkup(svc) {
+  if (Object.hasOwn(BRANDS, svc.icon)) {
+    const [color, d] = BRANDS[svc.icon];
+    return html`<svg class="icon" viewBox="0 0 24 24" fill="${color}" aria-hidden="true"><path d="${d}"/></svg>`;
+  }
+  // A website without a logo of its own gets its first letter.
+  if (svc.icon === 'globe' && svc.url) return html`<span class="svc-letter">${[...svc.name][0]?.toUpperCase()}</span>`;
   if (svc.icon === 'lumex') return html`<img src="/lumex-icon.png" alt="">`;
   if (typeof svc.icon === 'string' && /^\/icons\/[a-z0-9][a-z0-9_-]{0,47}\.(png|svg)$/i.test(svc.icon)) {
     return html`<img src="${svc.icon}" alt="">`;
@@ -1641,6 +1779,7 @@ const state = {
   busy: {},          // "<machine>:<action>"
   confirm: null,     // "<machine>:<action>"
   timerOpen: null,   // machine id with inline timer strip open on Overview
+  modeOpen: null,    // machine id with energy mode dropdown open on Overview
   waking: {},        // machine id -> timestamp
   stopping: {},      // machine id -> timestamp
   restarting: {},    // machine id -> timestamp
@@ -1972,13 +2111,46 @@ function modeSegments(m) {
   </div>`;
 }
 
+function modeControl(m) {
+  if (!isPc(m) || !m.online) return '';
+  const target = pendingModeOf(m);
+  const locked = Boolean(target || m.modeBusy || state.stopping[m.id]);
+  const open = !locked && state.modeOpen === m.id;
+  const current = MODES.find((x) => x.id === (target || m.mode));
+  const label = current?.short || 'Mode';
+  return html`<div class="pop-wrap ${open ? 'is-open' : ''}" data-key="mode-wrap-${m.id}" data-pop="mode">
+    <button type="button" class="mode-btn ${open ? 'is-open' : ''}" data-key="mode-btn-${m.id}" data-act="toggle-mode" data-id="${m.id}" aria-haspopup="menu" aria-expanded="${open ? 'true' : 'false'}" aria-label="Energy mode: ${current?.name || label}" title="Energy mode" ${new Safe(locked ? 'disabled' : '')}>
+      ${target ? spinner() : ''}<span>${label}</span>${!target ? icon('down') : ''}
+    </button>
+    ${open && html`<div class="pop-menu" data-key="mode-menu-${m.id}" role="menu" aria-label="Energy mode for ${m.name}">
+      ${MODES.map((x) => {
+        const active = m.mode === x.id;
+        return html`<button type="button" class="pop-menu-item is-mode ${active ? 'is-active' : ''}" role="menuitemradio" aria-checked="${active ? 'true' : 'false'}" data-key="mode-opt-${x.id}" data-act="mode" data-id="${m.id}" data-arg="${x.id}">
+          <span class="pop-menu-copy"><span>${x.name}</span><span class="pop-menu-sub">${x.about}</span></span>
+          <span class="pop-menu-check ${active ? '' : 'is-empty'}">${icon('check', 'icon-sm')}</span>
+        </button>`;
+      })}
+    </div>`}
+  </div>`;
+}
+
+function storageVital(free, total) {
+  if (!isNum(free) || !isNum(total) || total <= 0) return vital('Storage', '–', null);
+  const used = Math.max(0, total - free);
+  const freeRatio = free / total;
+  const tone = freeRatio < 0.05 ? 'is-bad' : freeRatio < 0.1 ? 'is-warn' : '';
+  return vital('Storage', `${num(used, '', 0)} / ${num(total, ' GB', 0)}`, (used / total) * 100, tone);
+}
+
 function machineCard(m) {
   const confirmingPower = isPc(m) && m.online && !wakePhaseOf(m) && state.confirm === `${m.id}:power`;
   const timerOpen = isPc(m) && m.online && state.timerOpen === m.id && !confirmingPower;
-  const popOpen = confirmingPower || timerOpen;
+  const modeOpen = isPc(m) && m.online && state.modeOpen === m.id && !confirmingPower && !timerOpen;
+  const popOpen = confirmingPower || timerOpen || modeOpen;
+  const offline = !m.online && !(wakePhaseOf(m) || m.restarting || state.restarting[m.id]);
   let vitals;
   if (!m.online) {
-    vitals = (wakePhaseOf(m) || m.restarting || state.restarting[m.id]) ? '' : html`<p class="machine-empty">${m.sshReachable ? 'Offline · SSH reachable' : 'Offline'}</p>`;
+    vitals = !offline ? '' : html`<p class="machine-empty">${m.sshReachable ? 'Offline · SSH reachable' : 'Offline'}</p>`;
   } else if (isPc(m)) {
     const g = m.gpu;
     const s = m.sys;
@@ -1986,20 +2158,25 @@ function machineCard(m) {
       ${vital('CPU', s ? num(s.cpuPct, '%') : '–', s?.cpuPct ?? null)}
       ${vital('GPU', g ? `${num(g.utilPct, '%')} · ${num(g.tempC, '°C')}` : '–', g?.utilPct ?? null, g && g.tempC >= 83 ? 'is-warn' : '')}
       ${vital('RAM', s ? `${num(s.ramUsedGb, '', 1)} / ${num(s.ramTotalGb, ' GB', 1)}` : '–', s ? s.ramUsedGb / s.ramTotalGb * 100 : null)}
-      ${modeSegments(m)}`;
+      ${storageVital(s?.diskFreeGb, s?.diskTotalGb)}`;
   } else {
+    const gpuPct = isNum(m.gpuPct) ? m.gpuPct : (isNum(m.gpu?.utilPct) ? m.gpu.utilPct : null);
     vitals = html`
       ${vital('CPU', num(m.cpuPct, '%'), m.cpuPct)}
-      ${vital('RAM', `${num(m.ramUsedGb, '', 1)} / ${num(m.ramTotalGb, ' GB', 1)}`, m.ramUsedGb / m.ramTotalGb * 100, pressureTone(m.memoryPressure))}`;
+      ${vital('GPU', num(gpuPct, '%'), gpuPct)}
+      ${vital('RAM', `${num(m.ramUsedGb, '', 1)} / ${num(m.ramTotalGb, ' GB', 1)}`, m.ramUsedGb / m.ramTotalGb * 100, pressureTone(m.memoryPressure))}
+      ${storageVital(m.diskFreeGb, m.diskTotalGb)}`;
   }
   return html`<article class="machine ${popOpen ? 'is-pop-open' : ''}" data-key="m-${m.id}">
     <div class="machine-top">
       <div class="machine-title">
         <span class="dot ${m.online ? '' : 'is-off'}"></span>
         <h2><a href="#/${encodeURIComponent(m.id)}">${machineLabel(m)}</a></h2>
+        ${offline && html`<span class="machine-state">Offline</span>`}
       </div>
       <div class="machine-top-right">
-        ${m.online && m.sshReachable && html`<span class="machine-tag" title="SSH reachable">SSH</span>`}
+        ${isPc(m) && modeControl(m)}
+        ${m.online && m.sshReachable && !(isPc(m) && timerActive(m)) && html`<span class="machine-tag" title="SSH reachable">SSH</span>`}
         ${!isPc(m) && m.keepAwake && html`<span class="machine-tag">Awake</span>`}
         ${terminalButton(m)}
         ${isPc(m) && timerControl(m)}
@@ -2058,18 +2235,19 @@ function fleetServiceRow(svc, { here = false } = {}) {
 }
 
 function overview() {
-  const warnings = machines().flatMap(notices);
+  const list = machines();
+  const warnings = list.flatMap(notices);
   const svcs = state.data.fleetServices || [];
   return html`
     <header class="hero" data-key="hero">
       <div class="hero-bar">
-        <h1>${state.data.hubName || 'Home Fleet'}</h1>
+        <h1>${state.data.hubName || 'Fleet'}</h1>
         ${mobileRefreshButton()}
       </div>
       ${connectionNotice()}
       ${warnings.length > 0 && html`<ul class="notices">${warnings.map((n) => html`<li class="notice ${n.bad ? 'is-bad' : ''}">${icon('alert', 'icon-sm')}<span>${n.text}</span></li>`)}</ul>`}
     </header>
-    <section class="machines" data-key="machines" aria-label="Machines">${machines().map(machineCard)}</section>
+    <section class="machines is-compact ${list.length === 4 ? 'is-even' : ''}" data-key="machines" aria-label="Machines">${list.map(machineCard)}</section>
     ${svcs.length > 0 && html`<div class="overview-section">${group('fleet-services', 'Services', svcs.map((svc) => fleetServiceRow(svc)))}</div>`}
     ${accountsSection()}`;
 }
@@ -2171,7 +2349,7 @@ function accountsSection() {
     total && `About ${total} per month.`,
     accounts.length > 0 && !reminderDevices && 'To get renewal reminders, turn on notifications in Drop on your phone.',
   ].filter(Boolean).join(' ');
-  const action = html`<div class="group-actions">${button('account-import', '', 'Import', { cls: 'btn-ghost' })}${button('account-new', '', 'Add', { cls: 'btn-ghost' })}</div>`;
+  const action = html`<div class="group-actions"><a class="btn btn-ghost" data-key="bitwarden" href="bitwarden://" title="Open the Bitwarden app">${serviceIconMarkup({ icon: 'bitwarden' })}Bitwarden</a>${button('account-import', '', 'Import', { cls: 'btn-ghost' })}${button('account-new', '', 'Add', { cls: 'btn-ghost' })}</div>`;
   return html`<div class="overview-section" data-key="accounts">${group('accounts-group', 'Accounts', body, { action, note })}</div>`;
 }
 
@@ -2264,7 +2442,7 @@ function listPage(title, body) {
 function machinesPage() {
   const list = machines();
   return listPage('Machines', list.length > 0
-    ? html`<section class="machines" data-key="machines" aria-label="Machines">${list.map(machineCard)}</section>`
+    ? html`<section class="machines ${list.length === 4 ? 'is-even' : ''}" data-key="machines" aria-label="Machines">${list.map(machineCard)}</section>`
     : html`<p class="dim" data-key="empty">No machines.</p>`);
 }
 
@@ -3051,55 +3229,45 @@ function serviceLogoLarge(svc) {
   return html`<span class="svc-icon is-lg">${serviceIconMarkup(svc)}</span>`;
 }
 
+const toneClass = (tone) => tone === 'warn' ? 'is-warn' : tone === 'bad' ? 'is-bad' : '';
+
 function renderServiceRow(row, svc, m, idx) {
   const key = `srow-${svc.id}-${idx}`;
-  if (row.kind === 'status') {
-    const dotCls = row.tone === 'warn' ? 'is-warn' : row.tone === 'bad' ? 'is-bad' : (row.tone === 'off' || row.ok === false || row.ok === null) ? 'is-off' : '';
-    const valCls = row.tone === 'bad' ? 'is-bad' : row.tone === 'warn' ? 'is-warn' : (row.tone === 'off' || row.ok === false || row.ok === null) ? 'dim' : '';
-    return html`<div class="row ${row.sub ? 'is-tall' : ''}" data-key="${key}">
-      <span class="row-main">${row.label}${row.sub && html`<span class="row-sub">${row.sub}</span>`}</span>
-      <span class="row-value ${valCls}"><span class="dot ${dotCls}"></span>${row.value}</span>
+  if (row.kind !== 'action') {
+    const off = row.kind === 'status' && !toneClass(row.tone) && (row.tone === 'off' || !row.ok);
+    const mono = row.kind === 'time' || (row.kind === 'kv' && row.mono !== false);
+    const dim = off || row.kind === 'time' || row.tone === 'dim';
+    const href = webUrl(row.url);
+    return html`<div class="row ${row.sub || row.icon ? 'is-tall' : ''} ${href ? 'svc-row' : ''}" data-key="${key}">
+      ${row.icon && html`<span class="svc-icon" aria-hidden="true">${serviceIconMarkup({ icon: row.icon })}</span>`}
+      <span class="row-main">${href ? html`<a class="svc-name-link" href="${href}" target="_blank" rel="noopener">${row.label}</a>` : row.label}${row.sub && html`<span class="row-sub">${row.sub}</span>`}</span>
+      <span class="row-value ${mono ? 'mono' : ''} ${dim ? 'dim' : ''} ${toneClass(row.tone)}">${row.kind === 'status' && html`<span class="dot ${off ? 'is-off' : toneClass(row.tone)}"></span>`}${row.kind === 'time' ? ago(row.at) : row.value}</span>
     </div>`;
   }
-  if (row.kind === 'kv') {
-    const cls = [row.mono !== false ? 'mono' : '', 'row-value', row.tone === 'dim' ? 'dim' : row.tone === 'warn' ? 'is-warn' : row.tone === 'bad' ? 'is-bad' : ''].filter(Boolean).join(' ');
-    return html`<div class="row ${row.sub ? 'is-tall' : ''}" data-key="${key}">
-      <span class="row-main">${row.label}${row.sub && html`<span class="row-sub">${row.sub}</span>`}</span>
-      <span class="${cls}">${row.value}</span>
-    </div>`;
-  }
-  if (row.kind === 'time') {
-    return html`<div class="row ${row.sub ? 'is-tall' : ''}" data-key="${key}">
-      <span class="row-main">${row.label}${row.sub && html`<span class="row-sub">${row.sub}</span>`}</span>
-      <span class="mono row-value dim" title="${row.at}">${ago(row.at)}</span>
-    </div>`;
-  }
-  if (row.kind === 'action') {
-    let btn = '';
-    if (row.copyText) {
-      btn = html`<button type="button" class="btn" data-key="${key}-copy" data-act="copy-text" data-arg="${row.copyText}">${row.buttonLabel}</button>`;
-    } else if (row.url) {
-      const safe = webUrl(row.url);
-      if (safe) btn = html`<a class="btn ${row.tone === 'primary' ? 'btn-primary' : ''}" data-key="${key}-url" href="${safe}" target="_blank" rel="noopener">${row.buttonLabel}</a>`;
-    } else if (row.action && m) {
-      const confirmKey = `${m.id}:${row.action}`;
-      const isConfirming = row.confirm && state.confirm === confirmKey;
-      const toneCls = row.tone === 'primary' ? 'btn-primary' : row.tone === 'danger' ? 'btn-danger' : '';
-      if (isConfirming) {
-        btn = html`<div class="confirm-inline" data-key="${key}-cfm" data-confirm-scope>
-          ${button('cancel', m.id, 'Cancel', { cls: 'btn-ghost' })}
-          ${serviceActionButton(m, svc, { action: row.action, label: row.buttonLabel, confirm: false }, { cls: 'btn-danger', askConfirm: false })}
-        </div>`;
-      } else {
-        btn = serviceActionButton(m, svc, { action: row.action, label: row.buttonLabel, confirm: Boolean(row.confirm) }, { cls: toneCls, askConfirm: Boolean(row.confirm) });
-      }
+
+  let btn = '';
+  if (row.copyText) {
+    btn = html`<button type="button" class="btn" data-key="${key}-copy" data-act="copy-text" data-arg="${row.copyText}">${row.buttonLabel}</button>`;
+  } else if (row.url) {
+    const safe = webUrl(row.url);
+    if (safe) btn = html`<a class="btn ${row.tone === 'primary' ? 'btn-primary' : ''}" data-key="${key}-url" href="${safe}" target="_blank" rel="noopener">${row.buttonLabel}</a>`;
+  } else if (row.action && m) {
+    const confirmKey = `${m.id}:${row.action}`;
+    const isConfirming = row.confirm && state.confirm === confirmKey;
+    const toneCls = row.tone === 'primary' ? 'btn-primary' : row.tone === 'danger' ? 'btn-danger' : '';
+    if (isConfirming) {
+      btn = html`<div class="confirm-inline" data-key="${key}-cfm" data-confirm-scope>
+        ${button('cancel', m.id, 'Cancel', { cls: 'btn-ghost' })}
+        ${serviceActionButton(m, svc, { action: row.action, label: row.buttonLabel, confirm: false }, { cls: 'btn-danger', askConfirm: false })}
+      </div>`;
+    } else {
+      btn = serviceActionButton(m, svc, { action: row.action, label: row.buttonLabel, confirm: Boolean(row.confirm) }, { cls: toneCls, askConfirm: Boolean(row.confirm) });
     }
-    return html`<div class="row is-tall" data-key="${key}">
-      <span class="row-main">${row.label}${row.sub && html`<span class="row-sub mono">${row.sub}</span>`}</span>
-      ${btn && html`<div class="svc-actions">${btn}</div>`}
-    </div>`;
   }
-  return '';
+  return html`<div class="row is-tall" data-key="${key}">
+    <span class="row-main">${row.label}${row.sub && html`<span class="row-sub mono">${row.sub}</span>`}</span>
+    ${btn && html`<div class="svc-actions">${btn}</div>`}
+  </div>`;
 }
 
 function renderServiceSection(sec, svc, m) {
@@ -3150,41 +3318,47 @@ function servicePage(svc) {
     headControls = html`<a class="btn btn-primary" data-key="svc-open" href="${url}" target="_blank" rel="noopener">Open</a>`;
   }
 
-  const allSections = Array.isArray(svc.sections) ? [...svc.sections] : [];
-  if (url && !allSections.some((s) => s.id === 'svc-access')) {
-    allSections.push({
-      id: 'svc-access',
-      title: 'Access',
-      column: 2,
-      rows: [{ kind: 'action', label: 'Web address', sub: hostDisplay, buttonLabel: 'Copy link', copyText: url }],
-    });
-  }
-
-  const col1 = allSections.filter((s) => s.column !== 2);
-  const col2 = allSections.filter((s) => s.column === 2);
+  const sections = Array.isArray(svc.sections) ? svc.sections : [];
+  const facts = svc.facts || [];
+  const alert = !transition && svc.alert;
+  const statusDot = alert ? toneClass(alert.tone) : dotClass;
+  const external = (link, key) => link && webUrl(link.url) && html`<a class="btn" data-key="${key}" href="${webUrl(link.url)}" target="_blank" rel="noopener">${link.label}</a>`;
 
   return html`
-    <header class="head" data-key="head-svc-${svc.id}">
+    <header class="head svc-head" data-key="head-svc-${svc.id}">
       ${backButton('#/services')}
       <div class="head-bar">
-        <div class="head-title">${serviceLogoLarge(svc)}<h1>${svc.name}</h1></div>
+        <div class="head-title">
+          ${serviceLogoLarge(svc)}
+          <div class="svc-title">
+            <h1>${svc.name}</h1>
+            <ul class="facts">
+              ${facts.length === 0 && html`<li><span class="dot ${statusDot}"></span>${statusLabel}</li>`}
+              <li>${m ? html`<a class="fact-link" href="#/${encodeURIComponent(m.id)}">${machineLabel(m)}</a>` : svc.machineName}</li>
+              ${url && html`<li><button type="button" class="fact-link" data-key="svc-copy" data-act="copy-text" data-arg="${url}" title="Copy address" aria-label="Copy address ${hostDisplay}">${hostDisplay}</button></li>`}
+              ${svc.description && html`<li>${svc.description}</li>`}
+            </ul>
+          </div>
+        </div>
         <div class="head-actions">
+          ${external(svc.link, 'svc-link')}
           ${headControls}
           ${mobileRefreshButton()}
         </div>
       </div>
-      <ul class="facts mono">
-        <li><span class="dot ${dotClass}"></span>${statusLabel}</li>
-        ${m && html`<li><a class="fact-link" href="#/${encodeURIComponent(m.id)}">${machineLabel(m)}</a></li>`}
-        ${hostDisplay && html`<li>${hostDisplay}</li>`}
-        ${svc.description && html`<li>${svc.description}</li>`}
-      </ul>
       ${connectionNotice()}
     </header>
-    ${(col1.length > 0 || col2.length > 0) && html`<div class="columns" data-key="cols-svc-${svc.id}">
-      ${col1.length > 0 && html`<div class="column">${col1.map((s) => renderServiceSection(s, svc, m))}</div>`}
-      ${col2.length > 0 && html`<div class="column">${col2.map((s) => renderServiceSection(s, svc, m))}</div>`}
-    </div>`}`;
+    <div class="svc-body" data-key="body-svc-${svc.id}">
+      ${alert && html`<div class="svc-alert ${toneClass(alert.tone)}" data-key="svc-alert" role="status">
+        <div><strong>${alert.title}</strong>${alert.text && html`<p>${alert.text}</p>`}</div>
+        ${external(alert.link, 'svc-alert-link')}
+      </div>`}
+      ${facts.length > 0 && html`<dl class="card svc-facts" data-key="svc-facts">
+        <div><dt>Status</dt><dd class="${alert ? toneClass(alert.tone) : ''}"><span class="dot ${statusDot}"></span>${(alert && alert.status) || statusLabel}</dd></div>
+        ${facts.map((f) => html`<div><dt>${f.label}</dt><dd class="${toneClass(f.tone)}">${f.at ? ago(f.at) : f.value}</dd></div>`)}
+      </dl>`}
+      ${sections.map((s) => renderServiceSection(s, svc, m))}
+    </div>`;
 }
 
 /* ==================== Shell rendering ==================== */
@@ -3367,6 +3541,9 @@ function syncNavPill() {
     { duration: 180, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', pseudoElement: '::before' });
 }
 
+const inFleetApp = document.documentElement.classList.contains('fleet-app');
+const appBrand = html`<svg viewBox="86 122 332 268" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="292" y="136" width="112" height="240" rx="16"/><path d="M330 184h36M244 214H148a16 16 0 0 0-16 16v98h112M100 376h144"/><circle cx="348" cy="322" r="18" fill="#34d399" stroke="none"/></svg><span>Fleet</span>`;
+
 const glassLayoutQuery = matchMedia('(min-width: 640.02px)');
 let lastGlassLayout = '';
 let lastGlassHref = null;
@@ -3390,7 +3567,7 @@ function syncNativeGlass() {
 
 // `tab` is the section the route belongs to, so a machine page keeps the Machines tab lit.
 function renderNav(current, tab, currentSvc) {
-  const hubName = state.data?.hubName || 'Home Fleet';
+  const hubName = state.data?.hubName || 'Fleet';
   const list = machines();
   const svcs = fleetServices();
   const tabHref = tab === 'overview' ? '#/' : `#/${tab}`;
@@ -3432,7 +3609,7 @@ function renderNav(current, tab, currentSvc) {
         : html`<span class="nav-dot is-off" aria-hidden="true"></span><span class="nav-foot-label">Connecting…</span>`;
 
     patch($nav, html`
-      <div class="nav-brand" data-key="nav-brand">${hubName}</div>
+      <div class="nav-brand" data-key="nav-brand">${inFleetApp ? appBrand : hubName}</div>
       ${navItem('#/', 'home', 'Overview')}
       ${navItem('#/drop', 'inbox', 'Drop', dropCount > 0 && String(dropCount))}
       ${navItem('#/machines', 'mac', 'Machines', '', 'nav-tab')}
@@ -3519,11 +3696,11 @@ function render() {
     lastRouteKey = routeKey;
   }
 
-  const nextTitle = isDrop ? 'Drop · Home Fleet'
-    : currentSvc ? `${currentSvc.name} · Home Fleet`
-    : current ? `${machineLabel(current)} · Home Fleet`
-    : listTab ? `${listTab === 'machines' ? 'Machines' : 'Services'} · Home Fleet`
-    : 'Home Fleet';
+  const nextTitle = isDrop ? 'Drop · Fleet'
+    : currentSvc ? `${currentSvc.name} · Fleet`
+    : current ? `${machineLabel(current)} · Fleet`
+    : listTab ? `${listTab === 'machines' ? 'Machines' : 'Services'} · Fleet`
+    : 'Fleet';
   if (document.title !== nextTitle) document.title = nextTitle;
   if (isDrop) syncDropSelect();
   renderLightbox();
@@ -3681,7 +3858,8 @@ const actions = {
     });
   },
   mode: (id, mode) => {
-    if (machineById(id).mode === mode) return;
+    state.modeOpen = null;
+    if (machineById(id).mode === mode) { render(); return; }
     const label = MODES.find((x) => x.id === mode)?.name || mode;
     return run(id, 'mode', { mode }, {
       key: `mode-${mode}`,
@@ -3690,6 +3868,12 @@ const actions = {
       onDone: () => toast(`${label} active.`),
       onError: () => { delete state.modeTarget[id]; },
     });
+  },
+  'toggle-mode': (id) => {
+    state.confirm = null;
+    state.timerOpen = null;
+    state.modeOpen = state.modeOpen === id ? null : id;
+    render();
   },
   'lumex-start': (id) => run(id, 'lumex-start', {}, {
     timeoutMs: 35_000,
@@ -3727,6 +3911,7 @@ const actions = {
   },
   'toggle-timer': (id) => {
     state.confirm = null;
+    state.modeOpen = null;
     state.timerOpen = state.timerOpen === id ? null : id;
     render();
   },
@@ -3734,7 +3919,7 @@ const actions = {
     const enabled = !machineById(id).keepAwake;
     return run(id, 'keep-awake', { enabled }, { onDone: () => toast(enabled ? 'Keep awake on.' : 'Keep awake off.') });
   },
-  'ask-svc': (id, actionName) => { state.timerOpen = null; state.confirm = `${id}:${actionName}`; render(); },
+  'ask-svc': (id, actionName) => { state.timerOpen = null; state.modeOpen = null; state.confirm = `${id}:${actionName}`; render(); },
   'svc-act': (id, actionName, svcId) => {
     const kind = actionName.includes('wake') ? 'waking'
       : actionName.includes('stop') ? 'closing'
@@ -3751,10 +3936,10 @@ const actions = {
       onError: () => { if (svcId) delete state.servicePending[svcId]; },
     });
   },
-  'ask-lumex-stop': (id) => { state.timerOpen = null; state.confirm = `${id}:lumex-stop`; render(); },
-  'ask-power': (id) => { state.timerOpen = null; state.confirm = state.confirm === `${id}:power` ? null : `${id}:power`; render(); },
+  'ask-lumex-stop': (id) => { state.timerOpen = null; state.modeOpen = null; state.confirm = `${id}:lumex-stop`; render(); },
+  'ask-power': (id) => { state.timerOpen = null; state.modeOpen = null; state.confirm = state.confirm === `${id}:power` ? null : `${id}:power`; render(); },
   'copy-text': (_id, text) => { if (text) void copyText(text); },
-  cancel: () => { state.confirm = null; state.timerOpen = null; render(); },
+  cancel: () => { state.confirm = null; state.timerOpen = null; state.modeOpen = null; render(); },
 
   'apps-edit': (id) => {
     state.appEdit = { id, query: '', all: null, error: null };
@@ -4965,7 +5150,7 @@ const $toast = document.getElementById('toast');
 
 function onRouteChange() {
   clearAllRevealedSecrets();
-  Object.assign(state, { confirm: null, timerOpen: null, appEdit: null, accountEdit: null, dropDrag: false, dropPreviewId: null, dropPreviewZoom: false, dropPreviewStatus: 'idle', dropMenuId: null, dropDeviceOpen: false });
+  Object.assign(state, { confirm: null, timerOpen: null, modeOpen: null, appEdit: null, accountEdit: null, dropDrag: false, dropPreviewId: null, dropPreviewZoom: false, dropPreviewStatus: 'idle', dropMenuId: null, dropDeviceOpen: false });
   if (routeId() === 'drop') clearAppBadgeSafe();
   render();
 }
@@ -4993,12 +5178,20 @@ document.addEventListener('click', (e) => {
       navigateToHash(navBtn.dataset.href, { replace: true });
       return;
     }
+    // The iPhone home screen app shows web links in its own browser sheet. This prefix opens Safari instead.
+    const webLink = e.target.closest('a[target="_blank"]');
+    if (webLink && /^https?:$/.test(webLink.protocol) && webLink.origin !== location.origin && isIOSDevice() && isStandalonePWA()) {
+      e.preventDefault();
+      location.href = `x-safari-${webLink.href}`;
+      return;
+    }
     const link = e.target.closest('a[href^="#/"]');
     if (link) {
       e.preventDefault();
-      if ((state.confirm || state.timerOpen) && link.closest('.machine')) {
+      if ((state.confirm || state.timerOpen || state.modeOpen) && link.closest('.machine')) {
         state.confirm = null;
         state.timerOpen = null;
+        state.modeOpen = null;
         render();
         return;
       }
@@ -5025,6 +5218,10 @@ document.addEventListener('click', (e) => {
   }
   if (state.timerOpen && act !== 'toggle-timer' && !e.target.closest('[data-pop="timer"]')) {
     state.timerOpen = null;
+    dirty = true;
+  }
+  if (state.modeOpen && act !== 'toggle-mode' && !e.target.closest('[data-pop="mode"]')) {
+    state.modeOpen = null;
     dirty = true;
   }
   if (state.confirm && !e.target.closest('[data-pop="power"]') && !e.target.closest('[data-confirm-scope]') && !(act && act.startsWith('ask-'))) {
@@ -5151,7 +5348,7 @@ document.addEventListener('keydown', (e) => {
     clearStagedDrop();
     return;
   }
-  if (e.key === 'Escape' && (state.confirm || state.timerOpen)) actions.cancel();
+  if (e.key === 'Escape' && (state.confirm || state.timerOpen || state.modeOpen)) actions.cancel();
   else if (e.key === 'Escape' && state.appEdit) actions['apps-done']();
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && routeId() === 'drop' && state.dropStaged.length > 0 && !state.dropUpload) {
     e.preventDefault();
@@ -5240,6 +5437,46 @@ function setupSwipeBack() {
   $pane.addEventListener('touchcancel', release, { passive: true });
 }
 setupSwipeBack();
+
+/* Browsers have their own pull to refresh, but an iOS home-screen app doesn't. There, window.scrollY
+   goes negative while the page is pulled past its top, so the native bounce drives the gesture. */
+function setupPullToRefresh() {
+  if (!isIOSDevice() || !isStandalonePWA()) return;
+  const READY_PX = 80;
+  const $pull = document.getElementById('pull');
+  $pull.innerHTML = icon('refresh', 'icon-sm').s;
+  let touching = false;
+  let busy = false;
+  const pulled = () => document.body.classList.contains('lightbox-open') ? 0 : Math.max(0, -window.scrollY);
+  const show = () => {
+    if (busy) return;
+    const px = pulled();
+    $pull.style.opacity = String(Math.min(1, Math.max(0, (px - 25) / (READY_PX - 25))));
+    $pull.style.transform = `rotate(${Math.min(px / READY_PX, 1) * 270}deg)`;
+    $pull.classList.toggle('is-ready', touching && px >= READY_PX);
+  };
+  const refresh = async () => {
+    busy = true;
+    $pull.classList.add('is-reloading');
+    // A reload would drop an upload, staged files or unsent text, so then only fetch new data.
+    const unsent = state.dropUpload || state.dropStaged.length > 0
+      || [...document.querySelectorAll('textarea')].some((el) => el.value.trim());
+    if (!unsent) { actions.reload(); return; }
+    await Promise.allSettled([poll({ fresh: true }), fetchDrop()]);
+    busy = false;
+    $pull.classList.remove('is-reloading');
+    show();
+  };
+  window.addEventListener('scroll', show, { passive: true });
+  document.addEventListener('touchstart', () => { touching = true; }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    if (e.touches.length > 0) return;
+    touching = false;
+    if (!busy && pulled() >= READY_PX) void refresh();
+  }, { passive: true });
+  document.addEventListener('touchcancel', () => { touching = false; }, { passive: true });
+}
+setupPullToRefresh();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearTimeout(pollTimer);

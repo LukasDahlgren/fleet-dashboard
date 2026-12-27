@@ -46,7 +46,7 @@ enum SelfTest {
         check("starts as Connecting", store.connectionBadge == "Connecting…")
         let fleet = try Fixture.load("fleet-online")
         store.apply(.success(fleet))
-        check("online: clean title", store.title == "Home Fleet" && store.connectionBadge == nil)
+        check("online: clean title", store.title == "Fleet" && store.connectionBadge == nil)
         let mac = fleet.machines[0], pc = fleet.machines[1]
         check("online: Mac metrics", mac.cpuText == "39%" && mac.ramText == "10.8/16 GB" && mac.keepAwake == false)
         check("online: PC metrics", pc.cpuText == "1%" && pc.gpuText == "0%" && pc.ramText == "9.6/31.9 GB")
@@ -75,7 +75,7 @@ enum SelfTest {
         let store = FleetStore(defaults: nil)
         let fleet = try Fixture.load("fleet-pc-offline")
         store.apply(.success(fleet))
-        check("offline: clean title", store.title == "Home Fleet" && store.connectionBadge == nil)
+        check("offline: clean title", store.title == "Fleet" && store.connectionBadge == nil)
         let pc = fleet.machines[1]
         check("offline: PC state", !pc.isOnline && pc.energyMode == nil)
         var agentDown = pc
@@ -580,6 +580,11 @@ enum SelfTest {
         check("link: other Rex links and frames cancelled",
               MainWindowPolicy.classify(url: URL(string: "rex://pair?a=x")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .cancel
                   && MainWindowPolicy.classify(url: URL(string: rex)!, hubURL: hub, isMainFrame: false, targetFrameIsNil: false) == .cancel)
+        check("link: bare Bitwarden link opens the app",
+              MainWindowPolicy.classify(url: URL(string: "bitwarden://")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .openExternal)
+        check("link: other Bitwarden links and frames cancelled",
+              MainWindowPolicy.classify(url: URL(string: "bitwarden://sso-callback?code=x")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .cancel
+                  && MainWindowPolicy.classify(url: URL(string: "bitwarden://")!, hubURL: hub, isMainFrame: false, targetFrameIsNil: false) == .cancel)
         check("link: file:// cancelled",
               MainWindowPolicy.classify(url: URL(string: "file:///etc/passwd")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .cancel)
 

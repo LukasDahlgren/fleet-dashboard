@@ -15,7 +15,7 @@ self.addEventListener('push', (event) => {
       data = { body: event.data.text() };
     }
   }
-  const title = data.title || 'Home Fleet';
+  const title = data.title || 'Fleet';
   const body = data.body || 'New item in Drop.';
   const url = data.url || '/#/drop';
   const itemId = data.itemId || 'fleet-drop';

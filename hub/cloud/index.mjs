@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { sanitizeServiceOutput } from '../services/schema.mjs';
+import { sanitizeServiceOutput, validateIcon } from '../services/schema.mjs';
 import railway from './railway.mjs';
 import cloudflare from './cloudflare.mjs';
+import gdrive from './gdrive.mjs';
 
-const PROVIDERS = { railway, cloudflare };
+const PROVIDERS = { railway, cloudflare, gdrive };
 const REFRESH_MS = 60_000;
 const STALE_MS = 5 * 60_000;
 const API_TIMEOUT_MS = 10_000;
@@ -20,8 +21,10 @@ export function validateCloudConfig(raw) {
   if (raw === undefined || raw === null) return null;
   const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   if (!isObject(raw)) throw new Error('config.cloud must be an object.');
-  const { hidden = [], ...providers } = raw;
+  const { hidden = [], icons = {}, ...providers } = raw;
   if (!Array.isArray(hidden) || hidden.some((id) => typeof id !== 'string')) throw new Error('config.cloud.hidden must be a list of service ids.');
+  if (!isObject(icons)) throw new Error('config.cloud.icons must be an object of service ids and icons.');
+  Object.values(icons).forEach(validateIcon);
   for (const [id, options] of Object.entries(providers)) {
     if (!Object.hasOwn(PROVIDERS, id)) throw new Error(`Unknown cloud provider "${id}". Use ${Object.keys(PROVIDERS).join(' or ')}.`);
     if (!isObject(options)) throw new Error(`config.cloud.${id} must be an object.`);
@@ -32,7 +35,8 @@ export function validateCloudConfig(raw) {
       throw new Error(`config.cloud.cloudflare.workers.${script} needs a repo like "owner/name" and a workflow like "deploy.yml".`);
     }
   }
-  return { hidden, providers };
+  if (providers.gdrive && !/^\w[\w .-]*$/.test(providers.gdrive.remote ?? '')) throw new Error('config.cloud.gdrive.remote must be the name of an rclone remote, like "gdrive".');
+  return { hidden, icons, providers };
 }
 
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'app';
@@ -85,6 +89,18 @@ async function githubRun({ repo, workflow }) {
   }
 }
 
+async function rcloneAbout(remote) {
+  try {
+    return JSON.parse(await exec('rclone', ['about', `${remote}:`, '--json']));
+  } catch (err) {
+    if (err.code === 'ENOENT') throw new Error('rclone is not installed');
+    if (err.killed) throw new Error('Not answering');
+    if (/didn't find section/.test(err.message)) throw new Error(`No rclone remote named ${remote}`);
+    if (/invalid_grant|token expired|empty token/i.test(err.message)) throw new Error('rclone needs a new login');
+    throw new Error('rclone could not read it');
+  }
+}
+
 /** Any answer from the app itself counts, including a login page or a 404. */
 export async function checkSite(url, fetchImpl = fetch) {
   const started = performance.now();
@@ -108,7 +124,23 @@ const size = (mb) => (mb < 1000 ? `${Math.round(mb)} MB` : `${Number((mb / 1000)
 const diskText = (disk) => disk && `${size(disk.usedMB)} of ${size(disk.totalMB)} used`;
 const isFull = (disk) => Boolean(disk) && disk.usedMB / disk.totalMB >= 0.9;
 
-export function cloudService(app, provider, { stale = false } = {}) {
+function cloudAlert(app, provider, { stale, up, partDown }) {
+  const { state, site, deploy } = app;
+  const link = app.dashboardUrl && { label: `View on ${provider.name}`, url: app.dashboardUrl };
+  if (stale) return { tone: 'warn', title: 'Status unknown', text: `Fleet can't read ${provider.name} right now, so this may be out of date.`, link };
+  if (state === 'crashed') return { title: 'The app crashed', link };
+  if (up && site?.ok === false) return { title: 'The website is not responding', text: site.text, link };
+  if (partDown) return { title: `${partDown.name} crashed`, text: `${app.name} may not work without it.`, link };
+  if (deploy?.result !== 'failed') return null;
+  return {
+    title: 'The last deploy failed',
+    status: 'Deploy failed',
+    text: !up ? 'Nothing is running.' : site?.ok ? `The previous version is still running and answers in ${site.text}.` : 'The previous version is still running.',
+    link: deploy.url?.includes('/actions/') ? { label: 'View on GitHub', url: deploy.url } : link,
+  };
+}
+
+export function cloudService(app, provider, { stale = false, icon } = {}) {
   const { state, site, deploy, parts, disk, buckets = [] } = app;
   const up = state === 'running' || state === 'sleeping';
   const deployFailed = deploy?.result === 'failed';
@@ -119,11 +151,12 @@ export function cloudService(app, provider, { stale = false } = {}) {
     : partDown ? `${partDown.name} crashed`
     : deployFailed ? (up ? `${STATE_TEXT[state]} · Deploy failed` : 'Deploy failed')
     : STATE_TEXT[state];
-  const link = (label, url) => url && { kind: 'action', label, buttonLabel: 'Open', url };
+  const disks = [disk, ...parts.map((p) => p.disk)].filter(Boolean);
+  const storage = [...disks, ...buckets];
   return sanitizeServiceOutput({
     id: app.id,
     name: app.name,
-    icon: app.url ? 'globe' : 'server',
+    icon: icon || (app.url ? 'globe' : 'server'),
     machineId: 'cloud',
     machineName: provider.name,
     running: !stale && up && site?.ok !== false,
@@ -131,46 +164,34 @@ export function cloudService(app, provider, { stale = false } = {}) {
     degraded: stale || state === 'crashed' || state === 'starting' || site?.ok === false || Boolean(partDown) || (up && deployFailed),
     statusText,
     url: app.url,
+    link: { label: provider.name, url: app.dashboardUrl },
+    alert: cloudAlert(app, provider, { stale, up, partDown }),
+    facts: [
+      site && { label: 'Response', value: site.text, ...(!site.ok && { tone: 'bad' }) },
+      deploy && { label: 'Last deploy', at: deploy.at },
+      storage.length > 0 && { label: 'Storage', value: size(storage.reduce((sum, s) => sum + s.usedMB, 0)), ...(disks.some(isFull) && { tone: 'warn' }) },
+    ].filter(Boolean),
     sections: [
       {
-        id: 'cloud-deploy',
-        title: 'Latest deploy',
-        column: 1,
-        rows: deploy ? [
-          { kind: 'status', label: 'Result', ...DEPLOY_ROW[deploy.result] },
-          { kind: 'time', label: 'Deployed', at: deploy.at },
-          deploy.commit && { kind: 'kv', label: 'Commit', value: deploy.commit.slice(0, 7), sub: deploy.message },
-        ].filter(Boolean) : [],
-        emptyNote: 'Nothing is deployed.',
-      },
-      {
-        id: 'cloud-status',
-        title: 'Status',
-        column: 1,
+        id: 'cloud-parts',
+        title: 'Runs on',
         rows: [
-          { kind: 'status', label: 'App', ok: up, value: STATE_TEXT[state], ...(state === 'crashed' && { tone: 'bad' }) },
-          site && { kind: 'status', label: 'Website', ok: site.ok, value: site.text, ...(!site.ok && { tone: 'bad' }) },
-        ].filter(Boolean),
-      },
-      {
-        id: 'cloud-attached',
-        title: 'Attached',
-        column: 1,
-        rows: [
+          { kind: 'status', label: provider.name, icon: provider.id, sub: 'Hosts the app', ok: up, value: STATE_TEXT[state], ...(state === 'crashed' && { tone: 'bad' }) },
+          deploy && (deploy.commit || deploy.message) && {
+            label: deploy.url?.includes('/actions/') ? 'GitHub Actions' : deploy.url ? 'GitHub' : 'Latest deploy',
+            icon: deploy.url ? 'github' : provider.id,
+            sub: deploy.message,
+            url: deploy.url,
+            ...(deploy.result === 'ok' && deploy.commit ? { kind: 'kv', value: deploy.commit.slice(0, 7) } : { kind: 'status', ...DEPLOY_ROW[deploy.result] }),
+          },
           ...parts.map((p) => ({
-            kind: 'status', label: p.name, ok: p.state === 'running', value: STATE_TEXT[p.state],
+            kind: 'status', label: p.name, icon: p.icon, ok: p.state === 'running', value: STATE_TEXT[p.state],
             sub: [p.version && `Version ${p.version}`, diskText(p.disk)].filter(Boolean).join(' · '),
             ...(p.state === 'crashed' ? { tone: 'bad' } : p.state === 'running' && isFull(p.disk) && { tone: 'warn', value: 'Almost full' }),
           })),
-          disk && { kind: 'kv', label: 'Disk', value: diskText(disk), mono: false, ...(isFull(disk) && { tone: 'warn' }) },
-          ...buckets.map((b) => ({ kind: 'kv', label: b.name, sub: `Bucket · ${b.files.toLocaleString('en')} files`, value: size(b.usedMB), mono: false })),
+          disk && { kind: 'kv', label: 'Disk', icon: 'disk', sub: `${size(disk.totalMB)} in total`, value: size(disk.usedMB), mono: false, ...(isFull(disk) && { tone: 'warn' }) },
+          ...buckets.map((b) => ({ kind: 'kv', label: b.name, icon: 'bucket', sub: `Bucket · ${b.files.toLocaleString('en')} files`, value: size(b.usedMB), mono: false })),
         ].filter(Boolean),
-      },
-      {
-        id: 'cloud-links',
-        title: 'Links',
-        column: 2,
-        rows: [link(provider.name, app.dashboardUrl), link(deploy?.url?.includes('/actions/') ? 'GitHub Actions' : 'Commit on GitHub', deploy?.url)].filter(Boolean),
       },
     ],
   });
@@ -199,7 +220,7 @@ export function cloudAlerts(app, known) {
 /** Refreshes in the background, so a slow provider never holds up /api/fleet. */
 export function createCloud({ config, dataDir, notify = async () => {}, providers = PROVIDERS, now = Date.now, deps = {} }) {
   const settings = validateCloudConfig(config);
-  const io = { readToken, fetchJson, githubRun, checkSite, ...deps };
+  const io = { readToken, fetchJson, githubRun, rcloneAbout, checkSite, ...deps };
   const alertsPath = path.join(dataDir, 'cloud-alerts.json');
   const results = new Map(); // provider id -> { apps, at, error }
   let known = {};
@@ -220,8 +241,8 @@ export function createCloud({ config, dataDir, notify = async () => {}, provider
   async function refreshProvider(id) {
     const last = results.get(id);
     try {
-      const token = await io.readToken(id);
-      const loaded = await providers[id].load({ token, options: settings.providers[id], fetchJson: io.fetchJson, githubRun: io.githubRun });
+      const token = providers[id].needsToken === false ? null : await io.readToken(id);
+      const loaded = await providers[id].load({ token, options: settings.providers[id], fetchJson: io.fetchJson, githubRun: io.githubRun, rcloneAbout: io.rcloneAbout });
       const apps = await Promise.all(withIds(id, loaded)
         .filter((app) => !settings.hidden.includes(app.id))
         .map(async (app) => ({ ...app, site: app.checkUrl && app.state === 'running' ? await io.checkSite(app.checkUrl) : null })));
@@ -264,11 +285,11 @@ export function createCloud({ config, dataDir, notify = async () => {}, provider
       if (!result.apps) {
         return [sanitizeServiceOutput({
           id, name: provider.name, icon: 'globe', machineId: 'cloud', machineName: 'Cloud', degraded: true, statusText: result.error,
-          sections: [{ id: 'error', title: 'Status', rows: [], emptyNote: `Fleet can't read your ${provider.name} apps: ${result.error}. The README explains how to set up the token.` }],
+          sections: [{ id: 'error', title: 'Status', rows: [], emptyNote: `Fleet can't read ${provider.name}: ${result.error}. The README explains how to set it up.` }],
         })];
       }
       const stale = Boolean(result.error) && now() - result.at > STALE_MS;
-      return result.apps.map((app) => cloudService(app, provider, { stale }))
+      return result.apps.map((app) => (provider.service ? provider.service(app, { stale, icon: settings.icons[app.id] }) : cloudService(app, provider, { stale, icon: settings.icons[app.id] })))
         .sort((a, b) => isOff(a) - isOff(b) || a.name.localeCompare(b.name));
     });
   }

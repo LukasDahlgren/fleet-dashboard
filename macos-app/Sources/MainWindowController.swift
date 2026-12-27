@@ -44,6 +44,8 @@ enum MainWindowPolicy {
     ) -> LinkDecision {
         guard let scheme = url.scheme?.lowercased() else { return .cancel }
         if isMainFrame, RexLink.parse(url.absoluteString) != nil { return .openExternal }
+        // Only the bare link, which just opens the Bitwarden app.
+        if isMainFrame, url.absoluteString == "bitwarden://" { return .openExternal }
         guard scheme == "http" || scheme == "https" else {
             return scheme == "about" ? .allow : .cancel
         }
@@ -261,6 +263,15 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         }
         webView.pageZoom = zoomLevel
         UserDefaults.standard.set(Double(zoomLevel), forKey: Self.zoomKey)
+        syncPageZoom()
+    }
+
+    /// The page's title sits beside the window buttons, which don't zoom, so the page needs the zoom to line up.
+    private func syncPageZoom() {
+        webView.evaluateJavaScript(
+            "document.documentElement.style.setProperty('--app-zoom', '\(Double(zoomLevel))');",
+            completionHandler: nil
+        )
     }
 
     func openSettingsSheet() {
@@ -386,6 +397,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        syncPageZoom()
         hasLoadedPage = true
         loadError = nil
         hideOfflineOverlay()

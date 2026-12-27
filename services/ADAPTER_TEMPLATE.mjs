@@ -47,7 +47,6 @@ export default {
           {
             id: 'status',
             title: 'Status',
-            column: 1,
             rows: [],
             emptyNote: `${machine?.name || spec.machineId} is offline.`,
           },
@@ -83,20 +82,25 @@ export default {
         ? { action: `service:${spec.id}:stop`, label: 'Stop', confirm: true }
         : null,
       actions: [],
+      // The most important things at a glance, at most three. Fleet adds the status itself.
+      //   { label, value, tone? } or { label, at: '<ISO-8601>' }
+      facts: [],
+      // Set when something is wrong: { title, text?, tone?: 'warn', status?, link?: { label, url } }
+      alert: null,
       sections: [
         {
           id: 'checks',
           title: 'Checks',
-          column: 1,
           rows: [
             { kind: 'status', label: 'Service', ok: healthy, value: healthy ? 'Running' : 'Stopped' },
           ],
         },
-        // Add service-specific cards in column 1 or 2 using:
+        // Add service-specific cards, shown below each other, using:
         //   { kind: 'status', label, ok, tone?, value, sub? }
         //   { kind: 'kv', label, value, sub?, tone?, mono? }
         //   { kind: 'time', label, at: '<ISO-8601>', sub? }
         //   { kind: 'action', label, sub?, buttonLabel, action? | url? | copyText?, confirm?, tone? }
+        // Rows also take `icon` (ROW_ICONS in hub/services/schema.mjs) and, except actions, `url` to make the row a link.
       ],
     };
   },

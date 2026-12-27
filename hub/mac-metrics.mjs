@@ -142,6 +142,15 @@ async function getBatteryStats() {
   return { present: true, onAc, pct, state };
 }
 
+async function getGpuPercent() {
+  const res = await run('ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator']);
+  if (!res.ok) return null;
+  const m = res.stdout.match(/"Device Utilization %"\s*=\s*(\d+)/)
+    || res.stdout.match(/"Renderer Utilization %"\s*=\s*(\d+)/);
+  if (!m) return null;
+  return Math.min(100, Math.max(0, Number(m[1])));
+}
+
 async function getThermalState() {
   const res = await run('pmset', ['-g', 'therm']);
   if (!res.ok) return 'Nominal';
@@ -270,13 +279,14 @@ function estimateMacWatts(cpuPct, chip, battery) {
 
 export async function collectMacStatus(machineCfg) {
   const hw = await getStaticHardware();
-  const [mem, disk, battery, thermal, net, svc] = await Promise.all([
+  const [mem, disk, battery, thermal, net, svc, gpuPct] = await Promise.all([
     getMemoryStats(),
     getDiskStats(),
     getBatteryStats(),
     getThermalState(),
     getNetworkRates(),
     getServicesAndProcesses(hw.cores),
+    getGpuPercent(),
   ]);
 
   const cpuPct = sampleCpuPercent();
@@ -297,6 +307,8 @@ export async function collectMacStatus(machineCfg) {
     uptimeSec: Math.round(os.uptime()),
     estWallW,
     cpuPct,
+    gpuPct,
+    gpu: gpuPct !== null ? { utilPct: gpuPct } : null,
     loadAvg: load,
     ramUsedGb: mem.ramUsedGb,
     ramTotalGb: mem.ramTotalGb,

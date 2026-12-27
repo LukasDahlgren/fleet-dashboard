@@ -55,6 +55,8 @@ function mainEnvironment(project) {
 /** "18" from postgres-ssl:18. Tags like "latest" say nothing. */
 const imageVersion = (image) => image?.match(/:v?(\d[\w.]*)[^:/]*$/)?.[1] || null;
 
+const imageIcon = (image) => /postgres/i.test(image) ? 'postgres' : /mysql|maria|mongo|redis|valkey/i.test(image) ? 'database' : 'server';
+
 /** Databases and other image-only services without a web address are listed under the project's apps.
     `bucketSizes`: { [bucket id]: { sizeBytes, objectCount } } */
 export function railwayApps(projects, bucketSizes = {}) {
@@ -87,7 +89,7 @@ export function railwayApps(projects, bucketSizes = {}) {
         state: railwayState(s),
         deploy: deployOf(s.latestDeployment),
         disk: diskOf(s.serviceId),
-        parts: parts.map((p) => ({ name: p.serviceName, state: railwayState(p), version: imageVersion(p.source.image), disk: diskOf(p.serviceId) })),
+        parts: parts.map((p) => ({ name: p.serviceName, icon: imageIcon(p.source.image), state: railwayState(p), version: imageVersion(p.source.image), disk: diskOf(p.serviceId) })),
         buckets,
         dashboardUrl: `https://railway.com/project/${project.id}/service/${s.serviceId}?environmentId=${env.id}`,
       });

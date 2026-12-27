@@ -149,7 +149,7 @@ final class FleetStore {
 
     var isConnected: Bool { connection == .connected }
 
-    var title: String { snapshot?.hubName ?? "Home Fleet" }
+    var title: String { snapshot?.hubName ?? "Fleet" }
     var dropCount: Int { dropSnapshot?.stats?.count ?? dropSnapshot?.items.count ?? 0 }
     var isDropAuthorized: Bool { dropSnapshot?.isAuthorized ?? true }
     var hasStagedDrop: Bool { !stagedFiles.isEmpty || (stagedText?.isEmpty == false) || stagedImage != nil }
