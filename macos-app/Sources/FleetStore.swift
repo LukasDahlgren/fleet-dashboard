@@ -1,6 +1,51 @@
 import Foundation
 import Observation
 import AppKit
+import ImageIO
+
+struct SnapshotCachePayload: Codable, Sendable {
+    var version: Int = 1
+    var hubURL: String
+    var savedAt: Date
+    var fleet: FleetSnapshot?
+    var drop: DropSnapshot?
+}
+
+enum SnapshotDiskCache {
+    private static let maxCacheBytes = 5_000_000
+
+    static var defaultURL: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base
+            .appending(path: "com.lukasdahlgren.fleet", directoryHint: .isDirectory)
+            .appending(path: "snapshot-cache.json", directoryHint: .notDirectory)
+    }
+
+    nonisolated static func load(for hubURL: URL, from cacheURL: URL = defaultURL) -> SnapshotCachePayload? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: cacheURL.path),
+              let size = attrs[.size] as? Int, size > 0, size <= maxCacheBytes,
+              let data = try? Data(contentsOf: cacheURL),
+              var payload = try? JSONDecoder().decode(SnapshotCachePayload.self, from: data),
+              payload.hubURL == hubURL.absoluteString
+        else { return nil }
+        payload.drop = payload.drop?.sanitizedForCache()
+        return payload
+    }
+
+    nonisolated static func save(_ payload: SnapshotCachePayload, to cacheURL: URL = defaultURL) {
+        var sanitized = payload
+        sanitized.drop = payload.drop?.sanitizedForCache()
+        guard let data = try? JSONEncoder().encode(sanitized) else { return }
+        let dir = cacheURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: cacheURL, options: .atomic)
+    }
+
+    nonisolated static func clear(at cacheURL: URL = defaultURL) {
+        try? FileManager.default.removeItem(at: cacheURL)
+    }
+}
 
 @MainActor
 @Observable
@@ -56,16 +101,24 @@ final class FleetStore {
 
     static let openInterval: Duration = .seconds(3)
     static let closedInterval: Duration = .seconds(30)
+    static let closedIdleInterval: Duration = .seconds(120)
     static let wakeTimeout: TimeInterval = 150
     static let shutdownTimeout: TimeInterval = 90
     static let actionTimeout: TimeInterval = 35
     static let secretRevealDuration: Duration = .seconds(30)
+    private static let cacheSaveMinInterval: TimeInterval = 12
     private static let hubURLKey = "hubURL"
     private static let dropTargetKey = "dropTarget"
     private static let requireTouchIDKey = "requireTouchIDForSecrets"
 
+    private static let cachedLocalHostName: String = {
+        let name = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "Mac" : name
+    }()
+
     private(set) var snapshot: FleetSnapshot?
     private(set) var dropSnapshot: DropSnapshot?
+    private(set) var isShowingCachedData = false
     private(set) var connection: Connection = .connecting
     private(set) var hubURL: URL
     private(set) var notice: Notice?
@@ -86,6 +139,16 @@ final class FleetStore {
     var stagedSecret = false
     var stagedImage: StagedImage?
     private(set) var stagedThumbnail: NSImage?
+    private(set) var stagedFileSummary: String = ""
+    private(set) var stagedFileSubtitle: String?
+    /// Pre-derived Drop & Fleet collections to keep SwiftUI body evaluation O(1).
+    private(set) var visibleDropItems: [DropItem] = []
+    private(set) var visibleSentItems: [DropItem] = []
+    private(set) var streamingMachineIDs: Set<String> = []
+    private(set) var wakingMachineIDs: Set<String> = []
+    private(set) var serviceWakingMachineIDs: Set<String> = []
+    private(set) var machinesByID: [String: Machine] = [:]
+    private(set) var dropTargetNamesByID: [String: String] = [:]
     /// Goes up each time the popover opens, so the Drop field can take focus again.
     private(set) var openCount = 0
     @ObservationIgnored var isDropFieldFocused = false
@@ -95,23 +158,44 @@ final class FleetStore {
     private(set) var revealedSecrets: [String: RevealedSecret] = [:]
     private(set) var secretBusyIDs: Set<String> = []
     /// Running requests, keyed by machine id or service id.
-    private(set) var pending: [String: FleetAction] = [:]
+    private(set) var pending: [String: FleetAction] = [:] {
+        didSet { if pending != oldValue { rebuildFleetDerived() } }
+    }
     /// Active transitions held until the Hub confirms the new state or time runs out.
-    private(set) var waking: [String: Date] = [:]
+    private(set) var waking: [String: Date] = [:] {
+        didSet { if waking != oldValue { rebuildFleetDerived() } }
+    }
     private(set) var stopping: [String: Date] = [:]
     private(set) var restarting: [String: RestartState] = [:]
     private(set) var modeTransitions: [String: ModeTransition] = [:]
-    private(set) var serviceTransitions: [String: ServiceTransition] = [:]
+    private(set) var serviceTransitions: [String: ServiceTransition] = [:] {
+        didSet { if serviceTransitions != oldValue { rebuildFleetDerived() } }
+    }
     var confirming: Confirmation?
     var timerOpenFor: String?
 
     @ObservationIgnored private let defaults: UserDefaults?
+    @ObservationIgnored private let cacheURL: URL?
     @ObservationIgnored private let authenticator: SecretAuthenticator
     @ObservationIgnored private let concealedPasteboard: ConcealedPasteboard
     @ObservationIgnored private var secretHideTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var isOpen = false
+    @ObservationIgnored private var isSystemAsleep = false
+    @ObservationIgnored private var isScreenAsleep = false
     @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var fleetEventsTask: Task<Void, Never>?
     @ObservationIgnored private var dropEventsTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var isFleetStreamConnected = false
+    @ObservationIgnored private(set) var isDropStreamConnected = false
+    @ObservationIgnored private var fleetSSEUnsupported = false
+    @ObservationIgnored private var fleetETag: String?
+    @ObservationIgnored private var activeFleetRefresh: (id: Int, isFresh: Bool, task: Task<Void, Never>)?
+    @ObservationIgnored private var activeDropRefresh: (id: Int, task: Task<Void, Never>)?
+    @ObservationIgnored private var dropSeq = 0
+    @ObservationIgnored private var lastAppliedDropSeq = 0
+    @ObservationIgnored private var stagingGeneration = 0
+    @ObservationIgnored private var cacheSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var lastCacheSaveAt: Date?
     @ObservationIgnored private var dropNotifier = DropNotificationTracker()
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var lastRequest = 0
@@ -120,28 +204,47 @@ final class FleetStore {
     @ObservationIgnored var onPinChanged: ((Bool) -> Void)?
     @ObservationIgnored var onOpenMainWindow: ((String?) -> Void)?
     @ObservationIgnored var onHubURLChanged: (() -> Void)?
+    @ObservationIgnored var onConnectionChanged: ((Connection) -> Void)?
     @ObservationIgnored var onConnectionRecovered: (() -> Void)?
     @ObservationIgnored var onNewDropItems: (([DropItem]) -> Void)?
 
-    /// Pass `defaults: nil` to neither read nor write saved settings.
+    /// Pass `defaults: nil` to neither read nor write saved settings (and disable disk snapshot cache).
     init(
         defaults: UserDefaults? = .standard,
         authenticator: SecretAuthenticator = .live,
         concealedPasteboard: ConcealedPasteboard = .shared
     ) {
         self.defaults = defaults
+        self.cacheURL = defaults != nil ? SnapshotDiskCache.defaultURL : nil
         self.authenticator = authenticator
         self.concealedPasteboard = concealedPasteboard
-        let legacyDefaults = defaults != nil ? UserDefaults(suiteName: "com.lukasdahlgren.fleetbar") : nil
-        let savedURL = defaults?.string(forKey: Self.hubURLKey) ?? legacyDefaults?.string(forKey: Self.hubURLKey)
+        let stdURL = defaults?.string(forKey: Self.hubURLKey)
+        let stdTarget = defaults?.string(forKey: Self.dropTargetKey)
+        let legacyDefaults: UserDefaults? = (defaults != nil && (stdURL == nil || stdTarget == nil))
+            ? UserDefaults(suiteName: "com.lukasdahlgren.fleetbar")
+            : nil
+        let savedURL = stdURL ?? legacyDefaults?.string(forKey: Self.hubURLKey)
         hubURL = savedURL.flatMap(HubClient.parseURL) ?? HubClient.defaultURL
-        selectedDropTarget = defaults?.string(forKey: Self.dropTargetKey)
+        selectedDropTarget = stdTarget
             ?? legacyDefaults?.string(forKey: Self.dropTargetKey)
             ?? "all"
         if let defaults, defaults.object(forKey: Self.requireTouchIDKey) != nil {
             requireTouchIDForSecrets = defaults.bool(forKey: Self.requireTouchIDKey)
         } else {
             requireTouchIDForSecrets = true
+        }
+        rebuildDropDerived()
+        if let cacheURL, let cached = SnapshotDiskCache.load(for: hubURL, from: cacheURL) {
+            if let fleet = cached.fleet {
+                snapshot = fleet
+                rebuildFleetDerived()
+            }
+            if let drop = cached.drop {
+                dropSnapshot = drop
+                rebuildDropDerived()
+                normalizeSelectedDropTarget()
+            }
+            isShowingCachedData = (snapshot != nil || dropSnapshot != nil)
         }
     }
 
@@ -164,10 +267,7 @@ final class FleetStore {
         ]
     }
 
-    var localHostName: String {
-        let name = Host.current().localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? "Mac" : name
-    }
+    var localHostName: String { Self.cachedLocalHostName }
 
     /// Server-verified identity for this Mac (from Tailscale / loopback on the Hub).
     var resolvedThisDeviceId: String? {
@@ -238,7 +338,63 @@ final class FleetStore {
     }
 
     func dropTargetName(for id: String) -> String {
-        allDropTargets.first(where: { $0.id == id })?.name ?? id
+        dropTargetNamesByID[id] ?? id
+    }
+
+    private func rebuildDropDerived() {
+        let allItems = dropSnapshot?.items ?? []
+        let nextVisible = Array((allItems.filter(\.isPinned) + allItems.filter { !$0.isPinned }).prefix(5))
+        if visibleDropItems != nextVisible { visibleDropItems = nextVisible }
+
+        let allSent = dropSnapshot?.sentItems ?? []
+        let sentLimit = nextVisible.isEmpty ? 5 : 3
+        let nextSent = Array((allSent.filter(\.isPinned) + allSent.filter { !$0.isPinned }).prefix(sentLimit))
+        if visibleSentItems != nextSent { visibleSentItems = nextSent }
+
+        var names: [String: String] = [:]
+        names.reserveCapacity(allDropTargets.count)
+        for target in allDropTargets {
+            names[target.id] = target.name
+        }
+        if dropTargetNamesByID != names { dropTargetNamesByID = names }
+    }
+
+    private func rebuildFleetDerived() {
+        let machines = snapshot?.machines ?? []
+        let services = snapshot?.services ?? []
+
+        var byID: [String: Machine] = [:]
+        byID.reserveCapacity(machines.count)
+        for m in machines { byID[m.id] = m }
+        if machinesByID != byID { machinesByID = byID }
+
+        var streaming: Set<String> = []
+        var svcWaking: Set<String> = []
+        for s in services {
+            guard let mid = s.machineId else { continue }
+            if s.streaming == true || s.statusText?.localizedCaseInsensitiveContains("streaming") == true {
+                streaming.insert(mid)
+            }
+            if serviceTransitions[s.id]?.kind == "waking" {
+                svcWaking.insert(mid)
+            }
+        }
+        if streamingMachineIDs != streaming { streamingMachineIDs = streaming }
+        if serviceWakingMachineIDs != svcWaking { serviceWakingMachineIDs = svcWaking }
+
+        var wakingIDs: Set<String> = []
+        for m in machines {
+            if !m.isOnline && (
+                m.wakeStartPhase != nil
+                || pending[m.id] == .wake
+                || waking[m.id] != nil
+                || m.waking == true
+                || svcWaking.contains(m.id)
+            ) {
+                wakingIDs.insert(m.id)
+            }
+        }
+        if wakingMachineIDs != wakingIDs { wakingMachineIDs = wakingIDs }
     }
 
     private func normalizeSelectedDropTarget() {
@@ -273,16 +429,15 @@ final class FleetStore {
         if machine.wakeStartPhase != nil { return phase }
         if pending[machine.id] == .wake { return .waking }
         if !machine.isOnline && (waking[machine.id] != nil || machine.waking == true) { return .waking }
-        let startsService = snapshot?.services.contains {
-            $0.machineId == machine.id && serviceTransitions[$0.id]?.kind == "waking"
-        } ?? false
-        return startsService ? phase : nil
+        return serviceWakingMachineIDs.contains(machine.id) ? phase : nil
     }
 
     /// The Hub's label and status lag behind a wake pressed here, so show the queued wording at once.
     func queuesBehindWake(_ service: FleetService) -> Bool {
         guard service.startAction?.action.contains("wake") == true,
-              let machine = snapshot?.machines.first(where: { $0.id == service.machineId }) else { return false }
+              let mid = service.machineId,
+              let machine = machinesByID[mid]
+        else { return false }
         return wakePhase(for: machine) == .waking
     }
 
@@ -293,13 +448,15 @@ final class FleetStore {
     }
 
     func isStreaming(on machineId: String) -> Bool {
-        snapshot?.services.contains {
-            $0.machineId == machineId
-                && ($0.streaming == true || $0.statusText?.localizedCaseInsensitiveContains("streaming") == true)
-        } ?? false
+        streamingMachineIDs.contains(machineId)
     }
 
-    // MARK: Polling
+    private var hasActiveTransitions: Bool {
+        !pending.isEmpty || !waking.isEmpty || !stopping.isEmpty || !restarting.isEmpty
+            || !modeTransitions.isEmpty || !serviceTransitions.isEmpty
+    }
+
+    // MARK: Polling, SSE & Sleep/Wake
 
     func start() {
         restartPolling(refreshNow: true)
@@ -314,50 +471,259 @@ final class FleetStore {
             confirming = nil
             timerOpenFor = nil
             clearAllRevealedSecrets()
+            stopFleetEvents()
+            if !isSystemAsleep && !isScreenAsleep {
+                restartPolling(refreshNow: false)
+            } else {
+                pollTask?.cancel()
+                pollTask = nil
+            }
+            return
         }
-        restartPolling(refreshNow: open)
-        if open { Task { await refreshDrop() } }
+        guard !isSystemAsleep else { return }
+        if !fleetSSEUnsupported {
+            restartFleetEvents()
+        } else {
+            restartPolling(refreshNow: true)
+        }
+        Task { await refreshDropIfNeeded() }
+    }
+
+    func handleSystemWillSleep() {
+        isSystemAsleep = true
+        pollTask?.cancel()
+        pollTask = nil
+        stopFleetEvents()
+        dropEventsTask?.cancel()
+        dropEventsTask = nil
+        isDropStreamConnected = false
+        flushCacheSync()
+    }
+
+    func handleSystemDidWake() {
+        isSystemAsleep = false
+        isScreenAsleep = false
+        fleetSSEUnsupported = false
+        restartDropEvents()
+        if isOpen {
+            restartFleetEvents()
+            Task { await refresh(fresh: true) }
+        } else {
+            restartPolling(refreshNow: false)
+        }
+    }
+
+    func handleScreensDidSleep() {
+        isScreenAsleep = true
+        if !isOpen {
+            pollTask?.cancel()
+            pollTask = nil
+        }
+    }
+
+    func handleScreensDidWake() {
+        isScreenAsleep = false
+        guard !isSystemAsleep else { return }
+        if dropEventsTask == nil {
+            restartDropEvents()
+        }
+        if isOpen {
+            if !fleetSSEUnsupported && fleetEventsTask == nil {
+                restartFleetEvents()
+            } else if fleetSSEUnsupported && pollTask == nil {
+                restartPolling(refreshNow: false)
+            }
+            Task { await refresh(fresh: true) }
+        } else if pollTask == nil {
+            restartPolling(refreshNow: false)
+        }
+    }
+
+    private func stopFleetEvents() {
+        fleetEventsTask?.cancel()
+        fleetEventsTask = nil
+        isFleetStreamConnected = false
+    }
+
+    private func restartFleetEvents() {
+        stopFleetEvents()
+        guard isOpen, !isSystemAsleep, !fleetSSEUnsupported else { return }
+        let url = hubURL
+        fleetEventsTask = Task { [weak self] in
+            var backoffSec = 2
+            while !Task.isCancelled {
+                do {
+                    try await HubClient(baseURL: url).observeFleetEvents(
+                        compact: true,
+                        onConnected: {
+                            await MainActor.run {
+                                guard let self, self.hubURL == url, self.isOpen else { return }
+                                self.isFleetStreamConnected = true
+                                // SSE is live; pause 3s HTTP polling.
+                                self.pollTask?.cancel()
+                                self.pollTask = nil
+                            }
+                        },
+                        onPing: {
+                            await MainActor.run {
+                                guard let self, self.hubURL == url, self.hasActiveTransitions else { return }
+                                self.settleTransitions(now: Date())
+                                self.dropStaleConfirmation()
+                            }
+                        },
+                        onSnapshot: { snap, etag in
+                            await MainActor.run {
+                                guard let self, self.hubURL == url else { return }
+                                if let etag { self.fleetETag = etag }
+                                self.lastApplied = max(self.lastApplied, self.lastRequest)
+                                self.apply(.success(snap))
+                            }
+                        }
+                    )
+                    backoffSec = 2
+                    await MainActor.run {
+                        guard let self, self.hubURL == url else { return }
+                        self.isFleetStreamConnected = false
+                    }
+                } catch is CancellationError {
+                    await MainActor.run { [weak self] in
+                        self?.isFleetStreamConnected = false
+                    }
+                    return
+                } catch let error as HubError where error.code == "NOT_FOUND" {
+                    await MainActor.run {
+                        guard let self, self.hubURL == url else { return }
+                        self.isFleetStreamConnected = false
+                        self.fleetSSEUnsupported = true
+                        self.fleetEventsTask = nil
+                        if self.isOpen && !self.isSystemAsleep {
+                            self.restartPolling(refreshNow: true)
+                        }
+                    }
+                    return
+                } catch {
+                    backoffSec = min(backoffSec * 2, 15)
+                    await MainActor.run {
+                        guard let self, self.hubURL == url else { return }
+                        self.isFleetStreamConnected = false
+                        if self.isOpen && !self.isSystemAsleep && self.pollTask == nil {
+                            self.restartPolling(refreshNow: self.snapshot == nil || self.isShowingCachedData)
+                        }
+                    }
+                }
+                if Task.isCancelled { return }
+                try? await Task.sleep(for: .seconds(backoffSec))
+            }
+        }
+    }
+
+    private func nextPollInterval() -> Duration {
+        if isOpen { return Self.openInterval }
+        return hasActiveTransitions ? Self.closedInterval : Self.closedIdleInterval
     }
 
     private func restartPolling(refreshNow: Bool) {
         pollTask?.cancel()
-        let interval = isOpen ? Self.openInterval : Self.closedInterval
+        guard !isSystemAsleep, !(isScreenAsleep && !isOpen) else {
+            pollTask = nil
+            return
+        }
         pollTask = Task { [weak self] in
             if refreshNow { await self?.refresh() }
             while !Task.isCancelled {
+                guard let self else { return }
+                if self.isSystemAsleep || (self.isScreenAsleep && !self.isOpen) { return }
+                if self.isOpen && self.isFleetStreamConnected { return }
+                let interval = self.nextPollInterval()
                 try? await Task.sleep(for: interval, tolerance: interval / 5)
                 if Task.isCancelled { return }
-                await self?.refresh()
+                if self.isSystemAsleep || (self.isScreenAsleep && !self.isOpen) { return }
+                if self.isOpen && self.isFleetStreamConnected { return }
+                await self.refresh()
             }
         }
     }
 
     func refresh(fresh: Bool = false) async {
+        if let active = activeFleetRefresh {
+            if !fresh || active.isFresh {
+                await active.task.value
+                return
+            }
+            active.task.cancel()
+        }
         lastRequest += 1
         let request = lastRequest
         let url = hubURL
-        let result: Result<FleetSnapshot, HubError>
-        do {
-            result = .success(try await HubClient(baseURL: url).fetchFleet(fresh: fresh))
-        } catch let error as HubError {
-            result = .failure(error)
-        } catch {
-            return // cancelled
+        let etag = fresh ? nil : fleetETag
+        let task = Task { [weak self] in
+            let outcome: Result<FetchResult<FleetSnapshot>, HubError>
+            do {
+                outcome = .success(try await HubClient(baseURL: url).fetchFleetConditional(
+                    fresh: fresh,
+                    compact: true,
+                    ifNoneMatch: etag
+                ))
+            } catch let error as HubError {
+                outcome = .failure(error)
+            } catch {
+                return // cancelled
+            }
+            guard let self, url == self.hubURL, request > self.lastApplied else { return }
+            self.lastApplied = request
+            switch outcome {
+            case .success(.updated(let snap, let newETag)):
+                if let newETag { self.fleetETag = newETag }
+                self.apply(.success(snap))
+            case .success(.notModified):
+                self.applyNotModified()
+            case .failure(let error):
+                self.apply(.failure(error))
+            }
+            if self.isOpen && !self.isDropStreamConnected {
+                Task { await self.refreshDropIfNeeded() }
+            }
         }
-        guard url == hubURL, request > lastApplied else { return }
-        lastApplied = request
-        apply(result)
-        if isOpen { await refreshDrop() }
+        activeFleetRefresh = (id: request, isFresh: fresh, task: task)
+        await task.value
+        if activeFleetRefresh?.id == request {
+            activeFleetRefresh = nil
+        }
+    }
+
+    func refreshDropIfNeeded() async {
+        guard !isDropStreamConnected || dropSnapshot == nil || isShowingCachedData else { return }
+        await refreshDrop()
     }
 
     func refreshDrop() async {
+        if let active = activeDropRefresh {
+            await active.task.value
+            return
+        }
+        dropSeq += 1
+        let seq = dropSeq
         let url = hubURL
-        guard let snap = try? await HubClient(baseURL: url).fetchDrop(), url == hubURL else { return }
-        applyDropSnapshot(snap)
+        let task = Task { [weak self] in
+            guard let snap = try? await HubClient(baseURL: url).fetchDrop(),
+                  let self, url == self.hubURL, seq > self.lastAppliedDropSeq
+            else { return }
+            self.lastAppliedDropSeq = seq
+            self.applyDropSnapshot(snap)
+        }
+        activeDropRefresh = (id: seq, task: task)
+        await task.value
+        if activeDropRefresh?.id == seq {
+            activeDropRefresh = nil
+        }
     }
 
     private func applyDropSnapshot(_ snap: DropSnapshot) {
-        if dropSnapshot != snap { dropSnapshot = snap }
+        if dropSnapshot != snap {
+            dropSnapshot = snap
+            rebuildDropDerived()
+            scheduleCacheSave()
+        }
         normalizeSelectedDropTarget()
         let incoming = dropNotifier.process(snap)
         if !incoming.isEmpty {
@@ -367,22 +733,48 @@ final class FleetStore {
 
     private func restartDropEvents() {
         dropEventsTask?.cancel()
+        isDropStreamConnected = false
+        guard !isSystemAsleep else {
+            dropEventsTask = nil
+            return
+        }
         let url = hubURL
         dropEventsTask = Task { [weak self] in
             var backoffSec = 2
             while !Task.isCancelled {
                 do {
-                    try await HubClient(baseURL: url).observeDropEvents { snap in
-                        await MainActor.run {
-                            guard let self, self.hubURL == url else { return }
-                            self.applyDropSnapshot(snap)
+                    try await HubClient(baseURL: url).observeDropEvents(
+                        onConnected: {
+                            await MainActor.run {
+                                guard let self, self.hubURL == url else { return }
+                                self.isDropStreamConnected = true
+                            }
+                        },
+                        onSnapshot: { snap in
+                            await MainActor.run {
+                                guard let self, self.hubURL == url else { return }
+                                self.dropSeq += 1
+                                self.lastAppliedDropSeq = self.dropSeq
+                                self.applyDropSnapshot(snap)
+                            }
                         }
-                    }
+                    )
                     backoffSec = 2
+                    await MainActor.run {
+                        guard let self, self.hubURL == url else { return }
+                        self.isDropStreamConnected = false
+                    }
                 } catch is CancellationError {
+                    await MainActor.run { [weak self] in
+                        self?.isDropStreamConnected = false
+                    }
                     return
                 } catch {
                     backoffSec = min(backoffSec * 2, 15)
+                    await MainActor.run {
+                        guard let self, self.hubURL == url else { return }
+                        self.isDropStreamConnected = false
+                    }
                 }
                 if Task.isCancelled { return }
                 try? await Task.sleep(for: .seconds(backoffSec))
@@ -390,10 +782,56 @@ final class FleetStore {
         }
     }
 
+    // MARK: Snapshot Disk Cache
+
+    private func scheduleCacheSave() {
+        guard let cacheURL else { return }
+        cacheSaveTask?.cancel()
+        let now = Date()
+        let delay: TimeInterval
+        if let last = lastCacheSaveAt {
+            let elapsed = now.timeIntervalSince(last)
+            delay = elapsed >= Self.cacheSaveMinInterval ? 1.5 : (Self.cacheSaveMinInterval - elapsed)
+        } else {
+            delay = 1.5
+        }
+        cacheSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.lastCacheSaveAt = Date()
+            let payload = SnapshotCachePayload(
+                hubURL: self.hubURL.absoluteString,
+                savedAt: Date(),
+                fleet: self.snapshot,
+                drop: self.dropSnapshot?.sanitizedForCache()
+            )
+            await Task.detached(priority: .utility) {
+                SnapshotDiskCache.save(payload, to: cacheURL)
+            }.value
+        }
+    }
+
+    func flushCacheSync() {
+        guard let cacheURL else { return }
+        cacheSaveTask?.cancel()
+        cacheSaveTask = nil
+        guard snapshot != nil || dropSnapshot != nil else { return }
+        let payload = SnapshotCachePayload(
+            hubURL: hubURL.absoluteString,
+            savedAt: Date(),
+            fleet: snapshot,
+            drop: dropSnapshot?.sanitizedForCache()
+        )
+        lastCacheSaveAt = Date()
+        SnapshotDiskCache.save(payload, to: cacheURL)
+    }
+
     // MARK: Drop actions
 
     private static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff", "tif", "bmp"]
+    private static let syncThumbnailLimitBytes = 1_048_576
     private static let maxThumbnailBytes = 25_000_000
+    nonisolated private static let thumbnailMaxPixelSize = 96
 
     func stageDrop(files: [URL]) {
         guard !isUploadingDrop else { return }
@@ -402,35 +840,97 @@ final class FleetStore {
             show("Drop files, not folders.", isError: true)
             return
         }
+        stagingGeneration += 1
+        let gen = stagingGeneration
         setDraftAside()
         stagedFiles = valid
         stagedText = nil
         stagedSecret = false
         stagedImage = nil
-        stagedThumbnail = Self.makeThumbnail(for: valid)
         activeTab = .drop
+
+        if valid.count == 1 {
+            let url = valid[0]
+            stagedFileSummary = url.lastPathComponent
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int)
+            stagedFileSubtitle = size.map(Format.bytes)
+            if Self.imageExtensions.contains(url.pathExtension.lowercased()),
+               (size ?? 0) <= Self.maxThumbnailBytes {
+                if (size ?? 0) <= Self.syncThumbnailLimitBytes {
+                    stagedThumbnail = Self.makeThumbnail(for: url)
+                } else {
+                    stagedThumbnail = nil
+                    Task.detached(priority: .userInitiated) { [weak self] in
+                        let cg = Self.makeCGThumbnail(for: url)
+                        await MainActor.run {
+                            guard let self, self.stagingGeneration == gen else { return }
+                            self.stagedThumbnail = cg.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+                        }
+                    }
+                }
+            } else {
+                stagedThumbnail = nil
+            }
+        } else {
+            stagedThumbnail = nil
+            stagedFileSummary = "\(valid.count) files"
+            let names = valid.prefix(2).map(\.lastPathComponent).joined(separator: ", ")
+            let suffix = valid.count > 2 ? ", …" : ""
+            let baseSubtitle = "\(names)\(suffix)"
+            stagedFileSubtitle = baseSubtitle
+            Task.detached(priority: .utility) { [weak self] in
+                let total = valid.reduce(0) { sum, url in
+                    let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+                    return sum + size
+                }
+                guard total > 0 else { return }
+                let fullSubtitle = "\(baseSubtitle) · \(Format.bytes(total))"
+                await MainActor.run {
+                    guard let self, self.stagingGeneration == gen else { return }
+                    self.stagedFileSubtitle = fullSubtitle
+                }
+            }
+        }
     }
 
     func stageDrop(text: String) {
         guard !isUploadingDrop else { return }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        stagingGeneration += 1
         draft = nil
         stagedText = text
         stagedFiles = []
         stagedImage = nil
         stagedThumbnail = nil
+        stagedFileSummary = ""
+        stagedFileSubtitle = nil
         activeTab = .drop
     }
 
     func stageDrop(imageData: Data, fileName: String? = nil) {
         guard !isUploadingDrop, !imageData.isEmpty else { return }
+        stagingGeneration += 1
+        let gen = stagingGeneration
         let name = fileName ?? "screenshot-\(Int(Date().timeIntervalSince1970)).png"
         setDraftAside()
         stagedImage = StagedImage(data: imageData, fileName: name)
         stagedFiles = []
         stagedText = nil
         stagedSecret = false
-        stagedThumbnail = NSImage(data: imageData)
+        stagedFileSummary = "Screenshot"
+        stagedFileSubtitle = Format.bytes(imageData.count)
+        if imageData.count <= Self.syncThumbnailLimitBytes {
+            stagedThumbnail = Self.makeThumbnail(from: imageData)
+        } else {
+            stagedThumbnail = nil
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let cg = Self.makeCGThumbnail(from: imageData)
+                await MainActor.run {
+                    guard let self, self.stagingGeneration == gen else { return }
+                    self.stagedThumbnail = cg.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+                }
+            }
+        }
         activeTab = .drop
     }
 
@@ -438,15 +938,34 @@ final class FleetStore {
         if let text = stagedText, !text.isEmpty { draft = (text, stagedSecret) }
     }
 
-    private static func makeThumbnail(for urls: [URL]) -> NSImage? {
-        guard urls.count == 1 else { return nil }
-        let url = urls[0]
-        guard imageExtensions.contains(url.pathExtension.lowercased()) else { return nil }
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-           let size = attrs[.size] as? Int, size > maxThumbnailBytes {
-            return nil
-        }
-        return NSImage(contentsOf: url)
+    nonisolated private static func makeCGThumbnail(from source: CGImageSource) -> CGImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: thumbnailMaxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    nonisolated private static func makeCGThumbnail(for url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return makeCGThumbnail(from: source)
+    }
+
+    nonisolated private static func makeCGThumbnail(from data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return makeCGThumbnail(from: source)
+    }
+
+    static func makeThumbnail(for url: URL) -> NSImage? {
+        guard let cg = makeCGThumbnail(for: url) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+    }
+
+    static func makeThumbnail(from data: Data) -> NSImage? {
+        guard let cg = makeCGThumbnail(from: data) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
     }
 
     func dropFailed() {
@@ -455,12 +974,15 @@ final class FleetStore {
 
     /// Clears what is staged. Removing files or an image brings back any text typed before them.
     func clearStagedDrop() {
+        stagingGeneration += 1
         stagedFiles = []
         stagedText = draft?.text
         stagedSecret = draft?.secret ?? false
         draft = nil
         stagedImage = nil
         stagedThumbnail = nil
+        stagedFileSummary = ""
+        stagedFileSubtitle = nil
     }
 
     func sendStaged(to target: String? = nil) {
@@ -572,9 +1094,19 @@ final class FleetStore {
             stageDrop(imageData: png)
             return true
         }
-        if let tiff = pb.data(forType: .tiff),
-           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-            stageDrop(imageData: png)
+        if let tiff = pb.data(forType: .tiff) {
+            let url = hubURL
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let png = DropPayload.convertTIFFToPNG(tiff)
+                await MainActor.run {
+                    guard let self, self.hubURL == url, !self.isUploadingDrop else { return }
+                    if let png {
+                        self.stageDrop(imageData: png)
+                    } else {
+                        self.dropFailed()
+                    }
+                }
+            }
             return true
         }
         return false
@@ -789,19 +1321,39 @@ final class FleetStore {
         }
     }
 
+    private func applyNotModified(now: Date = Date()) {
+        isShowingCachedData = false
+        if connection != .connected {
+            connection = .connected
+            onConnectionChanged?(connection)
+            onConnectionRecovered?()
+        }
+        settleTransitions(now: now)
+        dropStaleConfirmation()
+    }
+
     func apply(_ result: Result<FleetSnapshot, HubError>, now: Date = Date()) {
         switch result {
         case .success(let new):
             let wasConnected = connection == .connected
-            if snapshot != new { snapshot = new }
+            isShowingCachedData = false
+            if snapshot != new {
+                snapshot = new
+                rebuildFleetDerived()
+                scheduleCacheSave()
+            }
             if !wasConnected {
                 connection = .connected
+                onConnectionChanged?(connection)
                 onConnectionRecovered?()
             }
             settleTransitions(now: now)
             dropStaleConfirmation()
         case .failure(let error):
-            if connection != .unreachable(error.message) { connection = .unreachable(error.message) }
+            if connection != .unreachable(error.message) {
+                connection = .unreachable(error.message)
+                onConnectionChanged?(connection)
+            }
             if confirming != nil { confirming = nil }
         }
     }
@@ -977,9 +1529,24 @@ final class FleetStore {
         defaults?.set(url.absoluteString, forKey: Self.hubURLKey)
         guard url != hubURL else { return true }
         hubURL = url
+        cacheSaveTask?.cancel()
+        cacheSaveTask = nil
+        lastCacheSaveAt = nil
+        if let cacheURL {
+            Task.detached(priority: .utility) {
+                SnapshotDiskCache.clear(at: cacheURL)
+            }
+        }
+        fleetETag = nil
+        fleetSSEUnsupported = false
+        isShowingCachedData = false
+        stagingGeneration += 1
         snapshot = nil
         dropSnapshot = nil
+        rebuildFleetDerived()
+        rebuildDropDerived()
         connection = .connecting
+        onConnectionChanged?(connection)
         pending = [:]
         waking = [:]
         stopping = [:]
@@ -992,12 +1559,19 @@ final class FleetStore {
         stagedSecret = false
         stagedImage = nil
         stagedThumbnail = nil
+        stagedFileSummary = ""
+        stagedFileSubtitle = nil
         clearAllRevealedSecrets()
         confirming = nil
         timerOpenFor = nil
         clearNotice()
         dropNotifier.reset()
-        restartPolling(refreshNow: true)
+        stopFleetEvents()
+        if isOpen {
+            restartFleetEvents()
+        } else {
+            restartPolling(refreshNow: true)
+        }
         restartDropEvents()
         onHubURLChanged?()
         return true
@@ -1031,6 +1605,7 @@ extension FleetStore {
     }
     func applyDropForTesting(_ snap: DropSnapshot) {
         dropSnapshot = snap
+        rebuildDropDerived()
         normalizeSelectedDropTarget()
     }
 }

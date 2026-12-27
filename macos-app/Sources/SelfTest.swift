@@ -26,6 +26,7 @@ enum SelfTest {
             try dropPayloads()
             try await dropSecretsAndSecurity()
             try requests()
+            try cachingAndThumbnails()
             addresses()
             mainWindowAndRouting()
             try await live(hub)
@@ -500,6 +501,14 @@ enum SelfTest {
         check("fleet URLs",
               client.fleetRequest(fresh: false).url?.absoluteString == "http://m1pro:8788/api/fleet"
                   && client.fleetRequest(fresh: true).url?.absoluteString == "http://m1pro:8788/api/fleet?fresh=1")
+        let compactReq = client.fleetRequest(fresh: false, compact: true, ifNoneMatch: "\"abc\"")
+        check("fleet compact + ETag request",
+              compactReq.url?.absoluteString == "http://m1pro:8788/api/fleet?view=compact"
+                  && compactReq.value(forHTTPHeaderField: "If-None-Match") == "\"abc\"")
+        let fleetEvReq = client.fleetEventsRequest(compact: true)
+        check("fleet events request",
+              fleetEvReq.url?.absoluteString == "http://m1pro:8788/api/fleet/events?view=compact"
+                  && fleetEvReq.value(forHTTPHeaderField: "Accept") == "text/event-stream")
         let dtReq = try client.dropTextRequest(text: "hello", target: "iphone", from: "Mac")
         let dtBody = try JSONSerialization.jsonObject(with: dtReq.httpBody ?? Data()) as? NSDictionary
         check("drop text request", dtReq.httpMethod == "POST"
@@ -530,6 +539,52 @@ enum SelfTest {
         let evReq = client.dropEventsRequest()
         check("drop events request", evReq.url?.absoluteString == "http://m1pro:8788/api/drop/events"
             && evReq.value(forHTTPHeaderField: "Accept") == "text/event-stream")
+    }
+
+    private static func cachingAndThumbnails() throws {
+        let fleet = try Fixture.load("fleet-online")
+        let hubA = URL(string: "http://127.0.0.1:8788")!
+        let hubB = URL(string: "http://m1pro:8788")!
+        let tempCache = FileManager.default.temporaryDirectory
+            .appending(path: "fleet-cache-test-\(UUID().uuidString).json")
+        defer { SnapshotDiskCache.clear(at: tempCache) }
+
+        let secretItem = DropItem(
+            id: "drp_sec", kind: "secret", target: "mac", from: "iPhone", fromDeviceId: "iphone",
+            createdAt: 1000, expiresAt: 2000, pinned: false, text: "do-not-cache", fileName: nil, mimeType: nil, size: nil
+        )
+        let normalItem = DropItem(
+            id: "drp_txt", kind: "text", target: "all", from: "iPhone", fromDeviceId: "iphone",
+            createdAt: 1000, expiresAt: 9000, pinned: false, text: "hello", fileName: nil, mimeType: nil, size: 5
+        )
+        let drop = DropSnapshot(
+            authorized: true,
+            targets: [DropTarget(id: "all", name: "All", kind: "all")],
+            items: [secretItem, normalItem],
+            sent: [secretItem],
+            stats: DropStats(count: 2, sentCount: 1, totalBytes: 5, maxTotalBytes: nil),
+            detectedDeviceId: "mac",
+            webauthn: nil
+        )
+        SnapshotDiskCache.save(SnapshotCachePayload(hubURL: hubA.absoluteString, savedAt: Date(), fleet: fleet, drop: drop), to: tempCache)
+
+        let rawOnDisk = try String(contentsOf: tempCache, encoding: .utf8)
+        check("cache: strips secret items before writing to disk",
+              !rawOnDisk.contains("do-not-cache") && !rawOnDisk.contains("drp_sec") && rawOnDisk.contains("drp_txt"))
+
+        let loaded = SnapshotDiskCache.load(for: hubA, from: tempCache)
+        check("cache: round-trips FleetSnapshot and sanitized DropSnapshot",
+              loaded?.fleet == fleet && loaded?.drop?.items.map(\.id) == ["drp_txt"] && loaded?.drop?.sentItems.isEmpty == true)
+        check("cache: ignores cache for a different Hub URL",
+              SnapshotDiskCache.load(for: hubB, from: tempCache) == nil)
+
+        if let iconURL = Bundle.main.url(forResource: "lumex-icon", withExtension: "png"),
+           let thumb = FleetStore.makeThumbnail(for: iconURL) {
+            check("thumbnail: CGImageSource downsamples to <= 96px",
+                  max(thumb.size.width, thumb.size.height) <= 96 && min(thumb.size.width, thumb.size.height) > 0)
+        } else {
+            check("thumbnail: CGImageSource downsamples to <= 96px", false)
+        }
     }
 
     private static func addresses() {

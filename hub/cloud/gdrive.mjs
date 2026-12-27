@@ -13,6 +13,7 @@ export default {
   name: 'Google Drive',
   /** rclone has its own Google login. */
   needsToken: false,
+  refreshMs: 300_000,
   async load({ options, rcloneAbout }) {
     const { total, used, other = 0, trashed = 0 } = await rcloneAbout(options.remote);
     if (!Number.isFinite(used)) throw new Error('No storage numbers from rclone');

@@ -346,6 +346,17 @@ export function createShrinker({
     return { output, ext: '.mp4', formatChange: plan.formatChange };
   }
 
+async function isAnimatedWebp(filePath) {
+  const fh = await fs.promises.open(filePath, 'r');
+  try {
+    const buf = Buffer.alloc(4096);
+    const { bytesRead } = await fh.read(buf, 0, 4096, 0);
+    return buf.subarray(0, bytesRead).includes('ANIM');
+  } finally {
+    await fh.close();
+  }
+}
+
   async function shrinkPhoto(job, dir, input) {
     const preset = PHOTO_PRESETS[job.preset];
     const props = await exec(job, tools.sips, ['-g', 'pixelWidth', '-g', 'pixelHeight', '-g', 'format', '-g', 'hasAlpha', input], { timeout: PHOTO_TIMEOUT_MS });
@@ -353,7 +364,7 @@ export function createShrinker({
     const longest = Math.max(Number(prop('pixelWidth')) || 0, Number(prop('pixelHeight')) || 0);
     if (!longest) throw fail('This photo could not be read.');
     const source = String(prop('format')).toLowerCase();
-    if (source === 'webp' && fs.readFileSync(input).subarray(0, 4096).includes('ANIM')) throw fail('Animated images are not supported.');
+    if (source === 'webp' && await isAnimatedWebp(input)) throw fail('Animated images are not supported.');
     const alpha = prop('hasAlpha') === 'yes';
     let format = preset.format;
     if (format === 'same') format = /^hei[cf]$/.test(source) ? 'heic' : ['png', 'webp'].includes(source) && available.web ? 'webp' : 'jpeg';
@@ -374,10 +385,14 @@ export function createShrinker({
     const output = path.join(dir, `out${ext}`);
     await exec(job, tools.sips, ['-s', 'format', format, '-s', 'formatOptions', String(preset.quality), ...resize, input, '--out', output], { timeout: PHOTO_TIMEOUT_MS });
     // sips can report success without writing anything.
-    if (!fs.existsSync(output)) throw fail('This photo could not be converted.');
+    try {
+      await fs.promises.access(output);
+    } catch {
+      throw fail('This photo could not be converted.');
+    }
     if (!job.keepLocation) {
-      const buf = fs.readFileSync(output);
-      if (scrubLocation(buf)) fs.writeFileSync(output, buf);
+      const buf = await fs.promises.readFile(output);
+      if (scrubLocation(buf)) await fs.promises.writeFile(output, buf);
     }
     return { output, ext, formatChange: format === 'jpeg' && !['jpeg', 'png'].includes(source) };
   }

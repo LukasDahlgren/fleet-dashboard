@@ -355,5 +355,6 @@ export function createServiceRegistry({
     getWakePhaseForMachine,
     getLumexTransitionForMachine,
     cancelWakeJobsForMachine,
+    hasActiveTransitions: () => activeTransitions.size > 0 || wakeJobs.size > 0,
   };
 }

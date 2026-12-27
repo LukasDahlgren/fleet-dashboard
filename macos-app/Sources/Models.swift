@@ -2,7 +2,7 @@ import Foundation
 
 /// The parts of `GET /api/fleet` the menu bar shows. Everything except ids is optional, so a Hub
 /// that adds, drops or nulls fields still decodes.
-struct FleetSnapshot: Decodable, Equatable, Sendable {
+struct FleetSnapshot: Codable, Equatable, Sendable {
     var hubName: String?
     var machines: [Machine]
     var services: [FleetService]
@@ -11,11 +11,24 @@ struct FleetSnapshot: Decodable, Equatable, Sendable {
         case hubName, machines, fleetServices
     }
 
+    init(hubName: String? = nil, machines: [Machine], services: [FleetService] = []) {
+        self.hubName = hubName
+        self.machines = machines
+        self.services = services
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         hubName = try c.decodeIfPresent(String.self, forKey: .hubName)
         machines = try c.decode(LossyArray<Machine>.self, forKey: .machines).elements
         services = try c.decodeIfPresent(LossyArray<FleetService>.self, forKey: .fleetServices)?.elements ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(hubName, forKey: .hubName)
+        try c.encode(machines, forKey: .machines)
+        try c.encode(services, forKey: .fleetServices)
     }
 }
 
@@ -36,8 +49,8 @@ private struct LossyArray<Element: Decodable>: Decodable {
     }
 }
 
-struct Machine: Decodable, Equatable, Sendable, Identifiable {
-    struct Sys: Decodable, Equatable, Sendable {
+struct Machine: Codable, Equatable, Sendable, Identifiable {
+    struct Sys: Codable, Equatable, Sendable {
         var cpuPct: Double?
         var ramUsedGb: Double?
         var ramTotalGb: Double?
@@ -45,19 +58,19 @@ struct Machine: Decodable, Equatable, Sendable, Identifiable {
         var diskTotalGb: Double?
     }
 
-    struct GPU: Decodable, Equatable, Sendable {
+    struct GPU: Codable, Equatable, Sendable {
         var utilPct: Double?
     }
 
-    struct AutoShutdown: Decodable, Equatable, Sendable {
+    struct AutoShutdown: Codable, Equatable, Sendable {
         var mode: String
         var minutes: Int?
         var remainingSec: Int?
         var pausedReason: String?
     }
 
-    struct Terminal: Decodable, Equatable, Sendable {
-        struct Session: Decodable, Equatable, Sendable {
+    struct Terminal: Codable, Equatable, Sendable {
+        struct Session: Codable, Equatable, Sendable {
             var label: String
             var url: String
             var fleet: Bool?
@@ -228,8 +241,8 @@ enum EnergyMode: String, CaseIterable, Sendable {
     }
 }
 
-struct FleetService: Decodable, Equatable, Sendable, Identifiable {
-    struct Action: Decodable, Equatable, Sendable {
+struct FleetService: Codable, Equatable, Sendable, Identifiable {
+    struct Action: Codable, Equatable, Sendable {
         var action: String
         var label: String?
         var confirm: Bool?
@@ -266,8 +279,12 @@ extension FleetService {
 }
 
 enum Format {
+    private static let numberStyle = FloatingPointFormatStyle<Double>.number
+        .precision(.fractionLength(0...1))
+        .locale(Locale(identifier: "en_US"))
+
     static func number(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "en_US")))
+        value.formatted(numberStyle)
     }
 
     static func percent(_ value: Double?) -> String {

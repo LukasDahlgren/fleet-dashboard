@@ -21,7 +21,7 @@ app="build/Fleet.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
-swiftc -swift-version 6 -O -parse-as-library \
+swiftc -swift-version 6 -O -whole-module-optimization -parse-as-library \
   -target arm64-apple-macosx14.0 \
   -module-name Fleet \
   -o "$app/Contents/MacOS/Fleet" \

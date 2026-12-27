@@ -1,6 +1,6 @@
 import Foundation
 
-struct DropTarget: Decodable, Equatable, Sendable, Identifiable {
+struct DropTarget: Codable, Equatable, Sendable, Identifiable {
     var id: String
     var name: String
     var kind: String?
@@ -16,7 +16,7 @@ struct DropTarget: Decodable, Equatable, Sendable, Identifiable {
     }
 }
 
-struct DropItem: Decodable, Equatable, Sendable, Identifiable {
+struct DropItem: Codable, Equatable, Sendable, Identifiable {
     var id: String
     var kind: String
     var target: String?
@@ -77,25 +77,25 @@ struct DropItem: Decodable, Equatable, Sendable, Identifiable {
     }
 }
 
-struct DropStats: Decodable, Equatable, Sendable {
+struct DropStats: Codable, Equatable, Sendable {
     var count: Int
     var sentCount: Int?
     var totalBytes: Int
     var maxTotalBytes: Int?
 }
 
-struct DropWebAuthnStatus: Decodable, Equatable, Sendable {
+struct DropWebAuthnStatus: Codable, Equatable, Sendable {
     var enrolled: Bool?
     var eligible: Bool?
 }
 
-struct DropSecretReveal: Decodable, Equatable, Sendable {
+struct DropSecretReveal: Codable, Equatable, Sendable {
     var id: String
     var text: String
     var expiresAt: Double?
 }
 
-struct DropSnapshot: Decodable, Equatable, Sendable {
+struct DropSnapshot: Codable, Equatable, Sendable {
     var authorized: Bool?
     var targets: [DropTarget]
     var items: [DropItem]
@@ -107,6 +107,21 @@ struct DropSnapshot: Decodable, Equatable, Sendable {
     var isAuthorized: Bool { authorized ?? true }
     var sentItems: [DropItem] { sent ?? [] }
     var isWebAuthnEnrolled: Bool { webauthn?.enrolled == true }
+
+    /// Strips all secret items before writing to the on-disk snapshot cache.
+    func sanitizedForCache() -> DropSnapshot {
+        let hadSecret = items.contains(where: \.isSecret) || (sent?.contains(where: \.isSecret) ?? false)
+        guard hadSecret else { return self }
+        var copy = self
+        copy.items = items.filter { !$0.isSecret }
+        copy.sent = sent?.filter { !$0.isSecret }
+        if var s = copy.stats {
+            s.count = copy.items.count
+            if s.sentCount != nil { s.sentCount = copy.sent?.count ?? 0 }
+            copy.stats = s
+        }
+        return copy
+    }
 }
 
 extension Format {

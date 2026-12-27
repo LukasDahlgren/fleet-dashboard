@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 export const FLEET_SESSION = 'fleet';
 const SESSION_ID_RE = /^session:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SERVER_RE = /^(?:(?:https?|ssh):\/\/)?[a-z0-9][a-z0-9.@_-]*(?::\d{1,5})?$/i;
-const MAX_AGE_MS = 5000;
+const MAX_AGE_MS = 15_000;
 const FIRST_LOOK_MS = 1500;
 const REX_PATHS = [
   '/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex',
@@ -41,14 +41,22 @@ export function createTerminals({ rexPath, runRex } = {}) {
   const inFlight = new Map(); // machine id -> Promise of the refreshed entry
   const opening = new Map();  // machine id -> Promise, so a double tap makes one session
 
+  let resolvedBin;
+  // A Hub started from inside a Rex terminal must not inherit that terminal's server.
+  const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('REX_')));
+
   const exec = runRex || ((args) => new Promise((resolve, reject) => {
-    const bin = rexPath || REX_PATHS.find((p) => fs.existsSync(p));
-    if (!bin) return reject(new Error('Rex is not installed on the Hub.'));
-    // A Hub started from inside a Rex terminal must not inherit that terminal's server.
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('REX_')));
-    execFile(bin, ['--autostart=false', '--timeout', '10s', ...args], { timeout: 12_000, env }, (err, stdout) => {
-      if (err) reject(err);
-      else resolve(String(stdout));
+    if (resolvedBin === undefined) {
+      resolvedBin = rexPath || REX_PATHS.find((p) => fs.existsSync(p)) || null;
+    }
+    if (!resolvedBin) return reject(new Error('Rex is not installed on the Hub.'));
+    execFile(resolvedBin, ['--autostart=false', '--timeout', '10s', ...args], { timeout: 12_000, env: cleanEnv }, (err, stdout) => {
+      if (err) {
+        if (!rexPath && err.code === 'ENOENT') resolvedBin = undefined;
+        reject(err);
+      } else {
+        resolve(String(stdout));
+      }
     });
   }));
 

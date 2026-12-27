@@ -2,6 +2,8 @@ import http from 'node:http';
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { collectMacStatus, setKeepAwake, cleanupMacMetrics } from './mac-metrics.mjs';
@@ -72,7 +74,12 @@ const pushStore = createPushStore({
 });
 const accountStore = createAccountStore({ dataDir: DROP_DIR });
 const logoStore = createLogoStore({ dataDir: DROP_DIR });
-const cloud = createCloud({ config: config.cloud, dataDir: DROP_DIR, notify: (message) => pushStore.notifyAll(message) });
+const cloud = createCloud({
+  config: config.cloud,
+  dataDir: DROP_DIR,
+  notify: (message) => pushStore.notifyAll(message),
+  onUpdate: () => invalidateFleetCache(),
+});
 const shrinker = createShrinker({
   dataDir: DROP_DIR,
   dropStore,
@@ -100,8 +107,14 @@ const history = []; // { ts, totalW, machines: { [id]: { w, cpu, gpu } } }
 let lastHistoryAt = 0;
 
 let fleetCache = { at: 0, data: null };
+let fleetGen = 0;
 let inFlightFleet = null;
+let inFlightFreshFleet = null; // { gen, promise }
 const CACHE_TTL_MS = 2000;
+const LOCAL_SSH_TTL_MS = 30_000;
+let localSshCache = { at: 0, open: false };
+let inFlightLocalSsh = null;
+const lastMachineOnline = new Map();      // machineId -> boolean
 const activeModeTarget = new Map();       // machineId -> 'RemoteLow' | 'RemoteHigh' | 'Normal'
 const activeRestart = new Map();          // machineId -> { startedAt, sawOffline }
 const activeWake = new Map();             // machineId -> when a plain wake was sent; cleared once it answers
@@ -111,11 +124,32 @@ const WAKE_POLL_MS = Number(process.env.FLEET_WAKE_POLL_MS || 2500);
 const WAKE_START_TIMEOUT_MS = Number(process.env.FLEET_WAKE_START_TIMEOUT_MS || 180_000);
 const RESTART_TIMEOUT_MS = 120_000;
 
+const fleetSseClients = new Set();        // { req, res, viewKey, lastEtag, hb }
+const dropSseClients = new Set();         // { res, hb, unsub }
+let lastClientActivityAt = 0;
+let bgTimer = null;
+let bgTimerTargetAt = 0;
+let bgStopped = false;
+
+function markClientActivity() {
+  lastClientActivityAt = Date.now();
+  bumpPollLoop();
+}
+
+function invalidateFleetCache({ refreshIfObserved = true } = {}) {
+  fleetCache.at = 0;
+  fleetGen += 1;
+  bumpPollLoop();
+  if (refreshIfObserved && fleetSseClients.size > 0 && !bgStopped) {
+    void getFleetCached(true).catch(() => {});
+  }
+}
+
 const serviceRegistry = createServiceRegistry({
   config,
   fetchJson,
   sendWakeOnLan,
-  invalidateCache: () => { fleetCache.at = 0; },
+  invalidateCache: () => invalidateFleetCache(),
   wakePollMs: WAKE_POLL_MS,
   wakeTimeoutMs: WAKE_START_TIMEOUT_MS,
   run,
@@ -156,26 +190,72 @@ function extractHost(urlStr) {
   }
 }
 
-async function getTailscaleIp() {
-  for (const bin of ['/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', 'tailscale']) {
-    const res = await run(bin, ['ip', '-4'], 3000);
+async function isLocalSshOpen() {
+  const now = Date.now();
+  if (localSshCache.at > 0 && now - localSshCache.at < LOCAL_SSH_TTL_MS) return localSshCache.open;
+  if (!inFlightLocalSsh) {
+    inFlightLocalSsh = isTcpPortOpen('127.0.0.1', 22, 400)
+      .then((open) => {
+        localSshCache = { at: Date.now(), open };
+        return open;
+      })
+      .finally(() => {
+        inFlightLocalSsh = null;
+      });
+  }
+  return inFlightLocalSsh;
+}
+
+const TAILSCALE_BINS = ['/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', 'tailscale'];
+let cachedTailscaleBin = null;
+
+async function runTailscale(args, timeout = 3000) {
+  if (cachedTailscaleBin) {
+    const res = await run(cachedTailscaleBin, args, timeout);
+    if (res.ok) return res;
+    cachedTailscaleBin = null;
+  }
+  for (const bin of TAILSCALE_BINS) {
+    const res = await run(bin, args, timeout);
     if (res.ok) {
-      const ip = res.stdout.trim().split(/\r?\n/)[0];
-      if (/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip)) return ip;
+      cachedTailscaleBin = bin;
+      return res;
     }
+  }
+  return { ok: false, stdout: '' };
+}
+
+async function getTailscaleIp() {
+  const res = await runTailscale(['ip', '-4'], 3000);
+  if (res.ok) {
+    const ip = res.stdout.trim().split(/\r?\n/)[0];
+    if (/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip)) return ip;
   }
   return null;
 }
 
 const TAILSCALE_PEERS_TTL_MS = 60_000;
 let tailscalePeersCache = { at: 0, peers: { byIp: new Map(), list: [] } };
+let statusFilePeersCache = { path: null, mtimeNs: -1n, size: -1n, ino: -1n, peers: { byIp: new Map(), list: [] } };
 let inFlightTailscalePeers = null;
 
 async function getTailscalePeers() {
   const statusFile = process.env.FLEET_TAILSCALE_STATUS_FILE;
   if (statusFile) {
     try {
-      return parseTailscaleStatus(fs.readFileSync(statusFile, 'utf8'));
+      const st = await fs.promises.stat(statusFile, { bigint: true });
+      if (
+        statusFilePeersCache.path === statusFile
+        && statusFilePeersCache.mtimeNs === st.mtimeNs
+        && statusFilePeersCache.size === st.size
+        && statusFilePeersCache.ino === st.ino
+      ) {
+        return statusFilePeersCache.peers;
+      }
+      const raw = await fs.promises.readFile(statusFile, 'utf8');
+      const peers = parseTailscaleStatus(raw);
+      statusFilePeersCache = { path: statusFile, mtimeNs: st.mtimeNs, size: st.size, ino: st.ino, peers };
+      return peers;
     } catch {
       return { byIp: new Map(), list: [] };
     }
@@ -186,13 +266,11 @@ async function getTailscalePeers() {
   }
   if (!inFlightTailscalePeers) {
     const req = (async () => {
-      for (const bin of ['/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', 'tailscale']) {
-        const res = await run(bin, ['status', '--json'], 2500);
-        if (res.ok && res.stdout.trim()) {
-          const peers = parseTailscaleStatus(res.stdout);
-          tailscalePeersCache = { at: Date.now(), peers };
-          return peers;
-        }
+      const res = await runTailscale(['status', '--json'], 2500);
+      if (res.ok && res.stdout.trim()) {
+        const peers = parseTailscaleStatus(res.stdout);
+        tailscalePeersCache = { at: Date.now(), peers };
+        return peers;
       }
       const empty = { byIp: new Map(), list: [] };
       tailscalePeersCache = { at: Date.now(), peers: empty };
@@ -341,11 +419,17 @@ async function pollWindowsMachine(machineCfg, forceFresh = false) {
   const baseUrl = machineCfg.agentUrl.replace(/\/+$/, '');
   const host = extractHost(baseUrl);
   const statusUrl = forceFresh ? `${baseUrl}/api/status?fresh=1` : `${baseUrl}/api/status`;
+  const wasOffline = lastMachineOnline.get(machineCfg.id) === false;
+  const isTransitioning = isWaking(machineCfg.id)
+    || Boolean(serviceRegistry.getWakePhaseForMachine(machineCfg.id))
+    || activeRestart.has(machineCfg.id);
+  const timeoutMs = (wasOffline && !isTransitioning) ? 1200 : (forceFresh ? 10_000 : 3500);
   const [res, sshOpen] = await Promise.all([
-    fetchJson(statusUrl, { timeoutMs: forceFresh ? 10_000 : 3500 }),
+    fetchJson(statusUrl, { timeoutMs }),
     isTcpPortOpen(host, 22, 600),
   ]);
   if (!res.ok || !res.data) {
+    lastMachineOnline.set(machineCfg.id, false);
     return {
       id: machineCfg.id,
       kind: 'windows',
@@ -373,6 +457,7 @@ async function pollWindowsMachine(machineCfg, forceFresh = false) {
       },
     };
   }
+  lastMachineOnline.set(machineCfg.id, true);
   activeWake.delete(machineCfg.id);
   const normalized = normalizeWinAgent(machineCfg, res.data);
   normalized.sshReachable = sshOpen;
@@ -414,7 +499,7 @@ async function collectFleet(forceFresh = false) {
   const results = await Promise.all(
     config.machines.map(async (m) => {
       if (m.type === 'local-mac') {
-        const [status, sshOpen] = await Promise.all([collectMacStatus(m), isTcpPortOpen('127.0.0.1', 22, 400)]);
+        const [status, sshOpen] = await Promise.all([collectMacStatus(m), isLocalSshOpen()]);
         return { ...status, sshReachable: sshOpen || Boolean(status.services?.SSH) };
       }
       if (m.type === 'remote-win') return pollWindowsMachine(m, forceFresh);
@@ -491,9 +576,50 @@ async function collectFleet(forceFresh = false) {
       totalWallW: Math.round(totalWallW),
     },
     fleetServices,
+    projects: cloud.projects(),
     machines: results,
     history,
   };
+}
+
+function hasActiveTransitions() {
+  return activeWake.size > 0
+    || activeRestart.size > 0
+    || activeModeTarget.size > 0
+    || serviceRegistry.hasActiveTransitions();
+}
+
+function computePollIntervalMs() {
+  if (hasActiveTransitions()) return 3000;
+  if (fleetSseClients.size > 0 || (lastClientActivityAt > 0 && Date.now() - lastClientActivityAt < 20_000)) return 4000;
+  if (autoShutdownRules.size > 0) return 15_000;
+  return 60_000;
+}
+
+function scheduleNextPoll(delayMs = computePollIntervalMs()) {
+  if (bgStopped) return;
+  if (bgTimer) clearTimeout(bgTimer);
+  bgTimerTargetAt = Date.now() + delayMs;
+  bgTimer = setTimeout(async () => {
+    bgTimer = null;
+    bgTimerTargetAt = 0;
+    if (bgStopped) return;
+    try {
+      await getFleetCached(true);
+    } catch {
+      // ignore transient background poll errors
+    }
+    scheduleNextPoll();
+  }, delayMs);
+  bgTimer.unref();
+}
+
+function bumpPollLoop() {
+  if (bgStopped || !bgTimer) return;
+  const desired = computePollIntervalMs();
+  if (bgTimerTargetAt - Date.now() > desired + 250) {
+    scheduleNextPoll(desired);
+  }
 }
 
 async function getFleetCached(force = false, freshAgent = false) {
@@ -501,10 +627,36 @@ async function getFleetCached(force = false, freshAgent = false) {
   if (!force && !freshAgent && fleetCache.data && now - fleetCache.at < CACHE_TTL_MS) {
     return fleetCache.data;
   }
-  if (freshAgent || !inFlightFleet) {
-    const req = collectFleet(freshAgent)
+  if (freshAgent) {
+    if (inFlightFreshFleet && inFlightFreshFleet.gen === fleetGen) {
+      return inFlightFreshFleet.promise;
+    }
+    const gen = fleetGen;
+    const req = collectFleet(true)
       .then((data) => {
-        fleetCache = { at: Date.now(), data };
+        if (gen === fleetGen || !fleetCache.data) {
+          fleetCache = { at: Date.now(), data };
+          broadcastFleetSse(data);
+        }
+        return data;
+      });
+    const entry = { gen, promise: req };
+    inFlightFreshFleet = entry;
+    inFlightFleet = req;
+    req.finally(() => {
+      if (inFlightFreshFleet === entry) inFlightFreshFleet = null;
+      if (inFlightFleet === req) inFlightFleet = null;
+    });
+    return req;
+  }
+  if (!inFlightFleet) {
+    const gen = fleetGen;
+    const req = collectFleet(false)
+      .then((data) => {
+        if (gen === fleetGen || !fleetCache.data) {
+          fleetCache = { at: Date.now(), data };
+          broadcastFleetSse(data);
+        }
         return data;
       });
     inFlightFleet = req;
@@ -516,11 +668,167 @@ async function getFleetCached(force = false, freshAgent = false) {
   return inFlightFleet;
 }
 
-/** What clients see: pins resolved to live state. The full process list has its own endpoint. */
-function fleetView(data) {
-  const prefs = prefsStore.get();
+const COMPRESSIBLE_RE = /^(?:text\/|application\/(?:javascript|json|manifest\+json)|image\/svg\+xml)/i;
+
+function isCompressibleType(contentType) {
+  return COMPRESSIBLE_RE.test(String(contentType || ''));
+}
+
+function pickEncoding(req) {
+  const raw = String(req?.headers?.['accept-encoding'] || '');
+  if (!raw) return null;
+  let brQ = -1;
+  let gzipQ = -1;
+  for (const part of raw.split(',')) {
+    const [encRaw, ...params] = part.trim().toLowerCase().split(';');
+    const enc = encRaw.trim();
+    let q = 1;
+    for (const p of params) {
+      const m = p.trim().match(/^q=([0-9.]+)$/);
+      if (m) q = Number(m[1]);
+    }
+    if (Number.isNaN(q)) continue;
+    if (enc === 'br') brQ = q;
+    else if (enc === 'gzip') gzipQ = q;
+  }
+  if (brQ > 0) return 'br';
+  if (gzipQ > 0) return 'gzip';
+  return null;
+}
+
+function etagMatches(req, etag) {
+  const inm = req?.headers?.['if-none-match'];
+  if (!inm || !etag) return false;
+  const clean = (s) => s.trim().replace(/^W\//, '');
+  const target = clean(etag);
+  return inm.split(',').some((tag) => {
+    const t = tag.trim();
+    return t === '*' || clean(t) === target;
+  });
+}
+
+function makeWeakEtag(input) {
+  return `W/"${crypto.createHash('sha1').update(input).digest('hex').slice(0, 16)}"`;
+}
+
+function compressBuffer(buf, enc) {
+  if (enc === 'br') {
+    return zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } });
+  }
+  if (enc === 'gzip') {
+    return zlib.gzipSync(buf, { level: 6 });
+  }
+  return buf;
+}
+
+function compactMachine(m) {
+  const out = {
+    id: m.id,
+    kind: m.kind,
+    name: m.name,
+    online: m.online,
+    sshReachable: m.sshReachable,
+  };
+  if (m.terminal !== undefined) out.terminal = m.terminal;
+  if (m.kind === 'windows') {
+    out.mode = m.mode;
+    if (m.modeBusy !== undefined) out.modeBusy = m.modeBusy;
+    if (m.modeTarget !== undefined) out.modeTarget = m.modeTarget;
+    if (m.lumexTransition !== undefined) out.lumexTransition = m.lumexTransition;
+    if (m.waking !== undefined) out.waking = m.waking;
+    if (m.wakeStartPhase !== undefined) out.wakeStartPhase = m.wakeStartPhase;
+    if (m.restarting !== undefined) out.restarting = m.restarting;
+    if (m.autoShutdown !== undefined) out.autoShutdown = m.autoShutdown;
+    if (m.sys) {
+      out.sys = {
+        cpuPct: m.sys.cpuPct,
+        ramUsedGb: m.sys.ramUsedGb,
+        ramTotalGb: m.sys.ramTotalGb,
+        diskFreeGb: m.sys.diskFreeGb,
+        diskTotalGb: m.sys.diskTotalGb,
+      };
+    }
+    if (m.gpu) out.gpu = { utilPct: m.gpu.utilPct };
+  } else {
+    if (m.cpuPct !== undefined) out.cpuPct = m.cpuPct;
+    if (m.ramUsedGb !== undefined) out.ramUsedGb = m.ramUsedGb;
+    if (m.ramTotalGb !== undefined) out.ramTotalGb = m.ramTotalGb;
+    if (m.diskFreeGb !== undefined) out.diskFreeGb = m.diskFreeGb;
+    if (m.diskTotalGb !== undefined) out.diskTotalGb = m.diskTotalGb;
+    if (m.keepAwake !== undefined) out.keepAwake = m.keepAwake;
+    if (m.gpu) out.gpu = { utilPct: m.gpu.utilPct };
+  }
+  return out;
+}
+
+function compactService(s) {
+  const out = {
+    id: s.id,
+    name: s.name,
+    icon: s.icon,
+    machineId: s.machineId,
+    machineName: s.machineName,
+    running: s.running,
+    degraded: s.degraded,
+    statusText: s.statusText,
+    url: s.url,
+  };
+  if (s.streaming !== undefined) out.streaming = s.streaming;
+  if (s.transition !== undefined) out.transition = s.transition;
+  if (s.busy !== undefined) out.busy = s.busy;
+  if (s.startAction !== undefined) out.startAction = s.startAction;
+  if (s.stopAction !== undefined) out.stopAction = s.stopAction;
+  return out;
+}
+
+function parseFleetViewKey(urlStr) {
+  const parsed = new URL(urlStr || '/api/fleet', 'http://localhost');
+  const rawView = parsed.searchParams.get('view');
+  const view = rawView === 'web' || rawView === 'compact' ? rawView : 'default';
+  const includeHistory = parsed.searchParams.get('history') === '1';
   return {
-    ...data,
+    force: parsed.searchParams.get('fresh') === '1',
+    view,
+    includeHistory,
+    viewKey: includeHistory ? `${view}+history` : view,
+  };
+}
+
+/** What clients see: pins resolved to live state. The full process list has its own endpoint. */
+function buildFleetView(data, prefs, viewKey) {
+  const includeHistory = viewKey.endsWith('+history');
+  const view = includeHistory ? viewKey.slice(0, -'+history'.length) : viewKey;
+  if (view === 'compact') {
+    return {
+      ts: data.ts,
+      hubName: data.hubName,
+      machines: data.machines.map(compactMachine),
+      fleetServices: data.fleetServices.map(compactService),
+      ...(includeHistory ? { history: data.history } : {}),
+    };
+  }
+  if (view === 'web') {
+    return {
+      ts: data.ts,
+      hubName: data.hubName,
+      fleetServices: data.fleetServices,
+      projects: data.projects,
+      prefs,
+      machines: data.machines.map(({ processes = null, topProcs = [], runningApps, ...machine }) => ({
+        ...machine,
+        apps: supportsApps(findMachine(machine.id))
+          ? resolveApps(prefs.apps[machine.id], { online: machine.online, processes, runningApps })
+          : undefined,
+      })),
+      ...(includeHistory ? { history: data.history } : {}),
+    };
+  }
+  return {
+    ts: data.ts,
+    hubName: data.hubName,
+    summary: data.summary,
+    fleetServices: data.fleetServices,
+    projects: data.projects,
     prefs,
     machines: data.machines.map(({ processes = null, topProcs = [], runningApps, ...machine }) => {
       const pins = prefs.pinnedProcesses[machine.id] || [];
@@ -534,15 +842,111 @@ function fleetView(data) {
         topProcs: topUnpinned(processes || topProcs, pins),
       };
     }),
+    ...(includeHistory ? { history: data.history } : {}),
   };
 }
 
-function sendJson(res, status, payload) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-  });
-  res.end(JSON.stringify(payload));
+function hashableViewPayload(payload) {
+  const { ts: _ts, machines, ...rest } = payload;
+  return {
+    ...rest,
+    machines: Array.isArray(machines)
+      ? machines.map(({ ts: _mts, ...m }) => m)
+      : machines,
+  };
+}
+
+let fleetEncodedMemo = { data: null, prefs: null, views: new Map() };
+
+function getEncodedFleetView(data, viewKey = 'default') {
+  const prefs = prefsStore.get();
+  if (fleetEncodedMemo.data !== data || fleetEncodedMemo.prefs !== prefs) {
+    fleetEncodedMemo = { data, prefs, views: new Map() };
+  }
+  let encoded = fleetEncodedMemo.views.get(viewKey);
+  if (encoded) return encoded;
+  const payload = buildFleetView(data, prefs, viewKey);
+  const rawStr = JSON.stringify(payload);
+  const raw = Buffer.from(rawStr, 'utf8');
+  const etag = makeWeakEtag(JSON.stringify(hashableViewPayload(payload)));
+  encoded = { etag, rawStr, raw, gzip: null, br: null };
+  fleetEncodedMemo.views.set(viewKey, encoded);
+  return encoded;
+}
+
+function broadcastFleetSse(data) {
+  if (!data || fleetSseClients.size === 0) return;
+  for (const client of [...fleetSseClients]) {
+    if (client.res.writableEnded || client.req.destroyed) {
+      clearInterval(client.hb);
+      fleetSseClients.delete(client);
+      continue;
+    }
+    const encoded = getEncodedFleetView(data, client.viewKey);
+    if (encoded.etag === client.lastEtag) continue;
+    client.lastEtag = encoded.etag;
+    client.res.write(`event: fleet\nid: ${encoded.etag}\ndata: ${encoded.rawStr}\n\n`);
+  }
+}
+
+function sendEncodedJson(req, res, status, encoded, { cacheControl = 'private, no-cache' } = {}) {
+  const headers = {
+    'Cache-Control': cacheControl,
+    ETag: encoded.etag,
+    Vary: 'Accept-Encoding',
+  };
+  if (etagMatches(req, encoded.etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  let body = encoded.raw;
+  let enc = null;
+  if (encoded.raw.length >= 1024) {
+    enc = pickEncoding(req);
+    if (enc === 'br') {
+      if (!encoded.br) encoded.br = compressBuffer(encoded.raw, 'br');
+      body = encoded.br;
+    } else if (enc === 'gzip') {
+      if (!encoded.gzip) encoded.gzip = compressBuffer(encoded.raw, 'gzip');
+      body = encoded.gzip;
+    }
+  }
+  headers['Content-Type'] = 'application/json; charset=utf-8';
+  headers['Content-Length'] = String(body.length);
+  if (enc) headers['Content-Encoding'] = enc;
+  res.writeHead(status, headers);
+  res.end(body);
+}
+
+function sendJson(res, status, payload, { req = null, etag = false, cacheControl = 'no-store' } = {}) {
+  const raw = Buffer.from(JSON.stringify(payload), 'utf8');
+  const headers = {
+    'Cache-Control': cacheControl,
+  };
+  if (req) headers.Vary = 'Accept-Encoding';
+  if (etag) {
+    const tag = typeof etag === 'string' ? etag : makeWeakEtag(raw);
+    headers.ETag = tag;
+    if (req && etagMatches(req, tag)) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+  }
+  let body = raw;
+  let enc = null;
+  if (req && raw.length >= 1024) {
+    enc = pickEncoding(req);
+    if (enc) {
+      body = compressBuffer(raw, enc);
+      headers['Content-Encoding'] = enc;
+    }
+  }
+  headers['Content-Type'] = 'application/json; charset=utf-8';
+  headers['Content-Length'] = String(body.length);
+  res.writeHead(status, headers);
+  res.end(body);
 }
 
 function readJsonBody(req, maxBytes = 8192) {
@@ -591,23 +995,70 @@ function verifyMutationRequest(req) {
   return null;
 }
 
-function serveStatic(res, relPath, extraHeaders = {}) {
-  const safeName = path.basename(relPath);
-  const full = path.join(PUBLIC_DIR, safeName);
-  fs.readFile(full, (err, buf) => {
-    if (err) {
+const staticCache = new Map(); // fullPath -> { mtimeMs, size, etag, contentType, compressible, raw, gzip, br }
+
+async function serveStaticFile(req, res, full, { cacheControl, extraHeaders = {} } = {}) {
+  let st;
+  try {
+    st = await fs.promises.stat(full);
+  } catch {
+    staticCache.delete(full);
+    res.writeHead(404);
+    res.end('Not found');
+    return;
+  }
+  let entry = staticCache.get(full);
+  if (!entry || entry.mtimeMs !== st.mtimeMs || entry.size !== st.size) {
+    let raw;
+    try {
+      raw = await fs.promises.readFile(full);
+    } catch {
+      staticCache.delete(full);
       res.writeHead(404);
       res.end('Not found');
       return;
     }
-    const ext = path.extname(safeName);
-    res.writeHead(200, {
-      'Content-Type': CONTENT_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' || safeName === 'sw.js' ? 'no-cache' : 'public, max-age=3600',
-      ...extraHeaders,
-    });
-    res.end(buf);
-  });
+    const ext = path.extname(full).toLowerCase();
+    const contentType = CONTENT_TYPES[ext] || 'application/octet-stream';
+    const compressible = isCompressibleType(contentType);
+    entry = {
+      mtimeMs: st.mtimeMs,
+      size: st.size,
+      etag: `W/"${st.size}-${Math.trunc(st.mtimeMs)}"`,
+      contentType,
+      compressible,
+      raw,
+      gzip: compressible ? compressBuffer(raw, 'gzip') : null,
+      br: compressible ? compressBuffer(raw, 'br') : null,
+    };
+    staticCache.set(full, entry);
+  }
+  const headers = {
+    'Cache-Control': cacheControl,
+    ETag: entry.etag,
+    ...extraHeaders,
+  };
+  if (entry.compressible) headers.Vary = 'Accept-Encoding';
+  if (etagMatches(req, entry.etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  const enc = entry.compressible ? pickEncoding(req) : null;
+  const body = enc === 'br' ? entry.br : enc === 'gzip' ? entry.gzip : entry.raw;
+  headers['Content-Type'] = entry.contentType;
+  headers['Content-Length'] = String(body.length);
+  if (enc) headers['Content-Encoding'] = enc;
+  res.writeHead(200, headers);
+  res.end(body);
+}
+
+function serveStatic(req, res, relPath, extraHeaders = {}) {
+  const safeName = path.basename(relPath);
+  const full = path.join(PUBLIC_DIR, safeName);
+  const ext = path.extname(safeName).toLowerCase();
+  const cacheControl = ext === '.html' || safeName === 'sw.js' ? 'no-cache' : 'public, max-age=3600';
+  return serveStaticFile(req, res, full, { cacheControl, extraHeaders });
 }
 
 function findMachine(id) {
@@ -616,13 +1067,40 @@ function findMachine(id) {
 
 const supportsApps = (machine) => machine?.type === 'local-mac' || machine?.type === 'remote-win';
 
+const INSTALLED_APPS_TTL_MS = 60_000;
+const installedAppsCache = new Map(); // machineId -> { at, apps }
+const inFlightInstalledApps = new Map(); // machineId -> Promise
+
 /** Every app installed on the machine, as [{ id, name, process }]. */
-async function listInstalledApps(machine) {
-  if (machine.type === 'local-mac') return listMacApps();
-  const res = await fetchJson(`${machine.agentUrl.replace(/\/+$/, '')}/api/apps`, { timeoutMs: 18_000 });
-  if (res.ok && Array.isArray(res.data?.apps)) return res.data.apps;
-  if (res.status === 404) throw new Error(`Update the agent on ${machine.name || 'this PC'} to use app shortcuts.`);
-  throw new Error(res.data?.error || `${machine.name || 'This PC'} didn't answer.`);
+async function listInstalledApps(machine, { fresh = false } = {}) {
+  const now = Date.now();
+  const cached = installedAppsCache.get(machine.id);
+  if (!fresh && cached && now - cached.at < INSTALLED_APPS_TTL_MS) {
+    return cached.apps;
+  }
+  if (!fresh && inFlightInstalledApps.has(machine.id)) {
+    return inFlightInstalledApps.get(machine.id);
+  }
+  const job = (async () => {
+    if (machine.type === 'local-mac') return listMacApps();
+    const res = await fetchJson(`${machine.agentUrl.replace(/\/+$/, '')}/api/apps`, { timeoutMs: 18_000 });
+    if (res.ok && Array.isArray(res.data?.apps)) return res.data.apps;
+    if (res.status === 404) throw new Error(`Update the agent on ${machine.name || 'this PC'} to use app shortcuts.`);
+    throw new Error(res.data?.error || `${machine.name || 'This PC'} didn't answer.`);
+  })()
+    .then((apps) => {
+      installedAppsCache.set(machine.id, { at: Date.now(), apps });
+      return apps;
+    })
+    .catch((err) => {
+      installedAppsCache.delete(machine.id);
+      throw err;
+    })
+    .finally(() => {
+      if (inFlightInstalledApps.get(machine.id) === job) inFlightInstalledApps.delete(machine.id);
+    });
+  inFlightInstalledApps.set(machine.id, job);
+  return job;
 }
 
 async function handleAppAction(machine, action, body) {
@@ -631,24 +1109,27 @@ async function handleAppAction(machine, action, body) {
     const app = (await listInstalledApps(machine)).find((a) => a.id === appId);
     if (!app) return { status: 404, data: { error: 'That app is not installed.' } };
     prefsStore.addApp(machine.id, app);
+    if (fleetCache.data) broadcastFleetSse(fleetCache.data);
     return { status: 200, data: { ok: true } };
   }
   const saved = (prefsStore.get().apps[machine.id] || []).find((a) => a.id === appId);
   if (!saved) return { status: 404, data: { error: 'That app is not on this machine\'s list.' } };
   if (action === 'app-remove') {
     prefsStore.removeApp(machine.id, appId);
+    installedAppsCache.delete(machine.id);
+    if (fleetCache.data) broadcastFleetSse(fleetCache.data);
     return { status: 200, data: { ok: true } };
   }
   const open = action === 'app-open';
   if (machine.type === 'local-mac') {
     const result = await (open ? openMacApp(saved) : closeMacApp(saved));
-    fleetCache.at = 0;
+    invalidateFleetCache();
     return { status: 200, data: { ok: true, ...result } };
   }
   const res = await fetchJson(`${machine.agentUrl.replace(/\/+$/, '')}/api/apps`, {
     method: 'POST', body: { action: open ? 'open' : 'close', id: appId }, timeoutMs: 45_000,
   });
-  fleetCache.at = 0;
+  invalidateFleetCache();
   if (!res.ok) return { status: res.status || 502, data: { error: res.data?.error || res.error || `${saved.name} didn't respond.` } };
   return { status: 200, data: res.data };
 }
@@ -666,7 +1147,7 @@ async function handleAction(machineId, body) {
   if (action === 'terminal-open') {
     try {
       const url = await terminals.open(machine);
-      fleetCache.at = 0;
+      invalidateFleetCache();
       return { status: 200, data: { ok: true, url } };
     } catch (err) {
       return { status: 502, data: { error: err.message } };
@@ -683,7 +1164,7 @@ async function handleAction(machineId, body) {
   if (machine.type === 'local-mac') {
     if (action === 'keep-awake') {
       const res = setKeepAwake(Boolean(body?.enabled));
-      fleetCache.at = 0;
+      invalidateFleetCache();
       return { status: 200, data: { ok: true, ...res } };
     }
     return { status: 400, data: { error: `Unsupported Mac action: ${action}` } };
@@ -697,7 +1178,7 @@ async function handleAction(machineId, body) {
       }
       const wolRes = await sendWakeOnLan(machine.macAddress);
       activeWake.set(machine.id, Date.now());
-      fleetCache.at = 0;
+      invalidateFleetCache();
       return { status: 200, data: { ok: true, message: `WOL magic packet sent to ${wolRes.mac}`, ...wolRes } };
     }
 
@@ -712,7 +1193,7 @@ async function handleAction(machineId, body) {
       }
       if (rule.mode === 'off') autoShutdownRules.delete(machine.id);
       else autoShutdownRules.set(machine.id, rule);
-      fleetCache.at = 0;
+      invalidateFleetCache();
       const msg = rule.mode === 'off'
         ? 'Auto-shutdown off.'
         : rule.mode === 'countdown'
@@ -727,9 +1208,10 @@ async function handleAction(machineId, body) {
         return { status: 400, data: { error: 'Mode must be RemoteLow, RemoteHigh, or Normal.' } };
       }
       activeModeTarget.set(machine.id, mode);
+      bumpPollLoop();
       try {
         const res = await fetchJson(`${baseUrl}/api/mode`, { method: 'POST', body: { mode }, timeoutMs: 36_000 });
-        fleetCache.at = 0;
+        invalidateFleetCache();
         if (!res.ok) return { status: res.status || 502, data: { error: res.data?.error || res.error || 'Mode change failed.' } };
         return { status: 200, data: res.data };
       } finally {
@@ -745,7 +1227,7 @@ async function handleAction(machineId, body) {
       if (res.ok && action === 'restart') {
         activeRestart.set(machine.id, { startedAt: Date.now(), sawOffline: false });
       }
-      fleetCache.at = 0;
+      invalidateFleetCache();
       if (!res.ok) return { status: res.status || 502, data: { error: res.data?.error || res.error || `${action} failed.` } };
       return { status: 200, data: res.data };
     }
@@ -756,33 +1238,88 @@ async function handleAction(machineId, body) {
   return { status: 400, data: { error: `No actions supported for ${machine.type}` } };
 }
 
+const THUMB_ELIGIBLE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
+const inFlightThumbs = new Map(); // itemId -> Promise<string | null>
+
+function ensureDropThumb(item, sourcePath) {
+  const cleanMime = String(item.mimeType || '').split(';')[0].trim().toLowerCase();
+  if (!THUMB_ELIGIBLE_MIMES.has(cleanMime)) return Promise.resolve(null);
+  const thumbPath = dropStore.thumbPathFor(item.id);
+  if (!thumbPath) return Promise.resolve(null);
+  if (inFlightThumbs.has(item.id)) return inFlightThumbs.get(item.id);
+  const job = (async () => {
+    try {
+      const existing = await fs.promises.stat(thumbPath);
+      if (existing.size > 0) return thumbPath;
+    } catch {
+      // not generated yet
+    }
+    const tmpPath = `${thumbPath}.${process.pid}.${Date.now()}.part`;
+    try {
+      await fs.promises.mkdir(dropStore.thumbsDir, { recursive: true, mode: 0o700 });
+      const res = await run('/usr/bin/sips', ['-Z', '640', '-s', 'format', 'jpeg', '-s', 'formatOptions', '75', sourcePath, '--out', tmpPath], 15_000);
+      if (!res.ok) {
+        await fs.promises.unlink(tmpPath).catch(() => {});
+        return null;
+      }
+      const st = await fs.promises.stat(tmpPath).catch(() => null);
+      if (!st || st.size <= 0) {
+        await fs.promises.unlink(tmpPath).catch(() => {});
+        return null;
+      }
+      await fs.promises.rename(tmpPath, thumbPath);
+      return thumbPath;
+    } catch {
+      await fs.promises.unlink(tmpPath).catch(() => {});
+      return null;
+    }
+  })().finally(() => {
+    if (inFlightThumbs.get(item.id) === job) inFlightThumbs.delete(item.id);
+  });
+  inFlightThumbs.set(item.id, job);
+  return job;
+}
+
+function parseByteRange(rangeHeader, totalSize) {
+  if (!rangeHeader || typeof rangeHeader !== 'string') return null;
+  const m = rangeHeader.trim().match(/^bytes=(\d*)-(\d*)$/);
+  if (!m) return { invalid: true };
+  const [, startStr, endStr] = m;
+  if (!startStr && !endStr) return { invalid: true };
+  if (totalSize <= 0) return { invalid: true };
+  let start;
+  let end;
+  if (!startStr) {
+    const suffix = Number(endStr);
+    if (!Number.isFinite(suffix) || suffix <= 0) return { invalid: true };
+    start = Math.max(0, totalSize - suffix);
+    end = totalSize - 1;
+  } else {
+    start = Number(startStr);
+    end = endStr ? Number(endStr) : totalSize - 1;
+  }
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start >= totalSize || end < start) {
+    return { invalid: true };
+  }
+  return { start, end: Math.min(end, totalSize - 1) };
+}
+
 function createServer() {
   return http.createServer(async (req, res) => {
     const urlPath = (req.url || '/').split('?')[0];
 
-    if (req.method === 'GET' && urlPath === '/') return serveStatic(res, 'index.html');
-    if (req.method === 'GET' && urlPath === '/sw.js') return serveStatic(res, 'sw.js', { 'Service-Worker-Allowed': '/' });
-    if (req.method === 'GET' && urlPath === '/manifest.json') return serveStatic(res, 'manifest.json');
-    if (req.method === 'GET' && urlPath === '/icon.svg') return serveStatic(res, 'icon.svg');
-    if (req.method === 'GET' && urlPath === '/apple-touch-icon.png') return serveStatic(res, 'apple-touch-icon.png');
-    if (req.method === 'GET' && urlPath === '/lumex-icon.png') return serveStatic(res, 'lumex-icon.png');
+    if (req.method === 'GET' && urlPath === '/') return serveStatic(req, res, 'index.html');
+    // Opening it starts the app, so no other site may show it in a frame.
+    if (req.method === 'GET' && urlPath === '/launch') return serveStatic(req, res, 'launch.html', { 'Content-Security-Policy': "frame-ancestors 'none'" });
+    if (req.method === 'GET' && urlPath === '/sw.js') return serveStatic(req, res, 'sw.js', { 'Service-Worker-Allowed': '/' });
+    if (req.method === 'GET' && urlPath === '/manifest.json') return serveStatic(req, res, 'manifest.json');
+    if (req.method === 'GET' && urlPath === '/icon.svg') return serveStatic(req, res, 'icon.svg');
+    if (req.method === 'GET' && urlPath === '/apple-touch-icon.png') return serveStatic(req, res, 'apple-touch-icon.png');
+    if (req.method === 'GET' && urlPath === '/lumex-icon.png') return serveStatic(req, res, 'lumex-icon.png');
     const iconMatch = urlPath.match(/^\/icons\/([a-z0-9][a-z0-9_-]{0,47}\.(?:png|svg))$/i);
     if (req.method === 'GET' && iconMatch) {
       const full = path.join(PUBLIC_DIR, 'icons', path.basename(iconMatch[1]));
-      fs.readFile(full, (err, buf) => {
-        if (err) {
-          res.writeHead(404);
-          res.end('Not found');
-          return;
-        }
-        const ext = path.extname(full).toLowerCase();
-        res.writeHead(200, {
-          'Content-Type': CONTENT_TYPES[ext] || 'application/octet-stream',
-          'Cache-Control': 'public, max-age=3600',
-        });
-        res.end(buf);
-      });
-      return;
+      return serveStaticFile(req, res, full, { cacheControl: 'public, max-age=3600' });
     }
 
     if (req.method === 'GET' && urlPath === '/api/health') {
@@ -793,23 +1330,62 @@ function createServer() {
       const localMac = config.machines.find((m) => m.type === 'local-mac');
       if (!localMac) return sendJson(res, 404, { error: 'No local Mac configured' });
       try {
-        return sendJson(res, 200, await collectMacStatus(localMac));
+        return sendJson(res, 200, await collectMacStatus(localMac), { req });
       } catch (err) {
         return sendJson(res, 500, { error: String(err?.message || err) });
       }
     }
 
     if (req.method === 'GET' && urlPath === '/api/fleet') {
+      markClientActivity();
       try {
-        const force = (req.url || '').includes('fresh=1');
-        return sendJson(res, 200, fleetView(await getFleetCached(force, force)));
+        const { force, viewKey } = parseFleetViewKey(req.url);
+        const data = await getFleetCached(force, force);
+        const encoded = getEncodedFleetView(data, viewKey);
+        return sendEncodedJson(req, res, 200, encoded);
       } catch (err) {
         return sendJson(res, 500, { error: String(err?.message || err) });
       }
     }
 
+    if (req.method === 'GET' && urlPath === '/api/fleet/events') {
+      markClientActivity();
+      const { viewKey } = parseFleetViewKey(req.url);
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      let initialData = fleetCache.data;
+      if (!initialData) {
+        try {
+          initialData = await getFleetCached();
+        } catch {
+          if (!res.writableEnded) res.end();
+          return;
+        }
+      }
+      if (res.writableEnded || req.destroyed) return;
+      const initialEncoded = getEncodedFleetView(initialData, viewKey);
+      res.write(`event: fleet\nid: ${initialEncoded.etag}\ndata: ${initialEncoded.rawStr}\n\n`);
+      const hb = setInterval(() => {
+        if (!res.writableEnded) res.write(': ping\n\n');
+      }, 25_000);
+      hb.unref();
+      const client = { req, res, viewKey, lastEtag: initialEncoded.etag, hb };
+      fleetSseClients.add(client);
+      bumpPollLoop();
+      req.on('close', () => {
+        clearInterval(hb);
+        fleetSseClients.delete(client);
+      });
+      return;
+    }
+
     const processesMatch = urlPath.match(/^\/api\/machines\/([a-zA-Z0-9_-]+)\/processes$/);
     if (req.method === 'GET' && processesMatch) {
+      markClientActivity();
       try {
         const machine = (await getFleetCached()).machines.find((m) => m.id === processesMatch[1]);
         if (!machine) return sendJson(res, 404, { error: `Unknown machine: ${processesMatch[1]}` });
@@ -817,7 +1393,7 @@ function createServer() {
         return sendJson(res, 200, {
           complete: Array.isArray(machine.processes),
           processes: machine.processes || machine.topProcs || [],
-        });
+        }, { req, etag: true, cacheControl: 'private, no-cache' });
       } catch (err) {
         return sendJson(res, 500, { error: String(err?.message || err) });
       }
@@ -825,17 +1401,20 @@ function createServer() {
 
     const appsMatch = urlPath.match(/^\/api\/machines\/([a-zA-Z0-9_-]+)\/apps$/);
     if (req.method === 'GET' && appsMatch) {
+      markClientActivity();
       const machine = findMachine(appsMatch[1]);
       if (!supportsApps(machine)) return sendJson(res, 404, { error: 'No app shortcuts for this machine.' });
       try {
-        const apps = await listInstalledApps(machine);
-        return sendJson(res, 200, { apps: apps.map(({ id, name }) => ({ id, name })) });
+        const fresh = new URL(req.url || urlPath, 'http://localhost').searchParams.get('fresh') === '1';
+        const apps = await listInstalledApps(machine, { fresh });
+        return sendJson(res, 200, { apps: apps.map(({ id, name }) => ({ id, name })) }, { req, etag: true, cacheControl: 'private, no-cache' });
       } catch (err) {
         return sendJson(res, 502, { error: err.message });
       }
     }
 
     if (req.method === 'POST' && urlPath === '/api/prefs') {
+      markClientActivity();
       const guardErr = verifyMutationRequest(req);
       if (guardErr) return sendJson(res, 403, { error: guardErr });
       let clean;
@@ -846,25 +1425,86 @@ function createServer() {
         return sendJson(res, 400, { error: err.message });
       }
       try {
-        return sendJson(res, 200, { ok: true, prefs: prefsStore.update(clean) });
+        const prefs = prefsStore.update(clean);
+        if (fleetCache.data) broadcastFleetSse(fleetCache.data);
+        return sendJson(res, 200, { ok: true, prefs });
       } catch (err) {
         return sendJson(res, 500, { error: `Could not save preferences: ${err.message}` });
+      }
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/quick-access') {
+      markClientActivity();
+      const guardErr = verifyMutationRequest(req);
+      if (guardErr) return sendJson(res, 403, { error: guardErr });
+      try {
+        const { id, pinned } = (await readJsonBody(req)) || {};
+        if (typeof id !== 'string' || typeof pinned !== 'boolean') throw new Error('Expected { id, pinned }.');
+        // Ids rarely change, so don't wait for every machine to answer again.
+        const { fleetServices, projects } = fleetCache.data || await getFleetCached();
+        if (pinned && ![...fleetServices, ...projects].some((s) => s.id === id)) return sendJson(res, 404, { error: `Unknown project: ${id}` });
+        const prefs = prefsStore.setQuickAccess(id, pinned);
+        if (fleetCache.data) broadcastFleetSse(fleetCache.data);
+        return sendJson(res, 200, { ok: true, prefs });
+      } catch (err) {
+        return sendJson(res, err.code ? 500 : 400, { error: err.message });
+      }
+    }
+
+    const launchMatch = urlPath.match(/^\/api\/projects\/([a-z0-9-]+)\/launch$/);
+    if (launchMatch && (req.method === 'GET' || req.method === 'POST')) {
+      const isStart = req.method === 'POST';
+      const guardErr = isStart ? verifyMutationRequest(req) : null;
+      if (guardErr) return sendJson(res, 403, { error: guardErr });
+      try {
+        const launch = isStart
+          ? await cloud.launch(launchMatch[1], { deploy: (await readJsonBody(req))?.deploy === true })
+          : cloud.launchStatus(launchMatch[1]);
+        if (isStart) invalidateFleetCache();
+        return launch ? sendJson(res, 200, launch) : sendJson(res, 404, { error: isStart ? 'Unknown project.' : 'Nothing is starting.' });
+      } catch (err) {
+        return sendJson(res, 502, { error: String(err?.message || err) });
+      }
+    }
+
+    const deploymentMatch = urlPath.match(/^\/api\/projects\/([a-z0-9-]+)\/deployment$/);
+    if (req.method === 'DELETE' && deploymentMatch) {
+      const guardErr = verifyMutationRequest(req);
+      if (guardErr) return sendJson(res, 403, { error: guardErr });
+      try {
+        const found = await cloud.remove(deploymentMatch[1]);
+        invalidateFleetCache();
+        return found ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: 'Unknown project.' });
+      } catch (err) {
+        return sendJson(res, 502, { error: String(err?.message || err) });
       }
     }
 
     const logoMatch = urlPath.match(/^\/api\/accounts\/logo\/([a-f0-9]{16})$/);
     if (req.method === 'GET' && logoMatch) {
       const client = await resolveDropClient(req);
-      const logo = client.detectedDeviceId ? logoStore.read(logoMatch[1]) : null;
+      const logo = client.detectedDeviceId ? logoStore.readMeta(logoMatch[1]) : null;
       if (!logo) return sendJson(res, 404, { error: 'Logo not found.' });
-      // An SVG opened on its own could run scripts, so it gets no permissions here.
-      res.writeHead(200, {
-        'Content-Type': logo.type,
+      const isSvg = logo.type === 'image/svg+xml';
+      const headers = {
         'Cache-Control': 'private, max-age=86400',
+        ETag: logo.etag,
         'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
         'X-Content-Type-Options': 'nosniff',
-      });
-      return res.end(logo.body);
+        ...(isSvg ? { Vary: 'Accept-Encoding' } : {}),
+      };
+      if (etagMatches(req, logo.etag)) {
+        res.writeHead(304, headers);
+        return res.end();
+      }
+      const enc = isSvg ? pickEncoding(req) : null;
+      const body = enc === 'br' && logo.br ? logo.br : enc === 'gzip' && logo.gzip ? logo.gzip : logo.body;
+      headers['Content-Type'] = logo.type;
+      headers['Content-Length'] = String(body.length);
+      if (enc && body !== logo.body) headers['Content-Encoding'] = enc;
+      // An SVG opened on its own could run scripts, so it gets no permissions here.
+      res.writeHead(200, headers);
+      return res.end(body);
     }
 
     // Costs and logins are personal, so Accounts is limited to the same devices as Drop.
@@ -881,7 +1521,7 @@ function createServer() {
       if (isRead) {
         const view = accountStore.view();
         const accounts = view.accounts.map((a) => ({ ...a, logo: logoStore.keyFor(a) }));
-        return sendJson(res, 200, { ...view, accounts, logosLoading: logoStore.isLoading(), reminderDevices: pushStore.listSubscriptions().length });
+        return sendJson(res, 200, { ...view, accounts, logosLoading: logoStore.isLoading(), reminderDevices: pushStore.listSubscriptions().length }, { req, etag: true, cacheControl: 'private, no-cache' });
       }
       try {
         if (isDelete) {
@@ -898,6 +1538,7 @@ function createServer() {
 
     const actionMatch = urlPath.match(/^\/api\/machines\/([a-zA-Z0-9_-]+)\/action$/);
     if (req.method === 'POST' && actionMatch) {
+      markClientActivity();
       const guardErr = verifyMutationRequest(req);
       if (guardErr) return sendJson(res, 403, { error: guardErr });
       let body;
@@ -916,6 +1557,7 @@ function createServer() {
 
     const svcActionMatch = urlPath.match(/^\/api\/services\/([a-zA-Z0-9_:-]+)\/action$/);
     if (req.method === 'POST' && svcActionMatch) {
+      markClientActivity();
       const guardErr = verifyMutationRequest(req);
       if (guardErr) return sendJson(res, 403, { error: guardErr });
       const spec = serviceRegistry.findSpec(decodeURIComponent(svcActionMatch[1]));
@@ -940,13 +1582,14 @@ function createServer() {
     if (req.method === 'GET' && urlPath === '/api/drop') {
       const { detectedDeviceId, detectedClient } = await resolveDropClient(req);
       const scoped = dropStore.list({ viewerDeviceId: detectedDeviceId });
+      const hubDnsName = resolveWebAuthnOrigin(req) ? await getHubDnsName() : null;
       return sendJson(res, 200, {
         ...scoped,
         detectedDeviceId,
         detectedClient,
-        webauthn: webAuthnStatusForDevice(detectedDeviceId, req, await getHubDnsName()),
+        webauthn: webAuthnStatusForDevice(detectedDeviceId, req, hubDnsName),
         shrink: shrinker.view(detectedDeviceId),
-      });
+      }, { req, etag: true, cacheControl: 'private, no-cache' });
     }
 
     if (req.method === 'GET' && urlPath === '/api/drop/events') {
@@ -954,8 +1597,8 @@ function createServer() {
       const remoteAddress = req.socket?.remoteAddress || '';
       const forwardedFor = req.headers['x-forwarded-for'] || '';
       const localMacId = localMacDeviceId();
-      const hubDnsName = await getHubDnsName();
-      const buildEventPayload = () => {
+      const hubDnsName = resolveWebAuthnOrigin(req) ? await getHubDnsName() : null;
+      const buildEventJson = () => {
         const targets = dropStore.getTargets();
         const detected = detectClientDevice({
           remoteAddress,
@@ -965,32 +1608,41 @@ function createServer() {
           tailscalePeers: initialClient.tailscalePeers,
         });
         const scoped = dropStore.list({ viewerDeviceId: detected.detectedDeviceId });
-        return {
+        return JSON.stringify({
           ...scoped,
           detectedDeviceId: detected.detectedDeviceId,
           detectedClient: detected.detectedClient,
           webauthn: webAuthnStatusForDevice(detected.detectedDeviceId, req, hubDnsName),
           shrink: shrinker.view(detected.detectedDeviceId),
-        };
+        });
       };
+      if (res.writableEnded || req.destroyed) return;
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
       });
-      res.write(`event: drop\ndata: ${JSON.stringify(buildEventPayload())}\n\n`);
+      const initialJson = buildEventJson();
+      let lastHash = crypto.createHash('sha1').update(initialJson).digest('hex');
+      res.write(`event: drop\ndata: ${initialJson}\n\n`);
       const unsub = dropStore.subscribe(() => {
-        if (!res.writableEnded) {
-          res.write(`event: drop\ndata: ${JSON.stringify(buildEventPayload())}\n\n`);
-        }
+        if (res.writableEnded) return;
+        const nextJson = buildEventJson();
+        const nextHash = crypto.createHash('sha1').update(nextJson).digest('hex');
+        if (nextHash === lastHash) return;
+        lastHash = nextHash;
+        res.write(`event: drop\ndata: ${nextJson}\n\n`);
       });
       const hb = setInterval(() => {
         if (!res.writableEnded) res.write(': ping\n\n');
       }, 25_000);
       hb.unref();
+      const dropClient = { res, hb, unsub };
+      dropSseClients.add(dropClient);
       req.on('close', () => {
         clearInterval(hb);
         unsub();
+        dropSseClients.delete(dropClient);
       });
       return;
     }
@@ -1245,10 +1897,11 @@ function createServer() {
       if (!client.detectedDeviceId) {
         return sendJson(res, 403, { error: 'This device is not authorized for Drop.' });
       }
+      const hubDnsName = resolveWebAuthnOrigin(req) ? await getHubDnsName() : null;
       return sendJson(res, 200, {
         ok: true,
         deviceId: client.detectedDeviceId,
-        ...webAuthnStatusForDevice(client.detectedDeviceId, req, await getHubDnsName()),
+        ...webAuthnStatusForDevice(client.detectedDeviceId, req, hubDnsName),
       });
     }
 
@@ -1487,23 +2140,91 @@ function createServer() {
         return;
       }
       const fp = dropStore.filePathFor(item.id);
-      if (!fp || !fs.existsSync(fp)) {
+      if (!fp) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      let origStat;
+      try {
+        origStat = await fs.promises.stat(fp);
+      } catch {
         res.writeHead(404);
         res.end('Not found');
         return;
       }
       const parsed = new URL(req.url || urlPath, 'http://localhost');
-      const wantInline = parsed.searchParams.get('inline') === '1' && isInlineSafeImage(item.mimeType);
+      const wantThumb = parsed.searchParams.get('thumb') === '1';
+      let servePath = fp;
+      let serveSize = origStat.size;
+      let serveMime = item.mimeType || 'application/octet-stream';
+      let servedThumb = false;
+      if (wantThumb) {
+        const thumbPath = await ensureDropThumb(item, fp);
+        if (thumbPath) {
+          const thumbStat = await fs.promises.stat(thumbPath).catch(() => null);
+          if (thumbStat && thumbStat.size > 0) {
+            servePath = thumbPath;
+            serveSize = thumbStat.size;
+            serveMime = 'image/jpeg';
+            servedThumb = true;
+          }
+        }
+      }
+      const etag = servedThumb ? `"${item.id}-thumb"` : `"${item.id}"`;
+      const cacheControl = 'private, max-age=86400, immutable';
+      if (etagMatches(req, etag)) {
+        res.writeHead(304, {
+          ETag: etag,
+          'Cache-Control': cacheControl,
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end();
+        return;
+      }
+      const wantInline = servedThumb || (parsed.searchParams.get('inline') === '1' && isInlineSafeImage(item.mimeType));
       const disp = wantInline ? 'inline' : 'attachment';
       const safeHeaderName = (item.fileName || 'file.bin').replace(/["\\]/g, '_');
-      res.writeHead(200, {
-        'Content-Type': wantInline ? item.mimeType : (item.mimeType || 'application/octet-stream'),
-        'Content-Length': String(item.size),
+      const baseHeaders = {
+        'Content-Type': wantInline ? serveMime : serveMime,
         'Content-Disposition': `${disp}; filename="${safeHeaderName}"; filename*=UTF-8''${encodeURIComponent(item.fileName || 'file.bin')}`,
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'private, max-age=3600',
+        'Cache-Control': cacheControl,
+        ETag: etag,
+        'Accept-Ranges': 'bytes',
+      };
+      const rangeHeader = req.headers.range;
+      if (rangeHeader) {
+        const parsedRange = parseByteRange(rangeHeader, serveSize);
+        if (parsedRange?.invalid) {
+          res.writeHead(416, {
+            'Content-Range': `bytes */${serveSize}`,
+            'Cache-Control': cacheControl,
+            ETag: etag,
+          });
+          res.end();
+          return;
+        }
+        if (parsedRange) {
+          const { start, end } = parsedRange;
+          res.writeHead(206, {
+            ...baseHeaders,
+            'Content-Range': `bytes ${start}-${end}/${serveSize}`,
+            'Content-Length': String(end - start + 1),
+          });
+          const stream = fs.createReadStream(servePath, { start, end });
+          stream.on('error', () => { if (!res.writableEnded) res.end(); });
+          stream.pipe(res);
+          return;
+        }
+      }
+      res.writeHead(200, {
+        ...baseHeaders,
+        'Content-Length': String(serveSize),
       });
-      fs.createReadStream(fp).pipe(res);
+      const stream = fs.createReadStream(servePath);
+      stream.on('error', () => { if (!res.writableEnded) res.end(); });
+      stream.pipe(res);
       return;
     }
 
@@ -1579,15 +2300,12 @@ async function start() {
     servers.push(srv);
   }
 
-  // Warm initial sample & keep ring buffer alive in the background
-  void getFleetCached(true);
-  const bgTimer = setInterval(() => {
-    void getFleetCached(true);
-  }, HISTORY_INTERVAL_MS);
-  bgTimer.unref();
+  // Warm initial sample & keep ring buffer alive with adaptive background polling
+  void getFleetCached(true).catch(() => {});
+  scheduleNextPoll();
 
   const dropSweepTimer = setInterval(() => {
-    dropStore.sweepExpired();
+    dropStore.sweepExpired({ checkBlobs: true });
   }, 5 * 60_000);
   dropSweepTimer.unref();
 
@@ -1599,6 +2317,23 @@ async function start() {
   cloud.start();
 
   const shutdown = () => {
+    bgStopped = true;
+    if (bgTimer) {
+      clearTimeout(bgTimer);
+      bgTimer = null;
+    }
+    clearInterval(dropSweepTimer);
+    for (const client of [...fleetSseClients]) {
+      clearInterval(client.hb);
+      if (!client.res.writableEnded) client.res.end();
+      fleetSseClients.delete(client);
+    }
+    for (const client of [...dropSseClients]) {
+      clearInterval(client.hb);
+      client.unsub();
+      if (!client.res.writableEnded) client.res.end();
+      dropSseClients.delete(client);
+    }
     dropStore.clearAllSecretTimers();
     shrinker.close();
     cleanupMacMetrics();

@@ -115,6 +115,8 @@ export async function runProbe(probe, ctx = {}) {
             // Non-JSON response; ignore extract fields cleanly.
           }
         }
+      } else {
+        await res.body?.cancel?.().catch(() => {});
       }
       return {
         ok,

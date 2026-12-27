@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +13,7 @@ import { buildMagicPacket, normalizeMac } from '../hub/wol.mjs';
 import { collectMacStatus } from '../hub/mac-metrics.mjs';
 import { aggregateProcesses, resolvePinned, topUnpinned } from '../hub/processes.mjs';
 import { bundleOf, closeMacApp, listMacApps, openMacApp, resolveApps } from '../hub/apps.mjs';
-import { MAX_NAME_LENGTH, MAX_PINS, createPrefsStore, validatePrefs } from '../hub/prefs.mjs';
+import { MAX_NAME_LENGTH, MAX_PINS, MAX_QUICK_ACCESS, createPrefsStore, validatePrefs } from '../hub/prefs.mjs';
 import { evaluateAutoShutdown, validateAutoShutdownInput } from '../hub/automation.mjs';
 import {
   buildDropTargets,
@@ -37,12 +38,12 @@ import {
   validateServiceConfig,
   validateServicesConfig,
 } from '../hub/services/schema.mjs';
-import { evaluateDeclarativeService, runControl } from '../hub/services/drivers.mjs';
+import { evaluateDeclarativeService, runControl, runProbe } from '../hub/services/drivers.mjs';
 import { createServiceRegistry } from '../hub/services/registry.mjs';
 import { accountDue, createAccountStore, monthlyTotals, nextCharge, validateAccount } from '../hub/accounts.mjs';
 import { createLogoStore, findLogo, iconLinks, imageType, isPublicAddress, logoHost, publicGet } from '../hub/logos.mjs';
 import { checkSite, cloudAlerts, cloudService, createCloud, validateCloudConfig, withIds } from '../hub/cloud/index.mjs';
-import { railwayApps, railwayState } from '../hub/cloud/railway.mjs';
+import railway, { railwayApps, railwayState } from '../hub/cloud/railway.mjs';
 import cloudflare from '../hub/cloud/cloudflare.mjs';
 import gdrive from '../hub/cloud/gdrive.mjs';
 import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
@@ -160,19 +161,19 @@ test('validatePrefs trims, removes duplicates and rejects bad input', () => {
 test('prefs store persists, merges per machine and survives a damaged file', (t) => {
   const file = path.join(tempDir(t), 'prefs.json');
   const store = createPrefsStore(file, ['mac', 'pc']);
-  assert.deepEqual(store.get(), { pinnedProcesses: {}, apps: {} });
+  assert.deepEqual(store.get(), { pinnedProcesses: {}, apps: {}, quickAccess: [] });
   store.update({ pinnedProcesses: { mac: ['Lumex'] } });
   store.update({ pinnedProcesses: { pc: ['caddy'] } });
-  const expected = { pinnedProcesses: { mac: ['Lumex'], pc: ['caddy'] }, apps: {} };
+  const expected = { pinnedProcesses: { mac: ['Lumex'], pc: ['caddy'] }, apps: {}, quickAccess: [] };
   assert.deepEqual(createPrefsStore(file, ['mac', 'pc']).get(), expected);
   assert.throws(() => store.update({ pinnedProcesses: { mac: [''] } }));
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), expected);
   // A machine removed from config.json doesn't take the other pins with it.
-  assert.deepEqual(createPrefsStore(file, ['pc']).get(), { pinnedProcesses: { pc: ['caddy'] }, apps: {} });
+  assert.deepEqual(createPrefsStore(file, ['pc']).get(), { pinnedProcesses: { pc: ['caddy'] }, apps: {}, quickAccess: [] });
 
   t.mock.method(console, 'error', () => {});
   fs.writeFileSync(file, '{ not json');
-  assert.deepEqual(createPrefsStore(file, ['mac']).get(), { pinnedProcesses: {}, apps: {} });
+  assert.deepEqual(createPrefsStore(file, ['mac']).get(), { pinnedProcesses: {}, apps: {}, quickAccess: [] });
 });
 
 test('Hub API resolves pins for a Windows agent and guards POST /api/prefs', async (t) => {
@@ -203,17 +204,17 @@ test('Hub API resolves pins for a Windows agent and guards POST /api/prefs', asy
     fetch(`${base}/api/prefs`, { method: 'POST', headers, body: JSON.stringify(body) });
   const pins = { pinnedProcesses: { pc: ['steam', 'lumex'] } };
 
-  assert.deepEqual((await fleet()).prefs, { pinnedProcesses: {}, apps: {} });
+  assert.deepEqual((await fleet()).prefs, { pinnedProcesses: {}, apps: {}, quickAccess: [] });
   assert.equal((await post(pins, {})).status, 403);
   assert.equal((await post(pins, { 'X-Fleet-Action': '1', Origin: 'https://evil.example' })).status, 403);
   assert.equal((await post({ pinnedProcesses: { nope: [] } })).status, 400);
   assert.equal(fs.existsSync(prefsPath), false);
 
-  assert.deepEqual(await (await post(pins)).json(), { ok: true, prefs: { ...pins, apps: {} } });
-  assert.deepEqual(JSON.parse(fs.readFileSync(prefsPath, 'utf8')), { ...pins, apps: {} });
+  assert.deepEqual(await (await post(pins)).json(), { ok: true, prefs: { ...pins, apps: {}, quickAccess: [] } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(prefsPath, 'utf8')), { ...pins, apps: {}, quickAccess: [] });
 
   const data = await fleet();
-  assert.deepEqual(data.prefs, { ...pins, apps: {} });
+  assert.deepEqual(data.prefs, { ...pins, apps: {}, quickAccess: [] });
   assert.deepEqual(data.machines[0].pinnedProcs, [
     { name: 'steam', running: false, pct: null },
     { name: 'lumex', running: true, pct: 0 },
@@ -223,6 +224,18 @@ test('Hub API resolves pins for a Windows agent and guards POST /api/prefs', asy
 
   const list = await (await fetch(`${base}/api/machines/pc/processes`)).json();
   assert.deepEqual(list, { complete: true, processes: [{ name: 'dwm', pct: 2.5 }, { name: 'Lumex', pct: 0 }] });
+
+  const act = (url, body, headers = { 'X-Fleet-Action': '1' }) => fetch(`${base}${url}`, { method: 'POST', headers, body: JSON.stringify(body) });
+  const [svc] = data.fleetServices;
+  assert.equal((await act('/api/quick-access', { id: svc.id, pinned: true }, {})).status, 403);
+  assert.equal((await act('/api/quick-access', { id: 'nope', pinned: true })).status, 404);
+  assert.equal((await act('/api/quick-access', { id: svc.id })).status, 400);
+  assert.deepEqual((await (await act('/api/quick-access', { id: svc.id, pinned: true })).json()).prefs.quickAccess, [svc.id]);
+  assert.equal((await act('/api/projects/x/launch', {}, {})).status, 403);
+  assert.equal((await act('/api/projects/x/launch', {})).status, 404);
+  assert.equal((await fetch(`${base}/api/projects/x/deployment`, { method: 'DELETE' })).status, 403);
+  const launchPage = await fetch(`${base}/launch?id=x`);
+  assert.deepEqual([launchPage.status, launchPage.headers.get('content-security-policy')], [200, "frame-ancestors 'none'"]);
 
   processes = undefined; // agent older than v3
   assert.equal((await fleet()).machines[0].pinnedProcs[0].running, null);
@@ -2459,6 +2472,126 @@ test('cloud: poller hides apps, survives an outage and remembers alerts across r
   assert.deepEqual(cloud.services().map((s) => [s.id, s.statusText]), [['railway', 'Not answering']]);
 });
 
+test('cloud: launching wakes, or deploys once after a yes, and follows it until the site answers', async (t) => {
+  let app = { ...cloudApp({ name: 'notes', state: 'off', site: null, deploy: null }), key: 'svc', environmentId: 'env', healthUrl: 'https://notes.example.com/health' };
+  let result = 'deploying';
+  let siteOk = false;
+  const deploys = [];
+  const checked = [];
+  const sent = [];
+  const cloud = createCloud({
+    dataDir: tempDir(t), config: { railway: {}, gdrive: { remote: 'g' }, hidden: ['railway-notes'] }, notify: async (m) => { sent.push(m); },
+    providers: {
+      gdrive,
+      railway: {
+        id: 'railway', name: 'Railway', load: async () => [app],
+        deploy: async ({ app: target }) => { deploys.push([target.key, target.environmentId]); return 'd9'; },
+        deployResult: async ({ deploymentId }) => { assert.equal(deploymentId, 'd9'); return result; },
+      },
+    },
+    deps: { readToken: async () => 't', rcloneAbout: async () => ({ used: 1 }), checkSite: async (url) => { checked.push(url); return { ok: siteOk, text: '' }; }, checkEveryMs: 5 },
+  });
+  const until = async (phase) => {
+    for (let i = 0; i < 200 && cloud.launchStatus('railway-notes').phase !== phase; i += 1) await new Promise((r) => { setTimeout(r, 5); });
+    return cloud.launchStatus('railway-notes');
+  };
+  await cloud.refresh();
+  assert.deepEqual(cloud.services().map((s) => s.id), ['gdrive-google-drive']);
+  assert.deepEqual(cloud.projects().map((s) => [s.id, s.launch]), [['railway-notes', 'deploy']]);
+  assert.equal(await cloud.launch('railway-nope'), null);
+
+  assert.equal((await cloud.launch('railway-notes')).phase, 'confirm');
+  assert.deepEqual(deploys, []);
+  const [page, press] = await Promise.all([cloud.launch('railway-notes'), cloud.launch('railway-notes', { deploy: true }), cloud.launch('railway-notes', { deploy: true })]);
+  assert.deepEqual([page.phase, press.phase], ['confirm', 'starting']);
+  assert.equal((await cloud.launch('railway-notes', { deploy: true })).phase, 'starting');
+  assert.deepEqual(deploys, [['svc', 'env']]);
+  const shown = () => { const [p] = cloud.projects(); return [p.statusText, p.launching, p.alert?.title]; };
+  assert.deepEqual(shown(), ['Deploying', 'Deploying', undefined]);
+  assert.deepEqual([cloud.launchStatus('railway-notes').url, checked], [null, []]); // not contacted before it's deployed
+  result = 'ok';
+  siteOk = true;
+  assert.equal((await until('ready')).url, app.url);
+  assert.deepEqual(checked, ['https://notes.example.com/health']);
+
+  app = { ...app, state: 'sleeping' };
+  await cloud.refresh();
+  assert.deepEqual(shown(), ['Sleeping', null, undefined]);
+  siteOk = false;
+  assert.equal((await cloud.launch('railway-notes')).phase, 'starting');
+  siteOk = true;
+  await until('ready');
+  assert.equal(deploys.length, 1);
+
+  app = { ...app, state: 'off' };
+  result = 'failed';
+  await cloud.launch('railway-notes', { deploy: true });
+  assert.equal((await until('failed')).error, 'The deploy failed.');
+  await cloud.refresh();
+  await new Promise((r) => { setTimeout(r, 5); });
+  assert.deepEqual(shown(), ['Launch failed', null, 'The launch failed']);
+  assert.deepEqual(sent, []); // hidden apps never alert
+});
+
+test('cloud: takes an app offline once, but never a watched one', async (t) => {
+  let live = ['d1'];
+  const removed = [];
+  let refuse = true;
+  let slow = false;
+  const cloud = createCloud({
+    dataDir: tempDir(t), config: { railway: {}, hidden: ['railway-notes'] },
+    providers: { railway: {
+      id: 'railway', name: 'Railway',
+      load: async () => [cloudApp({ key: 'a', name: 'notes', activeIds: live, state: live.length ? 'running' : 'off' }), cloudApp({ key: 'b', name: 'watched', activeIds: ['w'] })],
+      remove: async ({ app }) => { if (refuse) throw new Error('Not Authorized'); removed.push(...app.activeIds); if (slow) throw new DOMException('Too slow', 'TimeoutError'); },
+    } },
+    deps: { readToken: async () => 't', checkSite: async () => ({ ok: true, text: '' }), checkEveryMs: 5 },
+  });
+  const notes = () => cloud.projects().find((p) => p.id === 'railway-notes');
+  await cloud.refresh();
+  assert.deepEqual(cloud.projects().map((p) => [p.id, p.removable]), [['railway-notes', true], ['railway-watched', false]]);
+  await assert.rejects(cloud.remove('railway-watched'), /watched/);
+  assert.equal(await cloud.remove('railway-nope'), false);
+  await assert.rejects(cloud.remove('railway-notes'), /Not Authorized/);
+  assert.equal(notes().statusText, 'Running');
+  refuse = false;
+  slow = true; // Railway does it, but answers too late
+  assert.equal(await cloud.remove('railway-notes'), true);
+  await cloud.remove('railway-notes');
+  assert.deepEqual([removed, notes().statusText, notes().removable], [['d1'], 'Going offline', false]);
+  await assert.rejects(cloud.launch('railway-notes'), /going offline/);
+  live = [];
+  for (let i = 0; i < 200 && notes().removing; i += 1) await new Promise((r) => { setTimeout(r, 5); });
+  assert.equal(notes().running, false);
+  await assert.rejects(cloud.remove('railway-notes'), /Nothing is deployed/);
+});
+
+test('cloud: Railway deploys the right service and reports how it went', async () => {
+  const bodies = [];
+  const answer = (data) => async (_url, { body }) => { bodies.push(body); return data; };
+  assert.equal(await railway.deploy({ token: 't', app: { key: 's1', environmentId: 'e1' }, fetchJson: answer({ data: { serviceInstanceDeployV2: 'd1' } }) }), 'd1');
+  assert.deepEqual(bodies[0].variables, { service: 's1', env: 'e1' });
+  await railway.remove({ token: 't', app: { activeIds: ['d1'] }, fetchJson: answer({ data: { deploymentRemove: true } }) });
+  assert.match(bodies[1].query, /deploymentRemove/);
+  assert.deepEqual(bodies[1].variables, { id: 'd1' });
+  await assert.rejects(railway.deploy({ token: 't', app: {}, fetchJson: answer({ errors: [{ message: 'Not Authorized' }] }) }), /Not Authorized/);
+  const results = [];
+  for (const status of ['QUEUED', 'BUILDING', 'SUCCESS', 'SLEEPING', 'FAILED', 'CRASHED']) results.push(await railway.deployResult({ fetchJson: answer({ data: { deployment: { status } } }) }));
+  assert.deepEqual(results, ['deploying', 'deploying', 'ok', 'ok', 'failed', 'failed']);
+});
+
+test('quick access: pins keep their order, have a limit and survive a restart', (t) => {
+  const file = path.join(tempDir(t), 'prefs.json');
+  const store = createPrefsStore(file, []);
+  for (const id of ['b', 'a', 'b']) store.setQuickAccess(id, true);
+  store.setQuickAccess('missing', false);
+  assert.deepEqual(createPrefsStore(file, []).get().quickAccess, ['b', 'a']);
+  store.setQuickAccess('b', false);
+  assert.deepEqual(store.get().quickAccess, ['a']);
+  for (let i = 1; i < MAX_QUICK_ACCESS; i += 1) store.setQuickAccess(`p${i}`, true);
+  assert.throws(() => store.setQuickAccess('more', true), /Unpin/);
+});
+
 test('cloud: Google Drive shows total and used storage without a token', async (t) => {
   const TB = 1024 ** 4;
   let about = { total: 5 * TB, used: 2.5 * TB, other: 0.5 * TB, trashed: 0 };
@@ -2682,4 +2815,589 @@ test('Hub shrinks a real photo and video end to end', { skip: !canShrink.web && 
   const dismiss = (id) => fetch(`${base}/api/drop/shrink/${id}`, { method: 'DELETE', headers: { 'X-Fleet-Action': '1' } });
   assert.equal((await dismiss(drop.shrink.jobs[0].id)).status, 200);
   assert.equal((await dismiss(drop.shrink.jobs[0].id)).status, 404);
+});
+
+/* ---------- Performance, Caching, Compression, Smart Views & Fleet SSE ---------- */
+function rawHttpGet(url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+  });
+}
+
+test('Hub static assets negotiate Brotli/Gzip, return ETag/304, and logos cache in memory with SVG compression', async (t) => {
+  const dir = tempDir(t);
+  const configPath = path.join(dir, 'config.json');
+  const dropDir = path.join(dir, 'drop');
+  fs.writeFileSync(configPath, JSON.stringify({ machines: [{ id: 'mac', type: 'local-mac', name: 'Mac' }] }));
+
+  // Pre-seed an SVG logo in dropDir/logos so /api/accounts/logo/:key serves it
+  const svgBody = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#123456"/><circle cx="32" cy="32" r="20" fill="#abcdef"/></svg>');
+  const logoKey = crypto.createHash('sha256').update('example.com').digest('hex').slice(0, 16);
+  const logosDir = path.join(dropDir, 'logos');
+  fs.mkdirSync(logosDir, { recursive: true });
+  fs.writeFileSync(path.join(logosDir, logoKey), svgBody);
+  fs.writeFileSync(path.join(logosDir, 'index.json'), JSON.stringify({ [logoKey]: { type: 'image/svg+xml', at: Date.now(), ok: true } }));
+
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: dropDir, FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+
+  // index.html: Brotli > Gzip, Vary, weak ETag, no-cache, 304 on If-None-Match
+  const htmlBr = await rawHttpGet(`${base}/`, { 'Accept-Encoding': 'gzip, br' });
+  assert.equal(htmlBr.status, 200);
+  assert.equal(htmlBr.headers['content-encoding'], 'br');
+  assert.equal(htmlBr.headers.vary, 'Accept-Encoding');
+  assert.equal(htmlBr.headers['cache-control'], 'no-cache');
+  assert.match(htmlBr.headers.etag, /^W\/"\d+-\d+"$/);
+  assert.match(zlib.brotliDecompressSync(htmlBr.body).toString('utf8'), /<!doctype html>/i);
+
+  const htmlGz = await rawHttpGet(`${base}/`, { 'Accept-Encoding': 'gzip' });
+  assert.equal(htmlGz.status, 200);
+  assert.equal(htmlGz.headers['content-encoding'], 'gzip');
+  assert.match(zlib.gunzipSync(htmlGz.body).toString('utf8'), /<!doctype html>/i);
+
+  const html304 = await rawHttpGet(`${base}/`, { 'Accept-Encoding': 'br', 'If-None-Match': htmlBr.headers.etag });
+  assert.equal(html304.status, 304);
+  assert.equal(html304.body.length, 0);
+
+  // icon.svg: max-age=3600, compressed, ETag/304
+  const iconBr = await rawHttpGet(`${base}/icon.svg`, { 'Accept-Encoding': 'br' });
+  assert.equal(iconBr.status, 200);
+  assert.equal(iconBr.headers['content-encoding'], 'br');
+  assert.equal(iconBr.headers['cache-control'], 'public, max-age=3600');
+  const icon304 = await rawHttpGet(`${base}/icon.svg`, { 'If-None-Match': iconBr.headers.etag });
+  assert.equal(icon304.status, 304);
+
+  // /api/accounts/logo/:key: SVG compressed + ETag + 304
+  const logoRes = await rawHttpGet(`${base}/api/accounts/logo/${logoKey}`, { 'Accept-Encoding': 'br, gzip' });
+  assert.equal(logoRes.status, 200);
+  assert.equal(logoRes.headers['content-encoding'], 'br');
+  assert.equal(logoRes.headers.vary, 'Accept-Encoding');
+  assert.ok(logoRes.headers.etag);
+  assert.deepEqual(zlib.brotliDecompressSync(logoRes.body), svgBody);
+  const logo304 = await rawHttpGet(`${base}/api/accounts/logo/${logoKey}`, { 'If-None-Match': logoRes.headers.etag });
+  assert.equal(logo304.status, 304);
+
+  // Unit check: logoStore serves from in-memory cache even if disk file is removed
+  const memStore = createLogoStore({ dataDir: dropDir });
+  assert.deepEqual(memStore.read(logoKey), { type: 'image/svg+xml', body: svgBody });
+  fs.unlinkSync(path.join(logosDir, logoKey));
+  assert.deepEqual(memStore.read(logoKey), { type: 'image/svg+xml', body: svgBody });
+});
+
+test('Hub /api/fleet supports smart views, stable ETag/304 across refreshes, compression, and fresh/apps coalescing', async (t) => {
+  const dir = tempDir(t);
+  let statusHits = 0;
+  let appsHits = 0;
+  let pcCpu = 12;
+  const bigProcs = Array.from({ length: 40 }, (_, i) => ({ name: `worker-${i}`, pct: 0.5 + (i % 5) }));
+  const agent = http.createServer(async (req, res) => {
+    if (req.url.startsWith('/api/status')) {
+      statusHits += 1;
+      await new Promise((r) => setTimeout(r, 40));
+      res.end(JSON.stringify({
+        agentVersion: 4,
+        mode: 'RemoteLow',
+        sys: { cpuPct: pcCpu, ramUsedGb: 10, ramTotalGb: 32, diskFreeGb: 150, diskTotalGb: 500, locked: true, topProcs: bigProcs.slice(0, 5), processes: bigProcs },
+        gpu: { utilPct: 7, tempC: 42, powerW: 25, limitW: 120 },
+        lumex: { appRunning: true, caddyRunning: true, gatewayRunning: true, browserListening: true, browserReady: true },
+      }));
+      return;
+    }
+    if (req.url === '/api/apps') {
+      appsHits += 1;
+      await new Promise((r) => setTimeout(r, 30));
+      res.end(JSON.stringify({ apps: [{ id: 'C:\\Steam.lnk', name: 'Steam', process: 'steam' }] }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => agent.listen(0, '127.0.0.1', resolve));
+  t.after(() => agent.close());
+
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({
+    hubName: 'TestFleet',
+    machines: [{ id: 'pc', type: 'remote-win', name: 'PC', tailscaleIp: '100.108.87.46', agentUrl: `http://127.0.0.1:${agent.address().port}` }],
+  }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+
+  // Wait for warm-up poll to settle, then verify concurrent ?fresh=1 requests coalesce into 1 agent poll
+  await fetch(`${base}/api/fleet`);
+  statusHits = 0;
+  const [f1, f2, f3] = await Promise.all([
+    rawHttpGet(`${base}/api/fleet?fresh=1`, { 'Accept-Encoding': 'br, gzip' }),
+    rawHttpGet(`${base}/api/fleet?fresh=1`, { 'Accept-Encoding': 'gzip' }),
+    rawHttpGet(`${base}/api/fleet?fresh=1`, { 'Accept-Encoding': 'identity' }),
+  ]);
+  assert.equal(statusHits, 1, 'concurrent ?fresh=1 requests should coalesce');
+  assert.equal(f1.status, 200);
+  assert.equal(f1.headers['cache-control'], 'private, no-cache');
+  assert.equal(f1.headers.vary, 'Accept-Encoding');
+  assert.equal(f1.headers['content-encoding'], 'br');
+  assert.equal(f2.headers['content-encoding'], 'gzip');
+  assert.equal(f3.headers['content-encoding'], undefined);
+  assert.equal(f1.headers.etag, f2.headers.etag);
+  assert.equal(f1.headers.etag, f3.headers.etag);
+
+  const defJson = JSON.parse(zlib.brotliDecompressSync(f1.body).toString('utf8'));
+  assert.equal('history' in defJson, false, 'default /api/fleet omits history');
+  assert.ok(defJson.summary);
+  assert.ok(Array.isArray(defJson.machines[0].pinnedProcs));
+  assert.ok(Array.isArray(defJson.machines[0].topProcs));
+
+  // ?history=1 includes history
+  const withHist = await (await fetch(`${base}/api/fleet?history=1`)).json();
+  assert.ok(Array.isArray(withHist.history) && withHist.history.length >= 1);
+
+  // Stable ETag across another ?fresh=1 refresh when metrics didn't change (volatile ts excluded!)
+  await new Promise((r) => setTimeout(r, 20));
+  const unchanged304 = await rawHttpGet(`${base}/api/fleet?fresh=1`, { 'If-None-Match': f1.headers.etag });
+  assert.equal(unchanged304.status, 304);
+
+  // ?view=web omits summary, history, pinnedProcs, topProcs
+  const webRes = await rawHttpGet(`${base}/api/fleet?view=web`, { 'Accept-Encoding': 'br' });
+  const webJson = JSON.parse((webRes.headers['content-encoding'] === 'br' ? zlib.brotliDecompressSync(webRes.body) : webRes.body).toString('utf8'));
+  assert.equal('summary' in webJson, false);
+  assert.equal('history' in webJson, false);
+  assert.equal('pinnedProcs' in webJson.machines[0], false);
+  assert.equal('topProcs' in webJson.machines[0], false);
+  assert.ok(webJson.prefs);
+  assert.ok(Array.isArray(webJson.projects));
+  assert.ok(Array.isArray(webJson.fleetServices));
+
+  // ?view=compact returns minimal Models.swift shape only
+  const compactRes = await rawHttpGet(`${base}/api/fleet?view=compact`);
+  const compactJson = JSON.parse(compactRes.body.toString('utf8'));
+  assert.deepEqual(Object.keys(compactJson).sort(), ['fleetServices', 'hubName', 'machines', 'ts']);
+  const cm = compactJson.machines[0];
+  assert.deepEqual(cm.sys, { cpuPct: 12, ramUsedGb: 10, ramTotalGb: 32, diskFreeGb: 150, diskTotalGb: 500 });
+  assert.deepEqual(cm.gpu, { utilPct: 7 });
+  assert.equal('pinnedProcs' in cm, false);
+  assert.equal('topProcs' in cm, false);
+  assert.equal('apps' in cm, false);
+  const cs = compactJson.fleetServices[0];
+  assert.equal(cs.id, 'pc:lumex-browser');
+  assert.equal(cs.running, true);
+  assert.equal('sections' in cs, false);
+  assert.equal('facts' in cs, false);
+  assert.equal('alert' in cs, false);
+
+  // Metric change invalidates ETag
+  pcCpu = 45;
+  const changed = await rawHttpGet(`${base}/api/fleet?fresh=1`, { 'If-None-Match': f1.headers.etag });
+  assert.equal(changed.status, 200);
+  assert.notEqual(changed.headers.etag, f1.headers.etag);
+
+  // /api/machines/pc/apps coalesces & caches for 60s, ?fresh=1 bypasses, ETag/304 works
+  const [a1, a2] = await Promise.all([
+    rawHttpGet(`${base}/api/machines/pc/apps`),
+    rawHttpGet(`${base}/api/machines/pc/apps`),
+  ]);
+  assert.equal(appsHits, 1);
+  assert.equal(a1.headers['cache-control'], 'private, no-cache');
+  const a3 = await rawHttpGet(`${base}/api/machines/pc/apps`, { 'If-None-Match': a1.headers.etag });
+  assert.equal(a3.status, 304);
+  assert.equal(appsHits, 1);
+  const aFresh = await rawHttpGet(`${base}/api/machines/pc/apps?fresh=1`);
+  assert.equal(aFresh.status, 200);
+  assert.equal(appsHits, 2);
+
+  // /api/machines/pc/processes, /api/accounts, /api/drop support ETag/304 + private, no-cache
+  const pcHeaders = { 'X-Forwarded-For': '100.108.87.46' };
+  for (const endpoint of ['/api/machines/pc/processes', '/api/accounts', '/api/drop']) {
+    const r1 = await rawHttpGet(`${base}${endpoint}`, pcHeaders);
+    assert.equal(r1.status, 200, endpoint);
+    assert.equal(r1.headers['cache-control'], 'private, no-cache', endpoint);
+    assert.ok(r1.headers.etag, endpoint);
+    const r2 = await rawHttpGet(`${base}${endpoint}`, { ...pcHeaders, 'If-None-Match': r1.headers.etag });
+    assert.equal(r2.status, 304, endpoint);
+  }
+  // WebAuthn status keeps no-store and no ETag
+  const waRes = await rawHttpGet(`${base}/api/drop/webauthn/status`, pcHeaders);
+  assert.equal(waRes.status, 200);
+  assert.equal(waRes.headers['cache-control'], 'no-store');
+  assert.equal(waRes.headers.etag, undefined);
+});
+
+test('Hub /api/fleet/events pushes view-scoped ETag-diffed SSE updates', async (t) => {
+  const dir = tempDir(t);
+  let cpu = 10;
+  const agent = http.createServer((req, res) => {
+    res.end(JSON.stringify({ agentVersion: 3, mode: 'Normal', sys: { cpuPct: cpu, ramUsedGb: 8, ramTotalGb: 32, topProcs: [], processes: [] } }));
+  });
+  await new Promise((resolve) => agent.listen(0, '127.0.0.1', resolve));
+  t.after(() => agent.close());
+
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [{ id: 'pc', type: 'remote-win', name: 'PC', agentUrl: `http://127.0.0.1:${agent.address().port}` }],
+  }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  const openSse = async (query) => {
+    const ctrl = new AbortController();
+    t.after(() => ctrl.abort());
+    const res = await fetch(`${base}/api/fleet/events${query}`, { signal: ctrl.signal });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type') || '', /text\/event-stream/);
+    assert.equal(res.headers.get('x-accel-buffering'), 'no');
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    const events = [];
+    const pump = (async () => {
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          for (let idx = buf.indexOf('\n\n'); idx >= 0; idx = buf.indexOf('\n\n')) {
+            const frame = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            if (!frame.startsWith('event: fleet')) continue;
+            const idLine = frame.split('\n').find((l) => l.startsWith('id: '));
+            const dataLine = frame.split('\n').find((l) => l.startsWith('data: '));
+            events.push({ id: idLine?.slice(4), data: JSON.parse(dataLine.slice(6)) });
+          }
+        }
+      } catch {
+        // aborted on cleanup
+      }
+    })();
+    const waitFor = async (count) => {
+      for (let i = 0; i < 60 && events.length < count; i += 1) await new Promise((r) => setTimeout(r, 25));
+      assert.ok(events.length >= count, `expected >= ${count} SSE events, got ${events.length}`);
+    };
+    return { events, waitFor, close: () => ctrl.abort(), pump };
+  };
+
+  const webSse = await openSse('?view=web');
+  const compactSse = await openSse('?view=compact');
+  await Promise.all([webSse.waitFor(1), compactSse.waitFor(1)]);
+  assert.ok(webSse.events[0].id.startsWith('W/"'));
+  assert.equal('prefs' in webSse.events[0].data, true);
+  assert.equal('prefs' in compactSse.events[0].data, false);
+  assert.equal(compactSse.events[0].data.machines[0].sys.cpuPct, 10);
+
+  // Updating prefs pushes to ?view=web only (compact view ETag does not change!)
+  await fetch(`${base}/api/prefs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
+    body: JSON.stringify({ pinnedProcesses: { pc: ['caddy'] } }),
+  });
+  await webSse.waitFor(2);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(webSse.events[1].data.prefs.pinnedProcesses.pc, ['caddy']);
+  assert.equal(compactSse.events.length, 1);
+
+  // Triggering a fresh poll with unchanged CPU sends NO duplicate events
+  await fetch(`${base}/api/fleet?fresh=1`);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(webSse.events.length, 2);
+  assert.equal(compactSse.events.length, 1);
+
+  // Changing CPU + refreshing pushes to BOTH SSE clients
+  cpu = 77;
+  await fetch(`${base}/api/fleet?fresh=1`);
+  await Promise.all([webSse.waitFor(3), compactSse.waitFor(2)]);
+  assert.equal(webSse.events[2].data.machines[0].sys.cpuPct, 77);
+  assert.equal(compactSse.events[1].data.machines[0].sys.cpuPct, 77);
+});
+
+test('Drop supports Range/206/416, ETag/304, thumbnails + cleanup, lazy sweepExpired, and SSE hash dedupe', async (t) => {
+  const dir = tempDir(t);
+  // Unit test: sweepExpired({ checkBlobs: false }) skips fs.existsSync in hot list/get path
+  const unitStore = createDropStore({ dataDir: path.join(dir, 'unit'), targets: [{ id: 'mac', name: 'Mac', kind: 'mac' }] });
+  const { Readable } = await import('node:stream');
+  const fileItem = await unitStore.addFileStream(Readable.from([Buffer.from('hello-blob')]), {
+    fileName: 'a.txt', mimeType: 'text/plain', target: 'all', from: 'Mac',
+  });
+  fs.unlinkSync(unitStore.filePathFor(fileItem.id));
+  assert.equal(unitStore.list().items.length, 1, 'hot list() should not stat blobs');
+  assert.equal(unitStore.sweepExpired({ checkBlobs: true }), 1, 'checkBlobs sweep removes orphaned entry');
+  assert.equal(unitStore.list().items.length, 0);
+
+  // End-to-end Hub Drop file Range, ETag/304, thumb, and SSE hash dedupe
+  const configPath = path.join(dir, 'config.json');
+  const dropDir = path.join(dir, 'drop');
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [
+      { id: 'mac', type: 'local-mac', name: 'Mac', tailscaleIp: '100.67.29.74' },
+      { id: 'pc', type: 'remote-win', name: 'PC', agentUrl: 'http://100.108.87.46:8787' },
+    ],
+    drop: { devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.98.8.49' }] },
+  }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: dropDir, FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const base = `http://127.0.0.1:${port}`;
+  const payload = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz');
+  const up = await fetch(`${base}/api/drop/file`, {
+    method: 'POST',
+    headers: { 'X-Fleet-Action': '1', 'X-Drop-Name': 'sample.bin', 'X-Drop-Target': 'all', 'Content-Type': 'application/octet-stream' },
+    body: payload,
+  });
+  assert.equal(up.status, 201);
+  const { item } = await up.json();
+
+  // ETag, immutable Cache-Control, Accept-Ranges, 304
+  const full = await rawHttpGet(`${base}/api/drop/${item.id}/file`);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.etag, `"${item.id}"`);
+  assert.equal(full.headers['accept-ranges'], 'bytes');
+  assert.equal(full.headers['cache-control'], 'private, max-age=86400, immutable');
+  assert.deepEqual(full.body, payload);
+  assert.equal((await rawHttpGet(`${base}/api/drop/${item.id}/file`, { 'If-None-Match': full.headers.etag })).status, 304);
+
+  // Range 206 & 416
+  const part = await rawHttpGet(`${base}/api/drop/${item.id}/file`, { Range: 'bytes=5-14' });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers['content-range'], `bytes 5-14/${payload.length}`);
+  assert.equal(part.headers['content-length'], '10');
+  assert.equal(part.body.toString('utf8'), '56789abcde');
+
+  const suffix = await rawHttpGet(`${base}/api/drop/${item.id}/file`, { Range: 'bytes=-6' });
+  assert.equal(suffix.status, 206);
+  assert.equal(suffix.body.toString('utf8'), 'uvwxyz');
+
+  const badRange = await rawHttpGet(`${base}/api/drop/${item.id}/file`, { Range: 'bytes=999-1000' });
+  assert.equal(badRange.status, 416);
+  assert.equal(badRange.headers['content-range'], `bytes */${payload.length}`);
+
+  // ?thumb=1 on non-image falls back to original file seamlessly
+  const fallbackThumb = await rawHttpGet(`${base}/api/drop/${item.id}/file?thumb=1`);
+  assert.equal(fallbackThumb.status, 200);
+  assert.equal(fallbackThumb.headers.etag, `"${item.id}"`);
+  assert.deepEqual(fallbackThumb.body, payload);
+
+  // ?thumb=1 on real raster image generates cached 640px JPEG thumbnail and deletes it with item
+  if (process.platform === 'darwin' && fs.existsSync('/usr/bin/sips')) {
+    const imgSrc = fileURLToPath(new URL('../hub/public/apple-touch-icon.png', import.meta.url));
+    if (fs.existsSync(imgSrc)) {
+      const imgUp = await fetch(`${base}/api/drop/file`, {
+        method: 'POST',
+        headers: { 'X-Fleet-Action': '1', 'X-Drop-Name': 'icon.png', 'X-Drop-Target': 'all', 'Content-Type': 'image/png' },
+        body: fs.readFileSync(imgSrc),
+      });
+      assert.equal(imgUp.status, 201);
+      const { item: imgItem } = await imgUp.json();
+      const [t1, t2] = await Promise.all([
+        rawHttpGet(`${base}/api/drop/${imgItem.id}/file?thumb=1`),
+        rawHttpGet(`${base}/api/drop/${imgItem.id}/file?thumb=1`),
+      ]);
+      assert.equal(t1.status, 200);
+      assert.equal(t2.status, 200);
+      assert.equal(t1.headers['content-type'], 'image/jpeg');
+      assert.equal(t1.headers.etag, `"${imgItem.id}-thumb"`);
+      assert.equal(t1.body[0], 0xff);
+      assert.equal(t1.body[1], 0xd8);
+      const thumbDiskPath = path.join(dropDir, '.thumbs', `${imgItem.id}.jpg`);
+      assert.equal(fs.existsSync(thumbDiskPath), true);
+      assert.equal((await rawHttpGet(`${base}/api/drop/${imgItem.id}/file?thumb=1`, { 'If-None-Match': `"${imgItem.id}-thumb"` })).status, 304);
+      assert.equal((await fetch(`${base}/api/drop/${imgItem.id}`, { method: 'DELETE', headers: { 'X-Fleet-Action': '1' } })).status, 200);
+      assert.equal(fs.existsSync(thumbDiskPath), false, 'deleting Drop item removes its thumbnail');
+    }
+  }
+
+  // /api/drop/events skips duplicate events when another device gets a private drop
+  const sseCtrl = new AbortController();
+  t.after(() => sseCtrl.abort());
+  const sseRes = await fetch(`${base}/api/drop/events`, { headers: { 'X-Forwarded-For': '100.98.8.49' }, signal: sseCtrl.signal });
+  const reader = sseRes.body.getReader();
+  const decoder = new TextDecoder();
+  let dropEvents = 0;
+  let buf = '';
+  const readLoop = (async () => {
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        for (let idx = buf.indexOf('\n\n'); idx >= 0; idx = buf.indexOf('\n\n')) {
+          const frame = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          if (frame.startsWith('event: drop')) dropEvents += 1;
+        }
+      }
+    } catch { /* aborted */ }
+  })();
+  for (let i = 0; i < 40 && dropEvents < 1; i += 1) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(dropEvents, 1);
+
+  // Mac sends private text to PC -> iPhone's view is unchanged -> zero extra SSE frames!
+  assert.equal((await fetch(`${base}/api/drop/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
+    body: JSON.stringify({ text: 'private to pc', target: 'pc' }),
+  })).status, 201);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(dropEvents, 1, 'unrelated drop should not spam iPhone SSE');
+
+  // Mac sends text to iPhone -> iPhone gets event #2
+  assert.equal((await fetch(`${base}/api/drop/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
+    body: JSON.stringify({ text: 'for iphone', target: 'iphone' }),
+  })).status, 201);
+  for (let i = 0; i < 40 && dropEvents < 2; i += 1) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(dropEvents, 2);
+  sseCtrl.abort();
+  await readLoop;
+});
+
+test('cloud caches Keychain tokens (retrying once on 401), coalesces refreshes, memoizes views, honors gdrive 5m TTL, and caches workspace/account IDs', async (t) => {
+  let clock = 1_000_000;
+  let tokenReads = 0;
+  let tokenValue = 'tok-1';
+  let railwayLoads = 0;
+  let gdriveLoads = 0;
+  let rejectOldToken = false;
+
+  const cloud = createCloud({
+    dataDir: tempDir(t),
+    now: () => clock,
+    config: { railway: {}, gdrive: { remote: 'gdrive' } },
+    providers: {
+      gdrive,
+      railway: {
+        id: 'railway',
+        name: 'Railway',
+        load: async ({ token }) => {
+          railwayLoads += 1;
+          await new Promise((r) => setTimeout(r, 20));
+          if (rejectOldToken && token === 'tok-1') {
+            throw Object.assign(new Error('Token not accepted'), { authError: true, status: 401 });
+          }
+          return [cloudApp({ name: `api-${token}` })];
+        },
+      },
+    },
+    deps: {
+      readToken: async () => { tokenReads += 1; return tokenValue; },
+      rcloneAbout: async () => { gdriveLoads += 1; return { total: 1000, used: 200 }; },
+      checkSite: async () => ({ ok: true, text: '10 ms' }),
+    },
+  });
+
+  // Concurrent refresh coalesces per provider
+  await Promise.all([cloud.refresh(), cloud.refresh()]);
+  assert.equal(railwayLoads, 1);
+  assert.equal(gdriveLoads, 1);
+  assert.equal(tokenReads, 1);
+
+  // services() and projects() return memoized references until state changes
+  const s1 = cloud.services();
+  const s2 = cloud.services();
+  const p1 = cloud.projects();
+  const p2 = cloud.projects();
+  assert.equal(s1, s2);
+  assert.equal(p1, p2);
+
+  // Per-provider TTL: after 65s, force:false refreshes railway (60s TTL) but skips gdrive (300s TTL)
+  clock += 65_000;
+  await cloud.refresh({ force: false });
+  assert.equal(railwayLoads, 2);
+  assert.equal(gdriveLoads, 1, 'gdrive should not refresh before 5m TTL');
+  assert.equal(tokenReads, 1, 'token should be served from memory cache');
+  assert.notEqual(cloud.services(), s1, 'generation bump invalidates memoized services');
+
+  // After another 240s (total 305s >= 300s), gdrive refreshes
+  clock += 240_000;
+  await cloud.refresh({ force: false });
+  assert.equal(gdriveLoads, 2);
+
+  // Token invalidation + single retry on 401
+  rejectOldToken = true;
+  tokenValue = 'tok-2';
+  await cloud.refresh({ force: true });
+  assert.equal(tokenReads, 2);
+  assert.equal(cloud.services().find((s) => s.id === 'railway-api-tok-2')?.name, 'api-tok-2');
+
+  // Railway workspaceIds & Cloudflare accountIds caching + invalidation on error
+  let wsQueries = 0;
+  let failProjects = false;
+  const railwayFetch = async (_url, { body }) => {
+    if (body.query.includes('apiToken')) {
+      wsQueries += 1;
+      return { data: { apiToken: { workspaces: [{ id: 'ws1' }] } } };
+    }
+    if (failProjects) throw new Error('boom');
+    return { data: { projects: { edges: [] } } };
+  };
+  await railway.load({ token: 'rw-tok', fetchJson: railwayFetch });
+  await railway.load({ token: 'rw-tok', fetchJson: railwayFetch });
+  assert.equal(wsQueries, 1, 'workspaceIds should be cached');
+  failProjects = true;
+  await assert.rejects(() => railway.load({ token: 'rw-tok', fetchJson: railwayFetch }), /boom/);
+  failProjects = false;
+  await railway.load({ token: 'rw-tok', fetchJson: railwayFetch });
+  assert.equal(wsQueries, 2, 'workspaceIds cache should invalidate on error');
+
+  let accQueries = 0;
+  let failScripts = false;
+  const cfFetch = async (url) => {
+    if (url.endsWith('/accounts')) {
+      accQueries += 1;
+      return { result: [{ id: 'acc1' }] };
+    }
+    if (failScripts) throw new Error('cf-boom');
+    return { result: [] };
+  };
+  await cloudflare.load({ token: 'cf-tok', options: {}, fetchJson: cfFetch, githubRun: async () => null });
+  await cloudflare.load({ token: 'cf-tok', options: {}, fetchJson: cfFetch, githubRun: async () => null });
+  assert.equal(accQueries, 1, 'accountIds should be cached');
+  failScripts = true;
+  await assert.rejects(() => cloudflare.load({ token: 'cf-tok', options: {}, fetchJson: cfFetch, githubRun: async () => null }), /cf-boom/);
+  failScripts = false;
+  await cloudflare.load({ token: 'cf-tok', options: {}, fetchJson: cfFetch, githubRun: async () => null });
+  assert.equal(accQueries, 2, 'accountIds cache should invalidate on error');
+});
+
+test('HTTP service probe cancels unread response body when extract is empty', async () => {
+  let cancelled = false;
+  const res = await runProbe(
+    { type: 'http', url: 'http://127.0.0.1:9999/health', expectStatus: [200], required: true, extract: [] },
+    {
+      fetch: async () => ({
+        status: 200,
+        body: { cancel: async () => { cancelled = true; } },
+        text: async () => { throw new Error('should not read text when extract is empty'); },
+      }),
+    },
+  );
+  assert.equal(res.ok, true);
+  assert.equal(cancelled, true);
 });

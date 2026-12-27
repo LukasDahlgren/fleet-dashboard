@@ -38,6 +38,11 @@ struct HubError: Error, Equatable {
     var code: String? = nil
 }
 
+enum FetchResult<T: Sendable>: Sendable {
+    case updated(T, etag: String?)
+    case notModified
+}
+
 struct HubClient: Sendable {
     static let defaultURL = URL(string: "http://127.0.0.1:8788")!
 
@@ -76,10 +81,25 @@ struct HubClient: Sendable {
         return parts.url
     }
 
-    func fleetRequest(fresh: Bool) -> URLRequest {
+    func fleetRequest(fresh: Bool, compact: Bool = false, ifNoneMatch: String? = nil) -> URLRequest {
         var url = baseURL.appending(path: "api/fleet")
-        if fresh { url.append(queryItems: [URLQueryItem(name: "fresh", value: "1")]) }
-        return URLRequest(url: url, timeoutInterval: 8)
+        var query: [URLQueryItem] = []
+        if compact { query.append(URLQueryItem(name: "view", value: "compact")) }
+        if fresh { query.append(URLQueryItem(name: "fresh", value: "1")) }
+        if !query.isEmpty { url.append(queryItems: query) }
+        var req = URLRequest(url: url, timeoutInterval: 8)
+        if let ifNoneMatch, !ifNoneMatch.isEmpty {
+            req.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match")
+        }
+        return req
+    }
+
+    func fleetEventsRequest(compact: Bool = true) -> URLRequest {
+        var url = baseURL.appending(path: "api/fleet/events")
+        if compact { url.append(queryItems: [URLQueryItem(name: "view", value: "compact")]) }
+        var req = URLRequest(url: url, timeoutInterval: 90)
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        return req
     }
 
     func actionRequest(_ action: FleetAction, machineId: String) throws -> URLRequest {
@@ -101,6 +121,85 @@ struct HubClient: Sendable {
             return try JSONDecoder().decode(FleetSnapshot.self, from: data)
         } catch {
             throw HubError(message: "This address answered, but not with fleet data.")
+        }
+    }
+
+    func fetchFleetConditional(
+        fresh: Bool = false,
+        compact: Bool = true,
+        ifNoneMatch: String? = nil
+    ) async throws -> FetchResult<FleetSnapshot> {
+        let request = fleetRequest(fresh: fresh, compact: compact, ifNoneMatch: ifNoneMatch)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await Self.session.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .timedOut {
+            throw HubError(message: "The Hub didn't answer in time.")
+        } catch let error as URLError {
+            throw HubError(message: error.localizedDescription)
+        }
+        let http = response as? HTTPURLResponse
+        if http?.statusCode == 304 {
+            return .notModified
+        }
+        try checkStatus(response: response, data: data)
+        let etag = http?.value(forHTTPHeaderField: "ETag")
+        do {
+            let snap = try JSONDecoder().decode(FleetSnapshot.self, from: data)
+            return .updated(snap, etag: etag)
+        } catch {
+            throw HubError(message: "This address answered, but not with fleet data.")
+        }
+    }
+
+    func observeFleetEvents(
+        compact: Bool = true,
+        onConnected: (@Sendable () async -> Void)? = nil,
+        onPing: (@Sendable () async -> Void)? = nil,
+        onSnapshot: @escaping @Sendable (FleetSnapshot, String?) async -> Void
+    ) async throws {
+        let (bytes, response) = try await Self.sseSession.bytes(for: fleetEventsRequest(compact: compact))
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            throw HubError(
+                message: "Fleet events returned HTTP \(status).",
+                code: status == 404 ? "NOT_FOUND" : nil
+            )
+        }
+        await onConnected?()
+        var currentEvent = ""
+        var currentId: String? = nil
+        let decoder = JSONDecoder()
+        for try await line in bytes.lines {
+            if Task.isCancelled { return }
+            if line.isEmpty {
+                currentEvent = ""
+                currentId = nil
+                continue
+            }
+            if line.hasPrefix(":") {
+                await onPing?()
+                continue
+            }
+            if line.hasPrefix("event:") {
+                currentEvent = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("id:") {
+                let rawId = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                currentId = rawId.isEmpty ? nil : rawId
+            } else if line.hasPrefix("data:") {
+                if currentEvent.isEmpty || currentEvent == "fleet" {
+                    let raw = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                    if let data = raw.data(using: .utf8),
+                       let snap = try? decoder.decode(FleetSnapshot.self, from: data) {
+                        await onSnapshot(snap, currentId)
+                    }
+                }
+                currentEvent = ""
+                currentId = nil
+            }
         }
     }
 
@@ -130,16 +229,24 @@ struct HubClient: Sendable {
         return req
     }
 
-    func observeDropEvents(onSnapshot: @escaping @Sendable (DropSnapshot) async -> Void) async throws {
+    func observeDropEvents(
+        onConnected: (@Sendable () async -> Void)? = nil,
+        onSnapshot: @escaping @Sendable (DropSnapshot) async -> Void
+    ) async throws {
         let (bytes, response) = try await Self.sseSession.bytes(for: dropEventsRequest())
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             throw HubError(message: "Drop events returned HTTP \(status).")
         }
+        await onConnected?()
         var currentEvent = ""
         let decoder = JSONDecoder()
         for try await line in bytes.lines {
             if Task.isCancelled { return }
+            if line.isEmpty {
+                currentEvent = ""
+                continue
+            }
             if line.hasPrefix(":") { continue }
             if line.hasPrefix("event:") {
                 currentEvent = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)

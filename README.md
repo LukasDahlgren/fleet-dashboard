@@ -74,7 +74,7 @@ The Overview lists the services you use and pay for, with a link to each, its bi
 
 ## Cloud apps
 
-Railway apps and Cloudflare Workers show up under Services by themselves, checked once a minute. Fleet only reads them.
+Railway apps and Cloudflare Workers show up under Services by themselves, checked once a minute. Fleet only reads them, except when you press **Launch** or **Take offline**.
 
 1. Create the tokens: a [Railway](https://railway.com/account/tokens) account or workspace token, and a [Cloudflare](https://dash.cloudflare.com/profile/api-tokens) token with the account permission *Workers Scripts: Read*. Railway has no read-only tokens, so treat that one like a password.
 2. Save each in the Hub Mac's Keychain. The command asks for the token: `security add-generic-password -U -a fleet-dashboard -s fleet-railway -w` (or `fleet-cloudflare`).
@@ -82,8 +82,17 @@ Railway apps and Cloudflare Workers show up under Services by themselves, checke
 
 - Only a Railway project's main environment is shown. Its databases, disks and buckets are listed under *Runs on* on the project's app pages, with how much space they use.
 - Cloudflare doesn't know about failed deploys. For Workers deployed by GitHub Actions, list the repo and workflow under `cloudflare.workers`, and the Hub reads the result with the GitHub CLI (`gh`).
-- To hide an app, add its id (the last part of its page's address, like `railway-my-app`) to `hidden`. To give one a logo, list its id under `icons` with an icon name from `ALLOWED_ICONS` in `hub/services/schema.mjs`.
+- To keep an app out of Services and get no alerts about it, add its id (the last part of its page's address, like `railway-my-app`) to `hidden`. It's still listed under Projects. To give one a logo, list its id under `icons` with an icon name from `ALLOWED_ICONS` in `hub/services/schema.mjs`.
 - Devices with Drop notifications on are told when a deploy fails, when an app goes down for two checks in a row, and when it's back. Apps that sleep when idle are never contacted, since that would wake them.
+
+### Projects and quick access
+
+**Projects** lists everything that runs on your machines and cloud hosts, grouped by host. Pin the ones you use to show them in **Quick access** at the top of the Overview.
+
+- **Launch** opens a tab that starts the app and goes to it once it answers. A sleeping Railway app is woken. One with nothing running is deployed, which can cost money. Opening the progress page's address yourself asks first.
+- **Take offline**, on a Railway app's page, removes its deployment after asking. Its disk, settings and address stay, so you can launch it again. Apps that aren't in `hidden` don't have the button, since those are meant to stay up.
+- Both use the same Railway token as above. Fleet has no way to delete apps or disks, or to change settings on Railway.
+- For apps you only use now and then, turn on *Serverless* in the Railway service's settings. It then sleeps when idle and starts faster than a new deploy.
 
 ### Google Drive
 

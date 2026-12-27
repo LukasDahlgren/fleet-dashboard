@@ -16,6 +16,8 @@ const PROJECTS = `query($workspaceId: String!) { projects(first: 100, workspaceI
 } } } }`;
 
 const IN_PROGRESS = new Set(['QUEUED', 'WAITING', 'INITIALIZING', 'BUILDING', 'DEPLOYING']);
+const DEPLOYED = new Set(['SUCCESS', 'SLEEPING']);
+const DEPLOY_ENDED = new Set(['FAILED', 'CRASHED', 'REMOVED', 'SKIPPED']);
 const nodes = (connection) => (connection?.edges || []).map((e) => e.node);
 
 /** off: nothing is deployed, which is a choice. crashed: it should be up but isn't. */
@@ -84,6 +86,9 @@ export function railwayApps(projects, bucketSizes = {}) {
         name: s.serviceName,
         group: project.name,
         url,
+        environmentId: env.id,
+        activeIds: (s.activeDeployments || []).map((d) => d.id),
+        healthUrl: url && new URL(s.healthcheckPath || '/', url).href,
         // A request would wake an app that sleeps when idle, and cost money.
         checkUrl: url && !s.sleepApplication ? new URL(s.healthcheckPath || '/', url).href : null,
         state: railwayState(s),
@@ -98,18 +103,70 @@ export function railwayApps(projects, bucketSizes = {}) {
   return apps;
 }
 
+// Changes take Railway much longer than reading does.
+const CHANGE_TIMEOUT_MS = 30_000;
+const WORKSPACE_TTL_MS = 10 * 60_000;
+const workspaceCacheByFetch = new WeakMap(); // fetchJson -> Map<token, { at, ids }>
+
+function getWorkspaceCache(fetchJson) {
+  let map = workspaceCacheByFetch.get(fetchJson);
+  if (!map) {
+    map = new Map();
+    workspaceCacheByFetch.set(fetchJson, map);
+  }
+  return map;
+}
+
+const client = ({ token, fetchJson, timeoutMs }) => async (body) => {
+  const data = await fetchJson(API, { token, body, timeoutMs });
+  // Railway answers 200 even when it refuses.
+  if (data?.errors?.length) throw new Error(data.errors[0].message);
+  return data.data;
+};
+
 export default {
   id: 'railway',
   name: 'Railway',
+  /** Returns the new deployment's id. Deploying and removing deployments is all Fleet changes on Railway. */
+  async deploy({ token, app, fetchJson }) {
+    const data = await client({ token, fetchJson, timeoutMs: CHANGE_TIMEOUT_MS })({
+      query: 'mutation($service: String!, $env: String!) { serviceInstanceDeployV2(serviceId: $service, environmentId: $env) }',
+      variables: { service: app.key, env: app.environmentId },
+    });
+    return data.serviceInstanceDeployV2;
+  },
+  /** Takes the app offline. Its disk, variables and address belong to the service, so they stay. */
+  async remove({ token, app, fetchJson }) {
+    for (const id of app.activeIds) {
+      await client({ token, fetchJson, timeoutMs: CHANGE_TIMEOUT_MS })({ query: 'mutation($id: String!) { deploymentRemove(id: $id) }', variables: { id } });
+    }
+  },
+  async deployResult({ token, deploymentId, fetchJson }) {
+    const { deployment } = await client({ token, fetchJson })({
+      query: 'query($id: String!) { deployment(id: $id) { status } }',
+      variables: { id: deploymentId },
+    });
+    return DEPLOYED.has(deployment.status) ? 'ok' : DEPLOY_ENDED.has(deployment.status) ? 'failed' : 'deploying';
+  },
   async load({ token, fetchJson }) {
-    const query = async (body) => {
-      const data = await fetchJson(API, { token, body });
-      // Railway answers 200 even when it refuses.
-      if (data?.errors?.length) throw new Error(data.errors[0].message);
-      return data.data;
-    };
-    const { apiToken } = await query({ query: '{ apiToken { workspaces { id } } }' });
-    const loaded = await Promise.all(apiToken.workspaces.map(({ id }) => query({ query: PROJECTS, variables: { workspaceId: id } })));
+    const query = client({ token, fetchJson });
+    const cache = getWorkspaceCache(fetchJson);
+    const cached = cache.get(token);
+    let workspaceIds;
+    if (cached && Date.now() - cached.at < WORKSPACE_TTL_MS) {
+      workspaceIds = cached.ids;
+    } else {
+      const { apiToken } = await query({ query: '{ apiToken { workspaces { id } } }' });
+      workspaceIds = apiToken.workspaces.map(({ id }) => id);
+      cache.set(token, { at: Date.now(), ids: workspaceIds });
+    }
+    let loaded;
+    try {
+      loaded = await Promise.all(workspaceIds.map((id) => query({ query: PROJECTS, variables: { workspaceId: id } })));
+    } catch (err) {
+      cache.delete(token);
+      throw err;
+    }
     const projects = loaded.flatMap((p) => nodes(p.projects)).filter((p) => !p.deletedAt);
     const bucketSizes = {};
     await Promise.all(projects.flatMap((p) => nodes(p.buckets).filter((b) => !b.deletedAt).map(async (b) => {

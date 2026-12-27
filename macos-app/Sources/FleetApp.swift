@@ -74,11 +74,12 @@ enum Main {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let store = FleetStore()
     private let startInBackground: Bool
-    private var mainWindow: MainWindowController!
+    private var mainWindow: MainWindowController?
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
     private var dropNotifications: DropNotificationCenter?
-    private var iconTask: Task<Void, Never>?
+    private var lastIconKey: String?
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var hotKeyRef: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
     private var keyMonitor: Any?
@@ -91,9 +92,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         super.init()
     }
 
+    private func ensureMainWindow() -> MainWindowController {
+        if let mainWindow { return mainWindow }
+        let controller = MainWindowController(store: store)
+        mainWindow = controller
+        return controller
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainMenu.install(target: self)
-        mainWindow = MainWindowController(store: store)
         store.start()
 
         let popover = NSPopover()
@@ -114,13 +121,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         store.onOpenMainWindow = { [weak self] route in
             self?.closePopover()
-            self?.mainWindow.show(route: route)
+            self?.ensureMainWindow().show(route: route)
         }
         store.onHubURLChanged = { [weak self] in
-            self?.mainWindow.handleHubURLChanged()
+            self?.mainWindow?.handleHubURLChanged()
+        }
+        store.onConnectionChanged = { [weak self] _ in
+            self?.updateIcon(isDragging: false)
         }
         store.onConnectionRecovered = { [weak self] in
-            self?.mainWindow.handleConnectionRecovered()
+            self?.mainWindow?.handleConnectionRecovered()
         }
 
         let notifier = DropNotificationCenter()
@@ -131,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         notifier.onOpenDrop = { [weak self] in
             guard let self else { return }
             self.closePopover()
-            self.mainWindow.show(route: "/drop")
+            self.ensureMainWindow().show(route: "/drop")
         }
         notifier.start()
         self.dropNotifications = notifier
@@ -212,28 +222,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
 
-        // Keep status icon synced if Hub becomes unreachable or recovers.
-        iconTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
-                if let self, !Task.isCancelled {
-                    self.updateIcon(isDragging: false)
-                }
-            }
-        }
+        // Pause background polling & SSE during system/screen sleep and reconnect cleanly on wake.
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        workspaceObservers = [
+            wsCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.store.handleSystemWillSleep() }
+            },
+            wsCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.store.handleSystemDidWake() }
+            },
+            wsCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.store.handleScreensDidSleep() }
+            },
+            wsCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.store.handleScreensDidWake() }
+            },
+        ]
 
         if !startInBackground {
-            mainWindow.show(route: nil)
+            ensureMainWindow().show(route: nil)
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        for observer in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        workspaceObservers.removeAll()
+        store.flushCacheSync()
         ConcealedPasteboard.shared.clearIfUnchanged()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
-            mainWindow.show(route: nil)
+            ensureMainWindow().show(route: nil)
         } else {
             NSApplication.shared.activate(ignoringOtherApps: true)
         }
@@ -246,11 +268,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             switch dest {
             case .window(let route):
                 closePopover()
-                mainWindow.show(route: route)
+                ensureMainWindow().show(route: route)
             case .popover(let tab, let pinned):
                 store.activeTab = tab
                 showPopover(pinned: pinned, activate: !pinned)
-                if tab == .drop { Task { await store.refreshDrop() } }
+                if tab == .drop { Task { await store.refreshDropIfNeeded() } }
             }
         }
     }
@@ -259,22 +281,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc func openDashboardWindow() {
         closePopover()
-        mainWindow.show(route: nil)
+        ensureMainWindow().show(route: nil)
     }
 
     @objc func showOverview() {
         closePopover()
-        mainWindow.navigateToRoute("/")
+        ensureMainWindow().navigateToRoute("/")
     }
 
     @objc func showDrop() {
         closePopover()
-        mainWindow.navigateToRoute("/drop")
+        ensureMainWindow().navigateToRoute("/drop")
     }
 
     @objc func openSettings() {
         closePopover()
-        mainWindow.openSettingsSheet()
+        ensureMainWindow().openSettingsSheet()
     }
 
     @objc func openHubInBrowser() {
@@ -282,7 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func reloadMainWindow() {
-        mainWindow.reload(ignoreCache: false)
+        mainWindow?.reload(ignoreCache: false)
         Task {
             await store.refresh(fresh: true)
             await store.refreshDrop()
@@ -290,7 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func forceReloadMainWindow() {
-        mainWindow.reload(ignoreCache: true)
+        mainWindow?.reload(ignoreCache: true)
         Task {
             await store.refresh(fresh: true)
             await store.refreshDrop()
@@ -298,15 +320,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func zoomIn() {
-        mainWindow.adjustZoom(0.1)
+        mainWindow?.adjustZoom(0.1)
     }
 
     @objc func zoomOut() {
-        mainWindow.adjustZoom(-0.1)
+        mainWindow?.adjustZoom(-0.1)
     }
 
     @objc func zoomReset() {
-        mainWindow.adjustZoom(nil)
+        mainWindow?.adjustZoom(nil)
     }
 
     // MARK: - Global ⌘Ö Drop shortcut
@@ -374,7 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.activeTab = .drop
         // Typing needs the app to be active.
         showPopover(pinned: true, activate: true)
-        Task { await store.refreshDrop() }
+        Task { await store.refreshDropIfNeeded() }
     }
 
     private func applyPinned(_ pinned: Bool) {
@@ -386,7 +408,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let button = statusItem?.button else { return }
         let isUnreachable = if case .unreachable = store.connection { true } else { false }
         let symbol = isDragging ? "tray.and.arrow.down.fill" : isUnreachable ? "exclamationmark.triangle" : "server.rack"
-        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: "Fleet: \(store.title)")
+        let title = store.title
+        let key = "\(symbol)|\(title)"
+        guard key != lastIconKey else { return }
+        lastIconKey = key
+        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: "Fleet: \(title)")
         img?.isTemplate = true
         button.image = img
     }

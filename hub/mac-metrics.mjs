@@ -55,27 +55,71 @@ function sampleCpuPercent() {
   return Math.min(100, Math.max(0, Math.round(((dTotal - dIdle) / dTotal) * 100)));
 }
 
+const RE_VM_PAGE_SIZE = /page size of (\d+) bytes/;
+const RE_VM_ACTIVE = /Pages active:\s+(\d+)/;
+const RE_VM_WIRED = /Pages wired down:\s+(\d+)/;
+const RE_VM_COMPRESSED = /Pages occupied by compressor:\s+(\d+)/;
+const RE_SWAP_USED = /used\s*=\s*([\d.]+)M/i;
+const RE_MEM_FREE_PCT = /System-wide memory free percentage:\s*(\d+)%/i;
+
+function createTtlCache(ttlMs, fetcher) {
+  let value;
+  let at = 0;
+  let inFlight = null;
+  return () => {
+    const now = Date.now();
+    if (at > 0 && now - at < ttlMs) return Promise.resolve(value);
+    if (!inFlight) {
+      inFlight = fetcher()
+        .then((res) => {
+          value = res;
+          at = Date.now();
+          return res;
+        })
+        .finally(() => {
+          inFlight = null;
+        });
+    }
+    return inFlight;
+  };
+}
+
+const getMemoryPressureCached = createTtlCache(15_000, async () => {
+  const pressRes = await run('memory_pressure', ['-Q']);
+  let pressurePct = null;
+  let pressureLevel = 'Normal';
+  if (pressRes.ok) {
+    const m = pressRes.stdout.match(RE_MEM_FREE_PCT);
+    if (m) {
+      const freePct = Number(m[1]);
+      pressurePct = Math.max(0, Math.min(100, 100 - freePct));
+      if (freePct <= 15) pressureLevel = 'Critical';
+      else if (freePct <= 30) pressureLevel = 'Warn';
+    }
+  }
+  return { pressurePct, pressureLevel };
+});
+
 async function getMemoryStats() {
-  const [vmRes, swapRes, pressRes] = await Promise.all([
+  const [vmRes, swapRes, pressure] = await Promise.all([
     run('vm_stat'),
     run('sysctl', ['-n', 'vm.swapusage']),
-    run('memory_pressure', ['-Q']),
+    getMemoryPressureCached(),
   ]);
 
   const totalBytes = os.totalmem();
   let usedBytes = totalBytes - os.freemem();
 
   if (vmRes.ok) {
-    const pageMatch = vmRes.stdout.match(/page size of (\d+) bytes/);
+    const pageMatch = vmRes.stdout.match(RE_VM_PAGE_SIZE);
     const pageSize = pageMatch ? Number(pageMatch[1]) : 16384;
-    const pages = (label) => {
-      const m = vmRes.stdout.match(new RegExp(`${label}:\\s+(\\d+)`));
-      return m ? Number(m[1]) : 0;
-    };
+    const activeMatch = vmRes.stdout.match(RE_VM_ACTIVE);
+    const wiredMatch = vmRes.stdout.match(RE_VM_WIRED);
+    const compressedMatch = vmRes.stdout.match(RE_VM_COMPRESSED);
     // Activity Monitor-style used memory: anonymous/active + wired + compressed
-    const active = pages('Pages active');
-    const wired = pages('Pages wired down');
-    const compressed = pages('Pages occupied by compressor');
+    const active = activeMatch ? Number(activeMatch[1]) : 0;
+    const wired = wiredMatch ? Number(wiredMatch[1]) : 0;
+    const compressed = compressedMatch ? Number(compressedMatch[1]) : 0;
     const computed = (active + wired + compressed) * pageSize;
     if (computed > 0 && computed <= totalBytes) {
       usedBytes = computed;
@@ -84,32 +128,20 @@ async function getMemoryStats() {
 
   let swapUsedMb = 0;
   if (swapRes.ok) {
-    const m = swapRes.stdout.match(/used\s*=\s*([\d.]+)M/i);
+    const m = swapRes.stdout.match(RE_SWAP_USED);
     if (m) swapUsedMb = Math.round(Number(m[1]));
-  }
-
-  let pressurePct = null;
-  let pressureLevel = 'Normal';
-  if (pressRes.ok) {
-    const m = pressRes.stdout.match(/System-wide memory free percentage:\s*(\d+)%/i);
-    if (m) {
-      const freePct = Number(m[1]);
-      pressurePct = Math.max(0, Math.min(100, 100 - freePct));
-      if (freePct <= 15) pressureLevel = 'Critical';
-      else if (freePct <= 30) pressureLevel = 'Warn';
-    }
   }
 
   return {
     ramUsedGb: Math.round((usedBytes / 1024 ** 3) * 10) / 10,
     ramTotalGb: Math.round((totalBytes / 1024 ** 3) * 10) / 10,
     swapUsedGb: Math.round((swapUsedMb / 1024) * 100) / 100,
-    pressurePct,
-    pressureLevel,
+    pressurePct: pressure.pressurePct,
+    pressureLevel: pressure.pressureLevel,
   };
 }
 
-async function getDiskStats() {
+const getDiskStats = createTtlCache(60_000, async () => {
   const res = await run('df', ['-k', '/System/Volumes/Data']);
   const fallback = res.ok ? res : await run('df', ['-k', '/']);
   if (!fallback.ok) return { diskFreeGb: 0, diskTotalGb: 0, diskUsedPct: 0 };
@@ -121,9 +153,9 @@ async function getDiskStats() {
   const freeGb = Math.round(((availKb * 1024) / 1e9) * 10) / 10;
   const usedPct = totalKb > 0 ? Math.round(((totalKb - availKb) / totalKb) * 100) : 0;
   return { diskFreeGb: freeGb, diskTotalGb: totalGb, diskUsedPct: usedPct };
-}
+});
 
-async function getBatteryStats() {
+const getBatteryStats = createTtlCache(20_000, async () => {
   const res = await run('pmset', ['-g', 'batt']);
   if (!res.ok) return null;
   const out = res.stdout;
@@ -140,18 +172,18 @@ async function getBatteryStats() {
   else if (/not charging/i.test(out)) state = 'On AC (Held)';
   else if (/finishing charge/i.test(out)) state = 'Finishing Charge';
   return { present: true, onAc, pct, state };
-}
+});
 
-async function getGpuPercent() {
+const getGpuPercent = createTtlCache(5_000, async () => {
   const res = await run('ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator']);
   if (!res.ok) return null;
   const m = res.stdout.match(/"Device Utilization %"\s*=\s*(\d+)/)
     || res.stdout.match(/"Renderer Utilization %"\s*=\s*(\d+)/);
   if (!m) return null;
   return Math.min(100, Math.max(0, Number(m[1])));
-}
+});
 
-async function getThermalState() {
+const getThermalState = createTtlCache(20_000, async () => {
   const res = await run('pmset', ['-g', 'therm']);
   if (!res.ok) return 'Nominal';
   const speedMatch = res.stdout.match(/CPU_Speed_Limit\s*=\s*(\d+)/);
@@ -161,7 +193,7 @@ async function getThermalState() {
     if (limit < 100) return 'Warm';
   }
   return 'Nominal';
-}
+});
 
 async function getNetworkRates() {
   const res = await run('netstat', ['-ibn']);
@@ -197,12 +229,10 @@ async function getNetworkRates() {
 }
 
 async function getServicesAndProcesses(cores) {
-  const [psRes, sshdRes] = await Promise.all([
-    run('ps', ['-axo', 'pid=,pcpu=,comm=']),
-    run('pgrep', ['-x', 'sshd']),
-  ]);
+  const psRes = await run('ps', ['-axo', 'pid=,pcpu=,comm=']);
 
   let tailscale = false;
+  let sshd = false;
   let lumex = false;
   let caffeinate = isKeepAwakeActive();
   const entries = [];
@@ -216,6 +246,7 @@ async function getServicesAndProcesses(cores) {
       const full = m[3].trim();
       const base = (full.split('/').pop() || full).replace(/^-/, ''); // login shells show as "-zsh"
       if (/tailscale/i.test(base)) tailscale = true;
+      if (base === 'sshd' || base === 'sshd-session') sshd = true;
       if (base === 'Lumex') lumex = true;
       if (base === 'caffeinate') caffeinate = true;
       const bundle = bundleOf(full);
@@ -229,7 +260,7 @@ async function getServicesAndProcesses(cores) {
   return {
     services: {
       Tailscale: tailscale,
-      SSH: sshdRes.ok,
+      SSH: sshd,
       Lumex: lumex,
       'Keep Awake': caffeinate,
     },

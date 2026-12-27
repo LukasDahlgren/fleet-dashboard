@@ -1,5 +1,7 @@
 import SwiftUI
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 /// What a drag carries, in the order we prefer it.
 enum DropPayload {
@@ -7,11 +9,26 @@ enum DropPayload {
     /// Files the source app writes on request, such as the floating screenshot thumbnail.
     case promises([NSFilePromiseReceiver])
     case image(Data)
+    /// Raw TIFF data converted to PNG off the main thread before staging.
+    case tiff(Data)
     case text(String)
 
     static let draggedTypes: [NSPasteboard.PasteboardType] =
         [.fileURL, .URL, .string, .png, .tiff]
         + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+
+    nonisolated static func convertTIFFToPNG(_ tiff: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(tiff as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
 
     static func read(_ pb: NSPasteboard) -> DropPayload? {
         // A source may advertise the URL of a file it has not written yet, so skip missing ones.
@@ -30,10 +47,7 @@ enum DropPayload {
             return .text(text)
         }
         if let png = pb.data(forType: .png) { return .image(png) }
-        if let tiff = pb.data(forType: .tiff),
-           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-            return .image(png)
-        }
+        if let tiff = pb.data(forType: .tiff) { return .tiff(tiff) }
         return nil
     }
 }
@@ -97,6 +111,15 @@ final class DropReceiverView: NSView {
         switch payload {
         case .files(let urls): onFiles?(urls)
         case .image(let data): onImage?(data)
+        case .tiff(let tiff):
+            let deliver = onImage
+            let fail = onFailure
+            Task { @MainActor in
+                let png = await Task.detached(priority: .userInitiated) {
+                    DropPayload.convertTIFFToPNG(tiff)
+                }.value
+                if let png { deliver?(png) } else { fail?() }
+            }
         case .text(let text): onText?(text)
         case .promises(let receivers): return receive(receivers)
         }

@@ -114,7 +114,7 @@ private struct HeaderView: View {
             if tab == .fleet && store.isPinnedOpen {
                 store.onPinChanged?(false)
             }
-            if tab == .drop { Task { await store.refreshDrop() } }
+            if tab == .drop { Task { await store.refreshDropIfNeeded() } }
         } label: {
             HStack(spacing: 4) {
                 Text(label)
@@ -680,26 +680,16 @@ private struct ServiceRow: View {
 private struct DropPopoverView: View {
     let store: FleetStore
 
-    /// Pinned first, then newest.
-    private var items: [DropItem] {
-        let all = store.dropSnapshot?.items ?? []
-        return Array((all.filter(\.isPinned) + all.filter { !$0.isPinned }).prefix(5))
-    }
-
-    private var sentItems: [DropItem] {
-        let all = store.dropSnapshot?.sentItems ?? []
-        let limit = items.isEmpty ? 5 : 3
-        return Array((all.filter(\.isPinned) + all.filter { !$0.isPinned }).prefix(limit))
-    }
-
     private var revealedList: [FleetStore.RevealedSecret] {
         store.revealedSecrets.values.sorted { $0.expiresAt > $1.expiresAt }
     }
 
     var body: some View {
+        let items = store.visibleDropItems
+        let sentItems = store.visibleSentItems
         VStack(alignment: .leading, spacing: 8) {
             if store.isDropAuthorized {
-                DropZone(store: store, summary: stagedSummary, subtitle: stagedSubtitle, pickFiles: pickFiles)
+                DropZone(store: store, summary: store.stagedFileSummary, subtitle: store.stagedFileSubtitle, pickFiles: pickFiles)
                 ForEach(revealedList) { revealed in
                     RevealedSecretCard(store: store, revealed: revealed)
                 }
@@ -743,36 +733,6 @@ private struct DropPopoverView: View {
         .padding(.bottom, 8)
         .disabled(!store.isConnected)
         .opacity(store.isConnected ? 1 : 0.45)
-    }
-
-    private var stagedSummary: String {
-        if store.stagedImage != nil { return "Screenshot" }
-        if !store.stagedFiles.isEmpty {
-            return store.stagedFiles.count == 1
-                ? store.stagedFiles[0].lastPathComponent
-                : "\(store.stagedFiles.count) files"
-        }
-        return ""
-    }
-
-    private var stagedSubtitle: String? {
-        if let img = store.stagedImage { return Format.bytes(img.data.count) }
-        if store.stagedFiles.count == 1,
-           let attrs = try? FileManager.default.attributesOfItem(atPath: store.stagedFiles[0].path),
-           let size = attrs[.size] as? Int {
-            return Format.bytes(size)
-        }
-        if store.stagedFiles.count > 1 {
-            let names = store.stagedFiles.prefix(2).map(\.lastPathComponent).joined(separator: ", ")
-            let suffix = store.stagedFiles.count > 2 ? ", …" : ""
-            let total = store.stagedFiles.reduce(0) { sum, url in
-                let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-                return sum + size
-            }
-            if total > 0 { return "\(names)\(suffix) · \(Format.bytes(total))" }
-            return "\(names)\(suffix)"
-        }
-        return nil
     }
 
     private func pickFiles() {
@@ -1126,11 +1086,26 @@ private struct DropItemRow: View {
         return parts.joined(separator: " · ")
     }
 
+    private static func stripLinkPrefix(_ text: String) -> String {
+        var s = Substring(text)
+        if s.hasPrefix("https://") {
+            s = s.dropFirst(8)
+        } else if s.hasPrefix("http://") {
+            s = s.dropFirst(7)
+        } else {
+            return text
+        }
+        if s.hasPrefix("www.") {
+            s = s.dropFirst(4)
+        }
+        return String(s)
+    }
+
     private var rowTitle: String {
         if item.isSecret {
             return isSent ? "Secret to \(destinationName)" : "Secret from \(item.from ?? "Device")"
         }
-        return item.kind == "link" ? item.displayTitle.replacing(/^https?:\/\/(www\.)?/, with: "") : item.displayTitle
+        return item.kind == "link" ? Self.stripLinkPrefix(item.displayTitle) : item.displayTitle
     }
 
     var body: some View {
@@ -1162,47 +1137,47 @@ private struct DropItemRow: View {
                 }
             }
             Spacer(minLength: 4)
-            // Both stay in the layout, so the menu keeps its anchor when the pointer leaves the row.
-            ZStack(alignment: .trailing) {
-                if !item.isSecret {
+            // Mount interactive glass action buttons only on hover (or for secret rows) to avoid hidden glass layers.
+            Group {
+                if showActions {
+                    HStack(spacing: 2) {
+                        if item.isSecret {
+                            if isSent {
+                                Button("Delete") { store.deleteDrop(item) }
+                            } else {
+                                Button("Reveal") { store.revealSecret(item) }
+                                    .disabled(secretBusy)
+                                Button("Copy") { store.copySecret(item) }
+                                    .disabled(secretBusy)
+                            }
+                        } else if item.isTextLike {
+                            Button("Copy") { store.copyDrop(item) }
+                        } else {
+                            Button("Open") { store.openDrop(item) }
+                        }
+                        Menu { menuItems } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.text2)
+                                .frame(width: 24, height: 24)
+                                .contentShape(.rect)
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .accessibilityLabel("More")
+                    }
+                    .buttonStyle(FleetButtonStyle())
+                } else if !item.isSecret {
                     HStack(spacing: 5) {
                         if item.isPinned { Image(systemName: "pin").font(.system(size: 9.5)) }
                         Text(item.ageText())
                     }
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.muted)
-                    .opacity(showActions ? 0 : 1)
                 }
-                HStack(spacing: 2) {
-                    if item.isSecret {
-                        if isSent {
-                            Button("Delete") { store.deleteDrop(item) }
-                        } else {
-                            Button("Reveal") { store.revealSecret(item) }
-                                .disabled(secretBusy)
-                            Button("Copy") { store.copySecret(item) }
-                                .disabled(secretBusy)
-                        }
-                    } else if item.isTextLike {
-                        Button("Copy") { store.copyDrop(item) }
-                    } else {
-                        Button("Open") { store.openDrop(item) }
-                    }
-                    Menu { menuItems } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.text2)
-                            .frame(width: 24, height: 24)
-                            .contentShape(.rect)
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .accessibilityLabel("More")
-                }
-                .buttonStyle(FleetButtonStyle())
-                .opacity(showActions ? 1 : 0)
             }
+            .frame(height: 24, alignment: .trailing)
             .fixedSize()
         }
         .frame(height: (isSent || item.isSecret) ? 38 : 32)

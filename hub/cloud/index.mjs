@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { sanitizeServiceOutput, validateIcon } from '../services/schema.mjs';
+import { createLauncher, launchMode } from './launch.mjs';
 import railway from './railway.mjs';
 import cloudflare from './cloudflare.mjs';
 import gdrive from './gdrive.mjs';
@@ -9,6 +10,7 @@ import gdrive from './gdrive.mjs';
 const PROVIDERS = { railway, cloudflare, gdrive };
 const REFRESH_MS = 60_000;
 const STALE_MS = 5 * 60_000;
+const REMOVE_TIMEOUT_MS = 2 * 60_000;
 const API_TIMEOUT_MS = 10_000;
 const CHECK_TIMEOUT_MS = 5000;
 // One slow answer is not an outage.
@@ -67,14 +69,16 @@ async function readToken(provider) {
   }
 }
 
-async function fetchJson(url, { token, body }) {
+async function fetchJson(url, { token, body, timeoutMs = API_TIMEOUT_MS }) {
   const res = await fetch(url, {
     method: body ? 'POST' : 'GET',
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(body && { 'Content-Type': 'application/json' }) },
     body: body && JSON.stringify(body),
-    signal: AbortSignal.timeout(API_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
-  if (res.status === 401 || res.status === 403) throw new Error('Token not accepted');
+  if (res.status === 401 || res.status === 403) {
+    throw Object.assign(new Error('Token not accepted'), { authError: true, status: res.status });
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
@@ -218,11 +222,20 @@ export function cloudAlerts(app, known) {
 
 /* ---------- Poller ---------- */
 /** Refreshes in the background, so a slow provider never holds up /api/fleet. */
-export function createCloud({ config, dataDir, notify = async () => {}, providers = PROVIDERS, now = Date.now, deps = {} }) {
+export function createCloud({ config, dataDir, notify = async () => {}, onUpdate = () => {}, providers = PROVIDERS, now = Date.now, deps = {} }) {
   const settings = validateCloudConfig(config);
   const io = { readToken, fetchJson, githubRun, rcloneAbout, checkSite, ...deps };
   const alertsPath = path.join(dataDir, 'cloud-alerts.json');
   const results = new Map(); // provider id -> { apps, at, error }
+  const tokenCache = new Map(); // provider id -> token string
+  const inFlightProvider = new Map(); // provider id -> Promise<apps>
+  let viewGen = 0;
+  let servicesMemo = { key: null, value: null };
+  let projectsMemo = { key: null, value: null };
+  const bumpGen = () => {
+    viewGen += 1;
+    onUpdate();
+  };
   let known = {};
   try {
     known = JSON.parse(fs.readFileSync(alertsPath, 'utf8')) || {};
@@ -238,29 +251,73 @@ export function createCloud({ config, dataDir, notify = async () => {}, provider
     fs.renameSync(`${alertsPath}.tmp`, alertsPath);
   }
 
-  async function refreshProvider(id) {
-    const last = results.get(id);
+  async function getToken(id, { forceRefresh = false } = {}) {
+    if (!forceRefresh && tokenCache.has(id)) return tokenCache.get(id);
+    const token = await io.readToken(id);
+    tokenCache.set(id, token);
+    return token;
+  }
+
+  const isAuthError = (err) => Boolean(err?.authError || err?.status === 401 || err?.status === 403 || err?.message === 'Token not accepted');
+
+  async function withCachedToken(id, fn) {
+    if (providers[id].needsToken === false) return fn(null);
+    const token = await getToken(id);
     try {
-      const token = providers[id].needsToken === false ? null : await io.readToken(id);
-      const loaded = await providers[id].load({ token, options: settings.providers[id], fetchJson: io.fetchJson, githubRun: io.githubRun, rcloneAbout: io.rcloneAbout });
-      const apps = await Promise.all(withIds(id, loaded)
-        .filter((app) => !settings.hidden.includes(app.id))
-        .map(async (app) => ({ ...app, site: app.checkUrl && app.state === 'running' ? await io.checkSite(app.checkUrl) : null })));
-      results.set(id, { apps, at: now(), error: null });
-      return apps;
+      return await fn(token);
     } catch (err) {
-      const error = err?.name === 'TimeoutError' || err?.message === 'fetch failed' ? 'Not answering' : String(err?.message || err);
-      if (last?.error !== error) console.error(`[cloud] ${providers[id].name}: ${error}`);
-      results.set(id, { apps: last?.apps || null, at: last?.at || 0, error });
-      // Most likely the Hub itself is offline, so say nothing about the apps.
-      return [];
+      if (!isAuthError(err)) throw err;
+      tokenCache.delete(id);
+      const freshToken = await getToken(id, { forceRefresh: true });
+      return fn(freshToken);
     }
   }
 
+  async function refreshProvider(id) {
+    if (inFlightProvider.has(id)) return inFlightProvider.get(id);
+    const job = (async () => {
+      const last = results.get(id);
+      try {
+        const loaded = await withCachedToken(id, (token) => providers[id].load({
+          token, options: settings.providers[id], fetchJson: io.fetchJson, githubRun: io.githubRun, rcloneAbout: io.rcloneAbout,
+        }));
+        const apps = await Promise.all(withIds(id, loaded).map(async (app) => {
+          const hidden = settings.hidden.includes(app.id);
+          return { ...app, hidden, site: !hidden && app.checkUrl && app.state === 'running' ? await io.checkSite(app.checkUrl) : null };
+        }));
+        results.set(id, { apps, at: now(), error: null });
+        bumpGen();
+        return apps.filter((app) => !app.hidden);
+      } catch (err) {
+        const error = err?.name === 'TimeoutError' || err?.message === 'fetch failed' ? 'Not answering' : String(err?.message || err);
+        if (last?.error !== error) console.error(`[cloud] ${providers[id].name}: ${error}`);
+        results.set(id, { apps: last?.apps || null, at: last?.at || 0, error });
+        bumpGen();
+        // Most likely the Hub itself is offline, so say nothing about the apps.
+        return [];
+      }
+    })().finally(() => {
+      if (inFlightProvider.get(id) === job) inFlightProvider.delete(id);
+    });
+    inFlightProvider.set(id, job);
+    return job;
+  }
+
   let inFlight = null;
-  function refresh() {
-    inFlight ||= (async () => {
-      const apps = (await Promise.all(Object.keys(settings.providers).map(refreshProvider))).flat();
+  function refresh({ force = true } = {}) {
+    if (!settings) return Promise.resolve();
+    const shouldRefresh = (id) => {
+      if (force) return true;
+      const last = results.get(id);
+      if (!last || last.error) return true;
+      const ttl = providers[id]?.refreshMs || REFRESH_MS;
+      return now() - last.at >= ttl;
+    };
+    const dueIds = Object.keys(settings.providers).filter(shouldRefresh);
+    if (!dueIds.length) return inFlight || Promise.resolve();
+    if (!force && inFlight) return inFlight;
+    const run = (async () => {
+      const apps = (await Promise.all(dueIds.map(refreshProvider))).flat();
       const next = { ...known };
       const messages = [];
       for (const app of apps) {
@@ -270,15 +327,33 @@ export function createCloud({ config, dataDir, notify = async () => {}, provider
       }
       saveKnown(next);
       for (const message of messages) await notify(message);
-    })().finally(() => { inFlight = null; });
-    return inFlight;
+    })().finally(() => {
+      if (inFlight === run) inFlight = null;
+    });
+    inFlight = run;
+    return run;
   }
 
   const isOff = (svc) => !svc.running && !svc.degraded;
 
-  function services() {
-    if (!settings) return [];
-    return Object.keys(settings.providers).flatMap((id) => {
+  const removing = new Map(); // app id -> ids of the deployments being removed
+  // Only apps kept out of Services. The ones you watch are meant to stay up.
+  const canRemove = (app, provider) => Boolean(provider.remove && app.hidden && app.activeIds?.length);
+
+  function appView(app, provider, stale) {
+    const options = { stale, icon: settings.icons[app.id] };
+    if (provider.service) return provider.service(app, options);
+    const view = { ...cloudService(app, provider, options), group: app.group || null, launch: stale ? null : launchMode(app, provider), launching: null, removable: !stale && canRemove(app, provider) };
+    if (removing.has(app.id)) return { ...view, running: false, degraded: true, alert: null, statusText: 'Going offline', launch: null, removable: false, removing: true };
+    const activity = launcher.activity(app.id);
+    if (activity?.phase === 'starting') return { ...view, running: false, degraded: true, alert: null, statusText: activity.step, launching: activity.step, removable: false };
+    // Old news once the app is up, or on its way up some other way.
+    if (activity?.phase !== 'failed' || !['deploy', 'wake'].includes(view.launch)) return view;
+    return { ...view, statusText: 'Launch failed', alert: { tone: 'bad', title: 'The launch failed', text: activity.error, link: { label: `View on ${provider.name}`, url: app.dashboardUrl } } };
+  }
+
+  function list(ids, keep = () => true) {
+    return ids.flatMap((id) => {
       const provider = providers[id];
       const result = results.get(id);
       if (!result) return [];
@@ -289,17 +364,104 @@ export function createCloud({ config, dataDir, notify = async () => {}, provider
         })];
       }
       const stale = Boolean(result.error) && now() - result.at > STALE_MS;
-      return result.apps.map((app) => (provider.service ? provider.service(app, { stale, icon: settings.icons[app.id] }) : cloudService(app, provider, { stale, icon: settings.icons[app.id] })))
+      return result.apps.filter(keep).map((app) => appView(app, provider, stale))
         .sort((a, b) => isOff(a) - isOff(b) || a.name.localeCompare(b.name));
     });
   }
 
+  async function findApp(appId) {
+    const id = Object.keys(settings?.providers || {}).find((p) => results.get(p)?.apps?.some((app) => app.id === appId));
+    if (!id) return null;
+    // What we know can be a minute old, which is enough to deploy something that is already up.
+    await refreshProvider(id);
+    const { apps, error } = results.get(id);
+    if (error) throw new Error(`Fleet can't read ${providers[id].name}: ${error}`);
+    const app = apps.find((a) => a.id === appId);
+    return app ? { app, provider: providers[id] } : null;
+  }
+
+  const launcher = createLauncher({
+    find: findApp, readToken: (id) => getToken(id), fetchJson: io.fetchJson, checkSite: io.checkSite, now, ...(deps.checkEveryMs && { checkEveryMs: deps.checkEveryMs }),
+    onStateChange: bumpGen,
+    onDone: () => refresh().catch((err) => console.error('[cloud] Refresh failed:', err.message)),
+  });
+
+  /** Returns once Railway has accepted it; lists show "Going offline" until it's gone. false for an unknown app. */
+  async function remove(appId) {
+    if (removing.has(appId)) return true;
+    const found = await findApp(appId);
+    if (!found) return false;
+    const { app, provider } = found;
+    if (!app.hidden) throw new Error(`${app.name} is one of your watched services, so Fleet won't take it offline.`);
+    if (!canRemove(app, provider)) throw new Error('Nothing is deployed.');
+    if (launcher.activity(appId)?.phase === 'starting') throw new Error(`${app.name} is still starting.`);
+    removing.set(appId, app.activeIds);
+    bumpGen();
+    try {
+      await withCachedToken(provider.id, (token) => provider.remove({ token, app, fetchJson: io.fetchJson }));
+    } catch (err) {
+      // Railway often finishes the job after a timeout, so look at what happens instead of calling it failed.
+      if (err?.name !== 'TimeoutError') {
+        removing.delete(appId);
+        bumpGen();
+        throw err;
+      }
+    }
+    void (async () => {
+      const deadline = now() + REMOVE_TIMEOUT_MS;
+      const isLeft = () => results.get(provider.id).apps?.find((a) => a.id === appId)?.activeIds?.some((id) => app.activeIds.includes(id));
+      do {
+        await refreshProvider(provider.id);
+        if (!isLeft()) break;
+        await new Promise((resolve) => { setTimeout(resolve, deps.checkEveryMs || 3000).unref(); });
+      } while (now() < deadline);
+    })().catch((err) => console.error('[cloud] Refresh failed:', err.message)).finally(() => {
+      removing.delete(appId);
+      bumpGen();
+    });
+    return true;
+  }
+
+  const enabled = () => Object.keys(settings?.providers || {});
+
+  function memoKey(ids) {
+    let staleBits = '';
+    for (const id of ids) {
+      const r = results.get(id);
+      if (r?.error) staleBits += now() - r.at > STALE_MS ? '1' : '0';
+    }
+    return `${viewGen}|${staleBits}`;
+  }
+
   return {
-    services,
+    /** Apps to keep an eye on: everything except `hidden`. */
+    services() {
+      const ids = enabled();
+      const key = memoKey(ids);
+      if (servicesMemo.key === key) return servicesMemo.value;
+      const value = list(ids, (app) => !app.hidden);
+      servicesMemo = { key, value };
+      return value;
+    },
+    /** Every app, hidden ones too. Accounts like Google Drive aren't projects. */
+    projects() {
+      const ids = enabled().filter((id) => !providers[id].service);
+      const key = memoKey(ids);
+      if (projectsMemo.key === key) return projectsMemo.value;
+      const value = list(ids);
+      projectsMemo = { key, value };
+      return value;
+    },
+    async launch(id, options) {
+      if (removing.has(id)) throw new Error('It is still going offline. Try again in a moment.');
+      return launcher.launch(id, options);
+    },
+    remove,
+    launchStatus: launcher.status,
     refresh,
     start() {
       if (!settings) return;
-      const tick = () => refresh().catch((err) => console.error('[cloud] Refresh failed:', err.message));
+      const tick = () => refresh({ force: false }).catch((err) => console.error('[cloud] Refresh failed:', err.message));
       void tick();
       setInterval(tick, REFRESH_MS).unref();
     },

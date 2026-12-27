@@ -316,8 +316,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         hideOfflineOverlay()
         if #available(macOS 26.0, *) { (glass as? GlassUnderlay)?.reset() }
         let url = MainWindowPolicy.targetURL(base: hub, route: route)
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let req = URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 15)
         webView.load(req)
     }
 

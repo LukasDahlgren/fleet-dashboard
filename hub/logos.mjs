@@ -12,6 +12,7 @@ const MAX_REDIRECTS = 4;
 const REFRESH_MS = 90 * 86_400_000;
 const RETRY_MS = 86_400_000;
 const PARALLEL = 4;
+const MAX_MEM_ENTRIES = 200;
 
 /* ---------- Fetching: public HTTPS sites only, never the home network or tailnet ---------- */
 const blocked = new net.BlockList();
@@ -165,11 +166,34 @@ export function createLogoStore({ dataDir, find = findLogo }) {
   }
   const queue = [];
   const pending = new Set();
+  const memCache = new Map(); // key -> { type, body, etag, gzip, br }
   let running = 0;
+
+  function putMem(key, type, body) {
+    const etag = `W/"${crypto.createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
+    const isSvg = type === 'image/svg+xml';
+    const entry = {
+      type,
+      body,
+      etag,
+      gzip: isSvg ? zlib.gzipSync(body, { level: 6 }) : null,
+      br: isSvg ? zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }) : null,
+    };
+    if (memCache.has(key)) memCache.delete(key);
+    else if (memCache.size >= MAX_MEM_ENTRIES) {
+      const oldest = memCache.keys().next().value;
+      if (oldest !== undefined) memCache.delete(oldest);
+    }
+    memCache.set(key, entry);
+    return entry;
+  }
 
   function save(key, logo) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (logo) fs.writeFileSync(path.join(dir, key), logo.body, { mode: 0o600 });
+    if (logo) {
+      fs.writeFileSync(path.join(dir, key), logo.body, { mode: 0o600 });
+      putMem(key, logo.type, logo.body);
+    }
     // A failed refresh keeps the logo we have.
     index[key] = { type: logo?.type ?? index[key]?.type ?? null, at: Date.now(), ok: Boolean(logo) };
     fs.writeFileSync(`${indexPath}.tmp`, JSON.stringify(index), { mode: 0o600 });
@@ -192,6 +216,28 @@ export function createLogoStore({ dataDir, find = findLogo }) {
     running -= 1;
   }
 
+  function readMeta(key) {
+    const type = Object.hasOwn(index, key) ? index[key].type : null;
+    if (!type) {
+      memCache.delete(key);
+      return null;
+    }
+    const cached = memCache.get(key);
+    if (cached && cached.type === type) {
+      memCache.delete(key);
+      memCache.set(key, cached);
+      return cached;
+    }
+    try {
+      const body = fs.readFileSync(path.join(dir, key));
+      return putMem(key, type, body);
+    } catch {
+      memCache.delete(key);
+      delete index[key];
+      return null;
+    }
+  }
+
   return {
     /** The logo's key once it's saved, else null. Queues a fetch when needed. */
     keyFor(account) {
@@ -207,15 +253,10 @@ export function createLogoStore({ dataDir, find = findLogo }) {
       return entry?.type ? key : null;
     },
     isLoading: () => pending.size > 0,
+    readMeta,
     read(key) {
-      const type = Object.hasOwn(index, key) ? index[key].type : null;
-      if (!type) return null;
-      try {
-        return { type, body: fs.readFileSync(path.join(dir, key)) };
-      } catch {
-        delete index[key];
-        return null;
-      }
+      const entry = readMeta(key);
+      return entry ? { type: entry.type, body: entry.body } : null;
     },
   };
 }

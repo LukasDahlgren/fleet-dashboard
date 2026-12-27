@@ -140,6 +140,7 @@ button { appearance: none; border: 0; background: none; cursor: default; touch-a
 }
 /* Phone tab bar only: the sidebar lists every machine and service itself. */
 @media (min-width: 640.02px) { .nav-item.nav-tab { display: none; } }
+@media (max-width: 640px) { .nav .nav-item.nav-wide { display: none; } }
 .nav-brand { padding: 0 10px 16px; font-size: 14px; font-weight: 600; }
 .nav-section {
   display: flex;
@@ -230,10 +231,20 @@ a.nav-item { cursor: pointer; }
   box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.18);
 }
 @keyframes nav-pulse {
-  0%, 100% { box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.2); }
-  50% { box-shadow: 0 0 0 4.5px rgba(52, 211, 153, 0.05); }
+  0%, 100% { transform: scale(1); opacity: 0.45; }
+  50% { transform: scale(2.2); opacity: 0; }
 }
-.nav-dot.is-live { animation: nav-pulse 2.2s ease-in-out infinite; }
+.nav-dot.is-live { position: relative; box-shadow: none; }
+.nav-dot.is-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--green);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: nav-pulse 2.2s ease-in-out infinite;
+}
 .nav-svc-icon {
   flex: none;
   width: 18px;
@@ -681,6 +692,13 @@ body.keyboard-nav .mode-btn:focus-visible { background: var(--surface-active); }
 }
 .seg-btn:disabled:not([aria-checked="true"]):not(.is-loading) { opacity: 0.45; }
 
+/* Projects and quick access */
+.quick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 10px; }
+.quick-grid .row { border-top: 0; }
+.projects { display: grid; gap: 24px; margin-top: 26px; }
+.projects .svc-row { content-visibility: auto; contain-intrinsic-size: auto 56px; }
+.svc-actions .icon-btn { margin-right: -6px; }
+
 /* Services with logos */
 .overview-section { margin-top: 26px; }
 .svc-icon {
@@ -1109,6 +1127,7 @@ body.keyboard-nav .switch-row:focus-visible { background: var(--surface-hover); 
 .drop-list { margin-top: 14px; }
 .drop-section .drop-list { margin-top: 0; }
 .drop-item { position: relative; }
+.drop-item:not(.is-open) { content-visibility: auto; contain-intrinsic-size: auto 56px; }
 .drop-row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 44px; }
 .drop-lead { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: var(--radius-sm); color: var(--text-2); }
 .drop-lead.is-interactive { cursor: pointer; }
@@ -1122,6 +1141,8 @@ body.keyboard-nav .switch-row:focus-visible { background: var(--surface-hover); 
   display: block;
   margin: 2px 0 14px 40px;
   padding: 0;
+  min-width: 96px;
+  min-height: 96px;
   max-width: min(460px, calc(100% - 40px));
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -1182,8 +1203,6 @@ body.lightbox-open { overflow: hidden; }
   display: flex;
   flex-direction: column;
   background: rgba(5, 5, 5, 0.94);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   overscroll-behavior: contain;
 }
 .lightbox-head {
@@ -1555,6 +1574,11 @@ function patchChildren(parent, next) {
     if (n.nodeType !== 1) { if (found.nodeValue !== n.nodeValue) found.nodeValue = n.nodeValue; continue; }
     for (const a of [...found.attributes]) if (!n.hasAttribute(a.name)) found.removeAttribute(a.name);
     for (const a of n.attributes) if (found.getAttribute(a.name) !== a.value) found.setAttribute(a.name, a.value);
+    if (found.nodeName.toLowerCase() === 'svg') {
+      const curIcon = found.getAttribute('data-icon');
+      const nextIcon = n.getAttribute('data-icon');
+      if ((curIcon && curIcon === nextIcon) || (!curIcon && !nextIcon && found.innerHTML === n.innerHTML)) continue;
+    }
     if (found.nodeName !== 'TEXTAREA' && found.nodeName !== 'INPUT') patchChildren(found, n);
   }
   while (cur) { const gone = cur; cur = cur.nextSibling; gone.remove(); }
@@ -1579,6 +1603,7 @@ const PATHS = {
   check: html`<path d="m5 12.5 4.5 4.5L19 7.5"/>`,
   alert: html`<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17v.01"/>`,
   info: html`<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.01"/>`,
+  layers: html`<path d="m12 4 8.500 4.500L12 13 3.500 8.500z"/><path d="m3.500 12.500 8.500 4.500 8.500-4.500M3.500 16.500 12 21l8.500-4.500"/>`,
   pin: html`<path d="M9 4h6l-.8 6 3.3 3.5h-11L9.8 10zM12 13.5V20"/>`,
   up: html`<path d="m6 14.5 6-6 6 6"/>`,
   down: html`<path d="m6 9.5 6 6 6-6"/>`,
@@ -1613,7 +1638,7 @@ const PATHS = {
   card: html`<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M3.500 10h17M7 14.500h3"/>`,
   sparkles: html`<path d="m12 3.5 1.8 4.7 4.7 1.8-4.7 1.8-1.8 4.7-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="m18.5 15.5.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>`,
 };
-const icon = (name, cls = '') => html`<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name] || PATHS.server}</svg>`;
+const icon = (name, cls = '') => html`<svg class="icon ${cls}" data-icon="${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name] || PATHS.server}</svg>`;
 const spinner = () => html`<span class="spin" aria-hidden="true"></span>`;
 
 // Logos from simple-icons (CC0).
@@ -1630,13 +1655,13 @@ const BRANDS = {
 function serviceIconMarkup(svc) {
   if (Object.hasOwn(BRANDS, svc.icon)) {
     const [color, d] = BRANDS[svc.icon];
-    return html`<svg class="icon" viewBox="0 0 24 24" fill="${color}" aria-hidden="true"><path d="${d}"/></svg>`;
+    return html`<svg class="icon" data-icon="brand-${svc.icon}" viewBox="0 0 24 24" fill="${color}" aria-hidden="true"><path d="${d}"/></svg>`;
   }
   // A website without a logo of its own gets its first letter.
   if (svc.icon === 'globe' && svc.url) return html`<span class="svc-letter">${[...svc.name][0]?.toUpperCase()}</span>`;
-  if (svc.icon === 'lumex') return html`<img src="/lumex-icon.png" alt="">`;
+  if (svc.icon === 'lumex') return html`<img src="/lumex-icon.png" alt="" width="30" height="30" loading="lazy" decoding="async">`;
   if (typeof svc.icon === 'string' && /^\/icons\/[a-z0-9][a-z0-9_-]{0,47}\.(png|svg)$/i.test(svc.icon)) {
-    return html`<img src="${svc.icon}" alt="">`;
+    return html`<img src="${svc.icon}" alt="" width="30" height="30" loading="lazy" decoding="async">`;
   }
   const name = svc.icon === 'pc' ? 'windows' : (PATHS[svc.icon] ? svc.icon : 'server');
   return icon(name);
@@ -1698,6 +1723,140 @@ function readStoredTarget() {
 }
 function writeStoredTarget(id) {
   try { localStorage.setItem(TARGET_STORAGE_KEY, id); } catch {}
+}
+
+/* ==================== Local SWR cache ==================== */
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CACHE_KEYS = {
+  fleet: 'fleet.cache.v1.fleet',
+  accounts: 'fleet.cache.v1.accounts',
+  drop: 'fleet.cache.v1.drop',
+  pushSync: 'fleet.cache.v1.pushSync',
+};
+const cacheWriteTimers = new Map();
+const cacheLastSerialized = new Map();
+
+function readLocalCache(key, maxAgeMs = CACHE_TTL_MS) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !isNum(parsed.ts)) return null;
+    const age = Date.now() - parsed.ts;
+    if (age < -60_000 || age > maxAgeMs) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalCache(key, data, etag = null) {
+  try {
+    const payload = etag ? { ts: Date.now(), data, etag } : { ts: Date.now(), data };
+    const serialized = JSON.stringify(payload);
+    localStorage.setItem(key, serialized);
+    cacheLastSerialized.set(key, serialized);
+  } catch {}
+}
+
+function removeLocalCache(key) {
+  const t = cacheWriteTimers.get(key);
+  if (t) { clearTimeout(t); cacheWriteTimers.delete(key); }
+  cacheLastSerialized.delete(key);
+  try { localStorage.removeItem(key); } catch {}
+}
+
+function scheduleLocalCacheWrite(key, data, etag = null, delayMs = 400) {
+  const prev = cacheWriteTimers.get(key);
+  if (prev) clearTimeout(prev);
+  cacheWriteTimers.set(key, setTimeout(() => {
+    cacheWriteTimers.delete(key);
+    try {
+      const fingerprint = JSON.stringify({ data, etag });
+      if (cacheLastSerialized.get(key) === fingerprint) return;
+      const payload = etag ? { ts: Date.now(), data, etag } : { ts: Date.now(), data };
+      localStorage.setItem(key, JSON.stringify(payload));
+      cacheLastSerialized.set(key, fingerprint);
+    } catch {}
+  }, delayMs));
+}
+
+function sanitizeFleetForCache(data) {
+  if (!data || typeof data !== 'object') return { data, hasTransient: false };
+  let hasTransient = false;
+  const cleanMachine = (m) => {
+    if (!m || typeof m !== 'object') return m;
+    if (m.waking || m.restarting || m.modeBusy || m.modeTarget || m.wakeStartPhase || m.lumexTransition || m.lumexBusy) {
+      hasTransient = true;
+      const copy = { ...m };
+      delete copy.waking;
+      delete copy.restarting;
+      delete copy.modeBusy;
+      delete copy.modeTarget;
+      delete copy.wakeStartPhase;
+      delete copy.lumexTransition;
+      delete copy.lumexBusy;
+      return copy;
+    }
+    return m;
+  };
+  const cleanService = (svc) => {
+    if (!svc || typeof svc !== 'object') return svc;
+    if (svc.transition || svc.busy || svc.launching || svc.removing) {
+      hasTransient = true;
+      const copy = { ...svc };
+      delete copy.transition;
+      delete copy.busy;
+      delete copy.launching;
+      delete copy.removing;
+      return copy;
+    }
+    return svc;
+  };
+  const clean = {
+    ...data,
+    machines: Array.isArray(data.machines) ? data.machines.map(cleanMachine) : data.machines,
+    fleetServices: Array.isArray(data.fleetServices) ? data.fleetServices.map(cleanService) : data.fleetServices,
+    projects: Array.isArray(data.projects) ? data.projects.map(cleanService) : data.projects,
+  };
+  return { data: clean, hasTransient };
+}
+
+/** Strips one-time secrets and ephemeral shrink jobs before persisting Drop to localStorage. */
+function sanitizeDropForCache(drop) {
+  if (!drop || typeof drop !== 'object' || drop.authorized === false) return null;
+  const items = Array.isArray(drop.items) ? drop.items.filter((it) => it && it.kind !== 'secret') : [];
+  const sent = Array.isArray(drop.sent) ? drop.sent.filter((it) => it && it.kind !== 'secret') : [];
+  const copy = {
+    ...drop,
+    items,
+    sent,
+    stats: drop.stats ? { ...drop.stats, count: items.length } : { count: items.length },
+  };
+  if (drop.shrink && typeof drop.shrink === 'object') {
+    copy.shrink = { ...drop.shrink, jobs: [] };
+  }
+  return copy;
+}
+
+function hydrateFromLocalCache() {
+  const cachedFleet = readLocalCache(CACHE_KEYS.fleet, CACHE_TTL_MS);
+  if (cachedFleet?.data && typeof cachedFleet.data === 'object') {
+    state.data = cachedFleet.data;
+    state.receivedAt = cachedFleet.ts;
+    state.fleetEtag = cachedFleet.etag || null;
+    state.hydratedFromCache = true;
+  }
+  const cachedAccounts = readLocalCache(CACHE_KEYS.accounts, CACHE_TTL_MS);
+  if (cachedAccounts?.data && typeof cachedAccounts.data === 'object') {
+    state.accounts = cachedAccounts.data;
+    state.accountsEtag = cachedAccounts.etag || null;
+  }
+  const cachedDrop = readLocalCache(CACHE_KEYS.drop, CACHE_TTL_MS);
+  if (cachedDrop?.data && typeof cachedDrop.data === 'object' && cachedDrop.data.authorized !== false) {
+    state.drop = sanitizeDropForCache(cachedDrop.data);
+    syncDropDeviceState();
+  }
 }
 /** Names here match the presets in hub/shrink.mjs. */
 const SHRINK_VIDEO = [
@@ -1775,6 +1934,8 @@ const TRANSITION_TIMEOUT_MS = 35_000;
 const state = {
   data: null,
   receivedAt: 0,
+  hydratedFromCache: false,
+  fleetEtag: null,
   error: null,
   busy: {},          // "<machine>:<action>"
   confirm: null,     // "<machine>:<action>"
@@ -1790,9 +1951,13 @@ const state = {
   appEdit: null,     // { id, query, all, error } while editing a machine's app shortcuts
   accounts: null,    // { accounts, monthly, reminderDevices }; null until loaded or when this device isn't allowed
   accountsAt: 0,
+  accountsEtag: null,
   accountsAll: false, // every account, instead of just the next few
   accountEdit: null, // 'new' | 'import' | account id
   accountBusy: false,
+  launchBusy: null,  // id of the app whose launch is being sent
+  removeBusy: null,  // id of the app being taken offline
+  quickBusy: false,  // saving a quick access pin
   machineText: {},   // machine id -> true while its drop box has text
   drop: null,            // { authorized, targets, items, stats, detectedDeviceId, detectedClient, webauthn }
   dropTarget: readStoredTarget(),
@@ -1848,8 +2013,11 @@ const serviceMachineLabel = (svc) => (svc.machineId && svc.machineId === resolve
 // Fleet.app's links use #/machine/<id>, the page itself #/<id>.
 const machineByRoute = (route) => machineById(route.replace(/^machine\//, ''));
 const fleetServices = () => state.data?.fleetServices || [];
+/** Services on your machines, plus every cloud app, including those hidden from Services. */
+const projects = () => [...fleetServices().filter((svc) => svc.machineId !== 'cloud'), ...(state.data?.projects || [])];
+const quickAccess = () => state.data?.prefs?.quickAccess || [];
 const serviceHref = (svc) => `#/service/${encodeURIComponent(svc.id)}`;
-const serviceById = (id) => fleetServices().find((s) => s.id === id || (s.name && s.name.toLowerCase() === id.toLowerCase()));
+const serviceById = (id) => [...fleetServices(), ...(state.data?.projects || [])].find((s) => s.id === id || (s.name && s.name.toLowerCase() === id.toLowerCase()));
 const isPc = (m) => m.kind === 'windows';
 const isBusy = (id, action) => Boolean(state.busy[`${id}:${action}`]);
 const routeId = () => { try { return decodeURIComponent(location.hash.replace(/^#\/?/, '')); } catch { return ''; } };
@@ -2198,14 +2366,56 @@ function serviceActionButton(m, svc, actRef, { cls = '', askConfirm = false } = 
   return html`<button type="button" class="btn ${cls} ${busy ? 'is-busy' : ''}" data-key="sbtn-${svc.id}-${actRef.action}-${needsConfirm ? 'ask' : 'go'}" data-act="${actName}" data-id="${m.id}" data-arg="${actRef.action}" data-svc="${svc.id}" ${new Safe(busy ? 'disabled' : '')}>${busy ? html`${spinner()}${busyLabel}` : queuesBehindWake(m, actRef) ? 'Start when ready' : (actRef.label || 'Run')}</button>`;
 }
 
-function fleetServiceRow(svc, { here = false } = {}) {
+// Opened as a plain link: a tab opened after the app has started would be blocked as a popup.
+// While the app starts, the button shows how far it is and opens the same progress page.
+function launchLink(svc, cls = 'btn-primary') {
+  const step = svc.launching || ((svc.launch === 'wait' || state.launchBusy === svc.id) && 'Starting');
+  const label = !step ? 'Launch' : /deploy/i.test(step) ? 'Deploying…' : /^waking/i.test(step) ? 'Waking…' : 'Starting…';
+  return html`<a class="btn ${step ? '' : cls}" data-key="svc-launch-${svc.id}" data-launch="${step ? '' : svc.id}" href="/launch?id=${encodeURIComponent(svc.id)}" target="_blank" rel="noopener" ${new Safe(step ? 'title="Show progress"' : '')}>${step && spinner()}${label}</a>`;
+}
+
+/** The link opens the progress page. The go-ahead goes from here, since only a press in Fleet counts as a yes to deploying. */
+async function sendLaunch(id) {
+  if (state.launchBusy) return;
+  state.launchBusy = id;
+  setTimeout(render); // after the browser has followed the link
+  try {
+    await request(`/api/projects/${encodeURIComponent(id)}/launch`, { body: { deploy: true }, timeoutMs: 60_000, keepalive: true });
+  } catch (err) {
+    toast(err.message, 'bad');
+  }
+  await poll();
+  state.launchBusy = null;
+  render();
+}
+
+function removeControl(svc) {
+  if (svc.removing || state.removeBusy === svc.id) return html`<span class="svc-busy" data-key="remove-busy">${spinner()}<span>Going offline…</span></span>`;
+  if (!svc.removable) return '';
+  if (state.confirm !== `remove:${svc.id}`) return button('ask-remove', svc.id, 'Take offline');
+  return html`<div class="confirm-inline" data-key="remove-confirm" data-confirm-scope>
+    <span class="confirm-inline-label">Take offline? Anything it's working on stops.</span>
+    ${button('cancel', svc.id, 'Cancel', { cls: 'btn-ghost' })}
+    ${button('remove-app', svc.id, 'Take offline', { cls: 'btn-danger' })}
+  </div>`;
+}
+
+function pinButton(svc) {
+  const pinned = quickAccess().includes(svc.id);
+  if (!pinned && !svc.url && !svc.startAction) return ''; // nothing to open or start
+  const label = pinned ? 'Remove from quick access' : 'Add to quick access';
+  return html`<button type="button" class="icon-btn ${pinned ? 'is-active' : ''}" data-key="quick-${svc.id}" data-act="quick-pin" data-id="${svc.id}" data-arg="${pinned ? '0' : '1'}" aria-pressed="${pinned}" aria-label="${label}: ${svc.name}" title="${label}" ${new Safe(state.quickBusy ? 'disabled' : '')}>${icon('pin')}</button>`;
+}
+
+/** `quick`: one button to open or start it. `pin`: also shows the pin button. */
+function fleetServiceRow(svc, { here = false, quick = false, pin = false } = {}) {
   const m = machines().find((x) => x.id === svc.machineId);
   const transition = serviceTransitionOf(svc, m);
   const stopKey = svc.stopAction ? `${svc.machineId}:${svc.stopAction.action}` : null;
   const confirmingStop = !transition && stopKey && state.confirm === stopKey;
   const statusLabel = transition
     ? (svc.id.endsWith(':lumex-browser') && transition === 'waking' ? 'Waking PC…' : svc.id.endsWith(':lumex-browser') && transition === 'closing' ? 'Closing…' : transitionTextOf(transition))
-    : [serviceStatusText(svc, m), !here && serviceMachineLabel(svc)].filter(Boolean).join(' · ');
+    : [serviceStatusText(svc, m), !here && serviceMachineLabel(svc), pin && !svc.launching && svc.group !== svc.name && svc.group].filter(Boolean).join(' · ');
   const dotClass = transition ? 'is-warn' : svc.running ? '' : (svc.degraded ? 'is-warn' : 'is-off');
 
   let controls = '';
@@ -2219,19 +2429,33 @@ function fleetServiceRow(svc, { here = false } = {}) {
     </div>`;
   } else if (m && svc.startAction) {
     controls = serviceActionButton(m, svc, svc.startAction, { cls: 'btn-primary', askConfirm: false });
-  } else if ((m && svc.stopAction) || (svc.url && svc.running && !isPhone())) {
-    const openLink = svc.url && svc.running && !isPhone()
+  } else if (svc.launch || svc.launching) {
+    controls = launchLink(svc, pin ? '' : undefined);
+  } else if ((m && svc.stopAction) || (svc.url && svc.running && (quick || !isPhone()))) {
+    const openLink = svc.url && svc.running && (quick || !isPhone())
       ? html`<a class="btn" data-key="svc-open-${svc.id}" href="${webUrl(svc.url)}" target="_blank" rel="noopener">Open</a>`
       : '';
-    const stopBtn = m && svc.stopAction ? serviceActionButton(m, svc, svc.stopAction, { askConfirm: true }) : '';
+    const stopBtn = m && svc.stopAction && !quick ? serviceActionButton(m, svc, svc.stopAction, { askConfirm: true }) : '';
     controls = html`${openLink}${stopBtn}`;
   }
+  if (pin && !confirmingStop) controls = html`${controls}${pinButton(svc)}`;
 
   return html`<div class="row is-tall svc-row" data-key="fsvc-${svc.id}">
     ${serviceLogo(svc)}
     <span class="row-main"><span class="svc-name"><a class="svc-name-link" href="${serviceHref(svc)}">${svc.name}</a></span><span class="svc-status"><span class="dot ${dotClass}"></span>${statusLabel}</span></span>
     ${controls && html`<div class="svc-actions">${controls}</div>`}
   </div>`;
+}
+
+const projectsLink = html`<a class="group-link" href="#/projects">All projects</a>`;
+
+function quickAccessSection() {
+  const pinned = quickAccess().map((id) => projects().find((svc) => svc.id === id) || serviceById(id)).filter(Boolean);
+  if (!pinned.length) return '';
+  return html`<section class="overview-section" data-key="quick-access">
+    <div class="group-head"><h2>Quick access</h2>${projectsLink}</div>
+    <div class="quick-grid">${pinned.map((svc) => html`<div class="card" data-key="quick-card-${svc.id}">${fleetServiceRow(svc, { quick: true })}</div>`)}</div>
+  </section>`;
 }
 
 function overview() {
@@ -2247,8 +2471,9 @@ function overview() {
       ${connectionNotice()}
       ${warnings.length > 0 && html`<ul class="notices">${warnings.map((n) => html`<li class="notice ${n.bad ? 'is-bad' : ''}">${icon('alert', 'icon-sm')}<span>${n.text}</span></li>`)}</ul>`}
     </header>
+    ${quickAccessSection()}
     <section class="machines is-compact ${list.length === 4 ? 'is-even' : ''}" data-key="machines" aria-label="Machines">${list.map(machineCard)}</section>
-    ${svcs.length > 0 && html`<div class="overview-section">${group('fleet-services', 'Services', svcs.map((svc) => fleetServiceRow(svc)))}</div>`}
+    ${svcs.length > 0 && html`<div class="overview-section">${group('fleet-services', 'Services', svcs.map((svc) => fleetServiceRow(svc)), { action: quickAccess().length ? '' : projectsLink })}</div>`}
     ${accountsSection()}`;
 }
 
@@ -2277,7 +2502,7 @@ function accountDueText({ due }) {
 function accountRow(a) {
   const extra = state.accountsAll && [a.login, a.projects.join(', '), a.note].filter(Boolean).join(' · ');
   return html`<div class="row is-tall svc-row" data-key="acc-${a.id}">
-    ${a.logo ? html`<span class="svc-icon acc-logo" data-key="logo" aria-hidden="true"><img src="/api/accounts/logo/${a.logo}" alt=""></span>` : appTile(a.name)}
+    ${a.logo ? html`<span class="svc-icon acc-logo" data-key="logo" aria-hidden="true"><img src="/api/accounts/logo/${a.logo}" alt="" width="30" height="30" loading="lazy" decoding="async"></span>` : appTile(a.name)}
     <span class="row-main"><span class="svc-name">${a.url ? html`<a class="svc-name-link" href="${webUrl(a.url)}" target="_blank" rel="noopener noreferrer">${a.name}</a>` : a.name}</span>
       <span class="svc-status">${a.due?.soon && html`<span class="dot is-warn"></span>`}<span>${[accountDueText(a), accountCost(a)].filter(Boolean).join(' · ') || 'No billing details'}</span></span>
       ${extra && html`<span class="acc-extra">${extra}</span>`}</span>
@@ -2354,16 +2579,54 @@ function accountsSection() {
 }
 
 let logoTimer = 0;
-async function fetchAccounts() {
-  state.accountsAt = Date.now();
-  try {
-    state.accounts = await request('/api/accounts');
-    render();
-    clearTimeout(logoTimer);
-    if (state.accounts.logosLoading && !document.hidden) logoTimer = setTimeout(fetchAccounts, 3000);
-  } catch {
-    // Not allowed on this device, or the Hub is away. poll() tries again later.
+let accountsInFlight = null;
+
+function isOverviewRoute() {
+  const id = routeId();
+  if (!id) return true;
+  if (id === 'drop' || id.startsWith('service/') || Object.hasOwn(LIST_PAGES, id)) return false;
+  return !machineByRoute(id);
+}
+
+function maybeFetchAccounts() {
+  if (document.hidden || state.error || !isOverviewRoute()) return;
+  if (Date.now() - state.accountsAt > ACCOUNTS_REFRESH_MS) {
+    void fetchAccounts();
   }
+}
+
+async function fetchAccounts({ force = false } = {}) {
+  if (accountsInFlight && !force) return accountsInFlight;
+  const runFetch = (async () => {
+    state.accountsAt = Date.now();
+    try {
+      const headers = {};
+      if (!force && state.accountsEtag) headers['If-None-Match'] = state.accountsEtag;
+      const res = await fetch('/api/accounts', {
+        cache: 'no-store',
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.status === 304) return;
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) return;
+      const etag = res.headers.get('etag');
+      state.accounts = data;
+      if (etag) state.accountsEtag = etag;
+      scheduleLocalCacheWrite(CACHE_KEYS.accounts, data, state.accountsEtag);
+      scheduleRender();
+      clearTimeout(logoTimer);
+      if (state.accounts.logosLoading && !document.hidden) {
+        logoTimer = setTimeout(() => void fetchAccounts({ force: true }), 3000);
+      }
+    } catch {
+      // Not allowed on this device, or the Hub is away. Next overview refresh retries.
+    } finally {
+      if (accountsInFlight === runFetch) accountsInFlight = null;
+    }
+  })();
+  accountsInFlight = runFetch;
+  return runFetch;
 }
 
 /** Finds the JSON list in a pasted reply, with or without text around it. */
@@ -2393,12 +2656,12 @@ async function submitAccountForm(form) {
       toast(`${body.name.trim()} saved.`);
     }
     if (state.accountEdit === target) state.accountEdit = null;
-    await fetchAccounts();
+    await fetchAccounts({ force: true });
   } catch (err) {
     toast(err.message, 'bad');
   }
   state.accountBusy = false;
-  render();
+  scheduleRender();
 }
 
 function openAccountEditor(target) {
@@ -2419,20 +2682,21 @@ async function deleteAccount(id) {
     state.accountEdit = null;
     toast(`${account.name} deleted.`, 'ok', async () => {
       try { await request('/api/accounts', { body: account }); } catch (err) { toast(err.message, 'bad'); }
-      await fetchAccounts();
+      await fetchAccounts({ force: true });
     });
-    await fetchAccounts();
+    await fetchAccounts({ force: true });
   } catch (err) {
     toast(err.message, 'bad');
   }
   state.accountBusy = false;
-  render();
+  scheduleRender();
 }
 
 /* List pages behind the phone tab bar's Machines and Services tabs. */
-function listPage(title, body) {
+function listPage(title, body, { back = '' } = {}) {
   return html`
     <header class="hero" data-key="hero">
+      ${back && backButton(back)}
       <div class="hero-bar"><h1>${title}</h1>${mobileRefreshButton()}</div>
       ${connectionNotice()}
     </header>
@@ -2449,8 +2713,16 @@ function machinesPage() {
 function servicesPage() {
   const svcs = fleetServices();
   return listPage('Services', svcs.length > 0
-    ? html`<div class="overview-section" data-key="services"><div class="card">${svcs.map((svc) => fleetServiceRow(svc))}</div></div>`
+    ? html`<div class="overview-section" data-key="services"><div class="group-head"><h2>Watched</h2>${projectsLink}</div><div class="card">${svcs.map((svc) => fleetServiceRow(svc))}</div></div>`
     : html`<p class="dim" data-key="empty">No services.</p>`);
+}
+
+/** Grouped by where they run: your machines first, then each cloud host. */
+function projectsPage() {
+  const hosts = Map.groupBy(projects(), (svc) => serviceMachineLabel(svc) || 'Other');
+  return listPage('Projects', hosts.size > 0
+    ? html`<div class="projects" data-key="projects">${[...hosts].map(([host, list]) => group(`host-${host}`, host, list.map((svc) => fleetServiceRow(svc, { here: true, pin: true }))))}</div>`
+    : html`<p class="dim" data-key="empty">No projects.</p>`, { back: '#/services' });
 }
 
 /* ==================== Drop page ==================== */
@@ -2631,7 +2903,7 @@ function dropItemRow(it, { isSent = false, here = false } = {}) {
       </div>`}
     </div>
     ${it.kind === 'image' && html`<button type="button" class="drop-preview" data-key="preview" data-act="drop-preview" data-id="${it.id}" aria-label="Preview ${title}">
-      <img data-key="preview-img-${it.id}" src="${fileUrl}?inline=1" alt="${title}" loading="lazy" decoding="async">
+      <img data-key="preview-img-${it.id}" src="${fileUrl}?inline=1&amp;thumb=1" alt="${title}" loading="lazy" decoding="async">
     </button>`}
     ${expanded && html`<pre class="drop-text" data-key="full">${it.text}</pre>`}
   </li>`;
@@ -2965,6 +3237,7 @@ function setDropText(value) {
 
 let lastLightboxHtml = '';
 function renderLightbox() {
+  if (!state.dropPreviewId && $lightbox.hidden) return;
   const images = dropImageItems();
   const idx = state.dropPreviewId ? images.findIndex((it) => it.id === state.dropPreviewId) : -1;
   const item = idx >= 0 ? images[idx] : null;
@@ -3314,6 +3587,8 @@ function servicePage(svc) {
       ${startAction && serviceActionButton(m, svc, startAction, { cls: 'btn-primary', askConfirm: false })}
       ${extraActions.map((a) => serviceActionButton(m, svc, a, { askConfirm: Boolean(a.confirm) }))}
       ${stopAction && serviceActionButton(m, svc, stopAction, { askConfirm: true })}`;
+  } else if (svc.launch || svc.launching) {
+    headControls = launchLink(svc);
   } else if (url && svc.running && !isPhone()) {
     headControls = html`<a class="btn btn-primary" data-key="svc-open" href="${url}" target="_blank" rel="noopener">Open</a>`;
   }
@@ -3342,7 +3617,9 @@ function servicePage(svc) {
         </div>
         <div class="head-actions">
           ${external(svc.link, 'svc-link')}
-          ${headControls}
+          ${state.confirm !== `remove:${svc.id}` && headControls}
+          ${removeControl(svc)}
+          ${pinButton(svc)}
           ${mobileRefreshButton()}
         </div>
       </div>
@@ -3365,45 +3642,28 @@ function servicePage(svc) {
 let lastNavStructKey = null;
 let lastNavHref = null;
 let lastNavFoot = null;
+let lastNavPillKey = '';
 let lastRouteKey = null;
-let prewarmed = false;
+let dropEvictTimer = 0;
+let renderRaf = 0;
 const routeViews = new Map(); // routeKey -> { el, html }
 
-function prewarmRoutes() {
-  if (prewarmed || !state.data) return;
-  prewarmed = true;
-  if (!routeViews.has('overview')) {
-    const markup = overview();
-    const el = document.createElement('div');
-    el.className = 'route-view';
-    el.hidden = true;
-    el.innerHTML = markup.s;
-    $page.appendChild(el);
-    routeViews.set('overview', { el, html: markup.s });
-  }
-  for (const m of machines()) {
-    const key = `m:${m.id}`;
-    if (!routeViews.has(key)) {
-      const markup = machinePage(m);
-      const el = document.createElement('div');
-      el.className = 'route-view';
-      el.hidden = true;
-      el.innerHTML = markup.s;
-      $page.appendChild(el);
-      routeViews.set(key, { el, html: markup.s });
-    }
-  }
-  for (const svc of fleetServices()) {
-    const key = `s:${svc.id}`;
-    if (!routeViews.has(key)) {
-      const markup = servicePage(svc);
-      const el = document.createElement('div');
-      el.className = 'route-view';
-      el.hidden = true;
-      el.innerHTML = markup.s;
-      $page.appendChild(el);
-      routeViews.set(key, { el, html: markup.s });
-    }
+function scheduleRender() {
+  if (renderRaf) return;
+  renderRaf = requestAnimationFrame(() => {
+    renderRaf = 0;
+    render();
+  });
+}
+
+function updateNavFootTime() {
+  if (!state.data || state.error) return;
+  const footTime = clock(state.receivedAt);
+  if (footTime === lastNavFoot) return;
+  const timeEl = $nav.querySelector('.nav-foot-time');
+  if (timeEl) {
+    timeEl.textContent = footTime;
+    lastNavFoot = footTime;
   }
 }
 
@@ -3542,9 +3802,18 @@ function syncNavPill() {
 }
 
 const inFleetApp = document.documentElement.classList.contains('fleet-app');
-const appBrand = html`<svg viewBox="86 122 332 268" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="292" y="136" width="112" height="240" rx="16"/><path d="M330 184h36M244 214H148a16 16 0 0 0-16 16v98h112M100 376h144"/><circle cx="348" cy="322" r="18" fill="#34d399" stroke="none"/></svg><span>Fleet</span>`;
+const appBrand = html`<svg data-icon="app-brand" viewBox="86 122 332 268" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="292" y="136" width="112" height="240" rx="16"/><path d="M330 184h36M244 214H148a16 16 0 0 0-16 16v98h112M100 376h144"/><circle cx="348" cy="322" r="18" fill="#34d399" stroke="none"/></svg><span>Fleet</span>`;
 
 const glassLayoutQuery = matchMedia('(min-width: 640.02px)');
+let navPillSyncRaf = 0;
+function scheduleNavPillSync(force = false) {
+  if (force) lastNavPillKey = '';
+  if (navPillSyncRaf) return;
+  navPillSyncRaf = requestAnimationFrame(() => {
+    navPillSyncRaf = 0;
+    syncNavPill();
+  });
+}
 let lastGlassLayout = '';
 let lastGlassHref = null;
 function syncNativeGlass() {
@@ -3612,6 +3881,7 @@ function renderNav(current, tab, currentSvc) {
       <div class="nav-brand" data-key="nav-brand">${inFleetApp ? appBrand : hubName}</div>
       ${navItem('#/', 'home', 'Overview')}
       ${navItem('#/drop', 'inbox', 'Drop', dropCount > 0 && String(dropCount))}
+      ${navItem('#/projects', 'layers', 'Projects', '', 'nav-wide')}
       ${navItem('#/machines', 'mac', 'Machines', '', 'nav-tab')}
       ${navItem('#/services', 'grid', 'Services', '', 'nav-tab')}
       ${list.length > 0 && html`<div class="nav-section" data-key="nav-sec-machines"><span>Machines</span><span class="nav-section-count">${onlineCount}/${list.length}</span></div>`}
@@ -3625,7 +3895,7 @@ function renderNav(current, tab, currentSvc) {
     lastNavStructKey = structKey;
     lastNavHref = activeHref;
     lastNavFoot = footTime;
-    return;
+    return `${activeHref}|${list.map((m) => m.id).join(',')}|${svcs.map((s) => s.id).join(',')}|${allWarnings.length > 0 ? 1 : 0}|${glassLayoutQuery.matches ? 1 : 0}`;
   }
 
   if (activeHref !== lastNavHref) {
@@ -3640,17 +3910,30 @@ function renderNav(current, tab, currentSvc) {
     if (timeEl) timeEl.textContent = footTime;
     lastNavFoot = footTime;
   }
+  return `${activeHref}|${list.map((m) => m.id).join(',')}|${svcs.map((s) => s.id).join(',')}|${allWarnings.length > 0 ? 1 : 0}|${glassLayoutQuery.matches ? 1 : 0}`;
 }
+const LIST_PAGES = {
+  machines: { title: 'Machines', page: machinesPage },
+  services: { title: 'Services', page: servicesPage },
+  projects: { title: 'Projects', page: projectsPage },
+};
 function render() {
+  if (renderRaf) {
+    cancelAnimationFrame(renderRaf);
+    renderRaf = 0;
+  }
   const id = routeId();
   const isDrop = id === 'drop';
   const svcSlug = id.startsWith('service/') ? id.slice('service/'.length) : null;
   const currentSvc = svcSlug ? serviceById(svcSlug) : null;
-  const current = isDrop || svcSlug || id === 'machines' || id === 'services' ? null : machineByRoute(id);
-  const listTab = id === 'machines' || id === 'services' ? id : null;
+  const current = isDrop || svcSlug || Object.hasOwn(LIST_PAGES, id) ? null : machineByRoute(id);
+  const listTab = Object.hasOwn(LIST_PAGES, id) ? id : null;
   const tab = isDrop ? 'drop' : listTab || (currentSvc ? 'services' : current ? 'machines' : 'overview');
-  renderNav(current, tab, currentSvc);
-  syncNavPill();
+  const navPillKey = renderNav(current, tab, currentSvc);
+  if (navPillKey !== lastNavPillKey) {
+    lastNavPillKey = navPillKey;
+    syncNavPill();
+  }
 
   const routeKey = isDrop ? 'drop'
     : !state.data ? (state.error ? 'error' : 'loading')
@@ -3660,7 +3943,7 @@ function render() {
 
   const pageMarkup = isDrop ? dropPage()
     : state.data ? (currentSvc ? servicePage(currentSvc) : current ? machinePage(current)
-      : listTab === 'machines' ? machinesPage() : listTab === 'services' ? servicesPage() : overview())
+      : listTab ? LIST_PAGES[listTab].page() : overview())
     : state.error ? html`<header class="hero"><h1>Hub unreachable</h1></header>`
     : html`<p class="dim">Loading…</p>`;
 
@@ -3690,6 +3973,20 @@ function render() {
     if (lastRouteKey !== null) {
       const prev = routeViews.get(lastRouteKey);
       if (prev) prev.el.hidden = true;
+      // Schedule hidden Drop DOM eviction after 60s to free decoded image memory on WebKit.
+      if (lastRouteKey === 'drop' && routeKey !== 'drop') {
+        clearTimeout(dropEvictTimer);
+        dropEvictTimer = setTimeout(() => {
+          dropEvictTimer = 0;
+          if (lastRouteKey === 'drop' || state.dropUpload || state.dropStaged.length > 0 || state.dropHasText) return;
+          const v = routeViews.get('drop');
+          if (v) { v.el.remove(); routeViews.delete('drop'); }
+        }, 60_000);
+      }
+    }
+    if (routeKey === 'drop' && dropEvictTimer) {
+      clearTimeout(dropEvictTimer);
+      dropEvictTimer = 0;
     }
     view.el.hidden = false;
     resetScroll();
@@ -3699,12 +3996,11 @@ function render() {
   const nextTitle = isDrop ? 'Drop · Fleet'
     : currentSvc ? `${currentSvc.name} · Fleet`
     : current ? `${machineLabel(current)} · Fleet`
-    : listTab ? `${listTab === 'machines' ? 'Machines' : 'Services'} · Fleet`
+    : listTab ? `${LIST_PAGES[listTab].title} · Fleet`
     : 'Fleet';
   if (document.title !== nextTitle) document.title = nextTitle;
   if (isDrop) syncDropSelect();
   renderLightbox();
-  if (state.data && !prewarmed) setTimeout(prewarmRoutes, 120);
 }
 
 let toastTimer = 0;
@@ -3719,11 +4015,12 @@ function toast(text, tone = 'ok', undo = null, actionLabel = 'Undo') {
 function hideToast() { $toast.classList.remove('show'); toastUndo = null; }
 
 /* ==================== Network ==================== */
-async function request(url, { method, body, timeoutMs = 10_000 } = {}) {
+async function request(url, { method, body, timeoutMs = 10_000, keepalive = false } = {}) {
   let res;
   try {
     res = await fetch(url, {
       cache: 'no-store',
+      keepalive,
       signal: AbortSignal.timeout(timeoutMs),
       ...(method && { method, headers: { 'X-Fleet-Action': '1' } }),
       ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' }, body: JSON.stringify(body) }),
@@ -3738,55 +4035,204 @@ async function request(url, { method, body, timeoutMs = 10_000 } = {}) {
 
 let pollTimer = 0;
 let pollSeq = 0;
+let fleetEvents = null;
+let fleetSseOpen = false;
+let fleetSseRetryTimer = 0;
+let fleetSseBackoffMs = 2000;
+let fleetBootFallbackTimer = 0;
+let lastFleetJson = '';
+
+const isFleetSseHealthy = () => Boolean(fleetEvents && fleetEvents.readyState === EventSource.OPEN && fleetSseOpen);
+
+function schedulePoll(delayMs) {
+  if (document.hidden || isFleetSseHealthy()) return;
+  clearTimeout(pollTimer);
+  const wait = typeof delayMs === 'number' ? delayMs : (routeId() === 'drop' ? 12_000 : POLL_MS);
+  pollTimer = setTimeout(() => void poll(), wait);
+}
+
+function applyFleetData(data, { etag = null, raw = '' } = {}) {
+  state.data = data;
+  state.receivedAt = Date.now();
+  state.error = null;
+  state.hydratedFromCache = false;
+  if (etag) state.fleetEtag = etag;
+  if (raw) lastFleetJson = raw;
+  settle();
+  const { data: cleanData, hasTransient } = sanitizeFleetForCache(data);
+  scheduleLocalCacheWrite(CACHE_KEYS.fleet, cleanData, hasTransient ? null : state.fleetEtag);
+  scheduleRender();
+  maybeFetchAccounts();
+}
+
+function connectFleetEvents() {
+  if (fleetEvents || typeof EventSource === 'undefined' || document.hidden) return;
+  clearTimeout(fleetSseRetryTimer);
+  fleetSseRetryTimer = 0;
+  const es = new EventSource('/api/fleet/events?view=web');
+  es.onopen = () => {
+    fleetSseOpen = true;
+    fleetSseBackoffMs = 2000;
+    clearTimeout(pollTimer);
+    pollTimer = 0;
+    clearTimeout(fleetBootFallbackTimer);
+    fleetBootFallbackTimer = 0;
+  };
+  es.addEventListener('fleet', (ev) => {
+    fleetSseOpen = true;
+    fleetSseBackoffMs = 2000;
+    clearTimeout(pollTimer);
+    pollTimer = 0;
+    clearTimeout(fleetBootFallbackTimer);
+    fleetBootFallbackTimer = 0;
+    const etag = ev.lastEventId || null;
+    if (((etag && etag === state.fleetEtag) || (lastFleetJson && ev.data === lastFleetJson))
+      && !state.hydratedFromCache && !state.error) {
+      state.receivedAt = Date.now();
+      if (settle()) scheduleRender();
+      else updateNavFootTime();
+      maybeFetchAccounts();
+      return;
+    }
+    try {
+      const data = JSON.parse(ev.data);
+      applyFleetData(data, { etag, raw: ev.data });
+    } catch {}
+  });
+  es.onerror = () => {
+    fleetSseOpen = false;
+    if (es.readyState === EventSource.CLOSED) {
+      es.close();
+      if (fleetEvents === es) fleetEvents = null;
+      if (!document.hidden && !fleetSseRetryTimer) {
+        const delay = fleetSseBackoffMs;
+        fleetSseBackoffMs = Math.min(30_000, fleetSseBackoffMs * 2);
+        fleetSseRetryTimer = setTimeout(() => {
+          fleetSseRetryTimer = 0;
+          connectFleetEvents();
+        }, delay);
+      }
+    }
+    if (!document.hidden && !pollTimer) schedulePoll(500);
+  };
+  fleetEvents = es;
+}
+
+function closeFleetEvents() {
+  clearTimeout(fleetSseRetryTimer);
+  fleetSseRetryTimer = 0;
+  clearTimeout(fleetBootFallbackTimer);
+  fleetBootFallbackTimer = 0;
+  fleetSseOpen = false;
+  if (fleetEvents) {
+    fleetEvents.close();
+    fleetEvents = null;
+  }
+}
+
 async function poll({ fresh = false } = {}) {
   clearTimeout(pollTimer);
+  pollTimer = 0;
   const seq = ++pollSeq;
   try {
-    const data = await request(`/api/fleet${fresh ? '?fresh=1' : ''}`, { timeoutMs: 15_000 });
+    const headers = {};
+    if (!fresh && state.fleetEtag) headers['If-None-Match'] = state.fleetEtag;
+    const res = await fetch(`/api/fleet?view=web${fresh ? '&fresh=1' : ''}`, {
+      cache: 'no-store',
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    });
     if (seq !== pollSeq) return;
-    state.data = data;
-    state.receivedAt = Date.now();
-    state.error = null;
-    settle();
+    if (res.status === 304) {
+      const hadTransient = Boolean(state.error || state.hydratedFromCache);
+      state.receivedAt = Date.now();
+      state.error = null;
+      state.hydratedFromCache = false;
+      const settled = settle();
+      if (hadTransient || settled) scheduleRender();
+      else updateNavFootTime();
+      maybeFetchAccounts();
+      if (!document.hidden && !isFleetSseHealthy()) schedulePoll();
+      return;
+    }
+    const raw = await res.text();
+    let data = null;
+    try { data = JSON.parse(raw); } catch {}
+    if (!res.ok || !data) throw new Error(data?.error || `HTTP ${res.status}`);
+    if (seq !== pollSeq) return;
+    const etag = res.headers.get('etag');
+    if (raw === lastFleetJson && !state.hydratedFromCache && !state.error) {
+      if (etag) state.fleetEtag = etag;
+      state.receivedAt = Date.now();
+      if (settle()) scheduleRender();
+      else updateNavFootTime();
+      maybeFetchAccounts();
+    } else {
+      applyFleetData(data, { etag, raw });
+    }
   } catch (err) {
     if (seq !== pollSeq) return;
-    state.error = err.message;
+    state.error = err.name === 'TimeoutError' ? 'Timed out.' : (err.message || 'Hub unreachable.');
+    scheduleRender();
   }
-  render();
-  if (!state.error && Date.now() - state.accountsAt > ACCOUNTS_REFRESH_MS) void fetchAccounts();
-  if (!document.hidden) pollTimer = setTimeout(poll, POLL_MS);
+  if (!document.hidden && !isFleetSseHealthy()) schedulePoll();
+}
+
+async function refreshAll({ fresh = true } = {}) {
+  if (state.reloading) return;
+  state.reloading = true;
+  scheduleRender();
+  fleetSseBackoffMs = 2000;
+  if (!fleetEvents || fleetEvents.readyState === EventSource.CLOSED) {
+    closeFleetEvents();
+    connectFleetEvents();
+  }
+  if (!dropEvents || dropEvents.readyState === EventSource.CLOSED) {
+    closeDropEvents();
+    connectDropEvents();
+  }
+  const tasks = [poll({ fresh }), fetchDrop()];
+  if (isOverviewRoute()) tasks.push(fetchAccounts({ force: fresh }));
+  await Promise.allSettled(tasks);
+  state.reloading = false;
+  scheduleRender();
 }
 
 function settle() {
+  let changed = false;
   const now = Date.now();
   for (const m of machines()) {
     const since = state.waking[m.id];
-    if (since && m.online) { delete state.waking[m.id]; toast(`${m.name} is on.`); }
-    else if (since && now - since > WAKE_TIMEOUT_MS) { delete state.waking[m.id]; toast(`${m.name} didn't wake up.`, 'bad'); }
+    if (since && m.online) { delete state.waking[m.id]; changed = true; toast(`${m.name} is on.`); }
+    else if (since && now - since > WAKE_TIMEOUT_MS) { delete state.waking[m.id]; changed = true; toast(`${m.name} didn't wake up.`, 'bad'); }
 
     const term = state.terminalWake[m.id];
     if (term && m.online && m.terminal?.ready) {
       delete state.terminalWake[m.id];
+      changed = true;
       setTimeout(() => actions['terminal-open'](m.id));
     } else if (term && now - term > WAKE_TIMEOUT_MS + 60_000) {
       delete state.terminalWake[m.id];
+      changed = true;
       if (m.online) toast(`Rex isn't answering on ${m.name}.`, 'bad');
     }
 
     const stop = state.stopping[m.id];
-    if (stop && (!m.online || now - stop > STOP_TIMEOUT_MS)) delete state.stopping[m.id];
+    if (stop && (!m.online || now - stop > STOP_TIMEOUT_MS)) { delete state.stopping[m.id]; changed = true; }
 
     const rst = state.restarting[m.id];
     if (rst) {
       if (!m.online) rst.sawOffline = true;
       if ((rst.sawOffline && m.online) || (!m.restarting && now - rst.at > 15_000) || now - rst.at > 120_000) {
         delete state.restarting[m.id];
+        changed = true;
       }
     }
 
     const mt = state.modeTarget[m.id];
     if (mt && (m.mode === mt.mode || !m.online || now - mt.at > TRANSITION_TIMEOUT_MS)) {
       delete state.modeTarget[m.id];
+      changed = true;
     }
 
     const lp = state.lumexPending[m.id];
@@ -3796,7 +4242,7 @@ function settle() {
         || (lp.kind === 'starting' && (!m.online || Boolean(m.lumex?.browserReady)))
         || (lp.kind === 'waking' && (Boolean(m.lumex?.browserReady) || (m.online && !m.wakeStartPhase && !m.lumexBusy && now - lp.at > 10_000)))
         || now - lp.at > limit;
-      if (done) delete state.lumexPending[m.id];
+      if (done) { delete state.lumexPending[m.id]; changed = true; }
     }
   }
   for (const svc of fleetServices()) {
@@ -3808,8 +4254,9 @@ function settle() {
       || (sp.kind === 'waking' && (svc.running || (!svc.transition && now - sp.at > 10_000)))
       || (sp.kind === 'restarting' && !svc.transition && now - sp.at > 3000)
       || now - sp.at > limit;
-    if (done) delete state.servicePending[svc.id];
+    if (done) { delete state.servicePending[svc.id]; changed = true; }
   }
+  return changed;
 }
 
 async function run(id, action, body, { key = action, timeoutMs, onStart, onDone, onError } = {}) {
@@ -3836,6 +4283,36 @@ const actions = {
   back: (_id, parent) => {
     if (history.state?.from) history.back();
     else navigateToHash(parent || '#/', { replace: true });
+  },
+  'ask-remove': (id) => { state.confirm = `remove:${id}`; render(); },
+  'remove-app': async (id) => {
+    if (state.removeBusy) return;
+    state.confirm = null;
+    state.removeBusy = id;
+    render();
+    try {
+      await request(`/api/projects/${encodeURIComponent(id)}/deployment`, { method: 'DELETE', timeoutMs: 60_000 });
+      toast(`Taking ${serviceById(id)?.name || 'it'} offline. Its data is kept.`);
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+    await poll();
+    state.removeBusy = null;
+    render();
+  },
+  'quick-pin': async (id, on) => {
+    if (state.quickBusy) return;
+    state.quickBusy = true;
+    render();
+    try {
+      const { prefs } = await request('/api/quick-access', { body: { id, pinned: on === '1' } });
+      state.data.prefs = prefs;
+      toast(on === '1' ? 'Added to quick access.' : 'Removed from quick access.');
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+    state.quickBusy = false;
+    render();
   },
   'accounts-toggle': () => { state.accountsAll = !state.accountsAll; render(); },
   'account-new': () => openAccountEditor('new'),
@@ -3964,11 +4441,15 @@ const actions = {
   'machine-pick': (id) => { document.getElementById(`machineFile-${id}`)?.click(); },
   'machine-send': (id) => void sendMachineText(id),
   undo: () => { const undo = toastUndo; hideToast(); undo?.(); },
-  reload: () => {
-    if (state.reloading) return;
-    state.reloading = true;
-    render();
-    requestAnimationFrame(() => location.reload());
+  reload: (_id, _arg, _svc, ev) => {
+    if (ev?.shiftKey) {
+      if (state.reloading) return;
+      state.reloading = true;
+      render();
+      requestAnimationFrame(() => location.reload());
+      return;
+    }
+    void refreshAll({ fresh: true });
   },
 
   'drop-menu': (id) => {
@@ -4129,7 +4610,7 @@ async function shareOrDownloadDrop(id) {
   state.dropSharing[id] = true;
   render();
   try {
-    const res = await fetch(fileUrl, { cache: 'no-store' });
+    const res = await fetch(fileUrl);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const blob = await res.blob();
     const mime = (item.mimeType || blob.type || 'application/octet-stream').split(';')[0].trim();
@@ -4175,7 +4656,7 @@ async function copyDropImage(id) {
   state.dropCopying[id] = true;
   render();
   try {
-    const pngPromise = fetch(`/api/drop/${encodeURIComponent(id)}/file?inline=1`, { cache: 'no-store' })
+    const pngPromise = fetch(`/api/drop/${encodeURIComponent(id)}/file?inline=1`)
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.blob();
@@ -4274,12 +4755,28 @@ async function saveDropDevice() {
   }
 }
 
+function applyDropData(data, raw = '') {
+  if (raw) lastDropJson = raw;
+  state.drop = data;
+  syncDropDeviceState();
+  const safeDrop = sanitizeDropForCache(data);
+  if (safeDrop) scheduleLocalCacheWrite(CACHE_KEYS.drop, safeDrop);
+  else removeLocalCache(CACHE_KEYS.drop);
+  scheduleRender();
+  if (!pushSynced && data?.authorized !== false && resolvedThisDeviceId()) {
+    void syncWebPushState();
+  }
+}
+
 async function fetchDrop() {
   try {
-    state.drop = await request('/api/drop', { timeoutMs: 8000 });
-    syncDropDeviceState();
-    render();
-    void syncWebPushState();
+    const res = await fetch('/api/drop', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    const raw = await res.text();
+    let data = null;
+    try { data = JSON.parse(raw); } catch {}
+    if (!res.ok || !data) return;
+    if (raw === lastDropJson && state.drop) return;
+    applyDropData(data, raw);
   } catch {
     // will retry on SSE or next visit
   }
@@ -4290,6 +4787,7 @@ let swRegPromise = null;
 let cachedSwReg = null;
 let cachedVapidKey = null;
 let pushSynced = false;
+let pushSyncInFlight = null;
 
 function isIOSDevice() {
   return /iPhone|iPad|iPod/i.test(navigator.userAgent || '')
@@ -4362,63 +4860,81 @@ async function ensureServiceWorker() {
 }
 
 async function syncWebPushState() {
-  const env = detectPushEnvironment();
-  if (env !== 'ready') {
-    if (state.pushStatus !== env) {
-      state.pushStatus = env;
-      render();
-    }
-    return;
-  }
-  if (Notification.permission === 'denied') {
-    if (state.pushStatus !== 'denied') {
-      state.pushStatus = 'denied';
-      render();
-    }
-    return;
-  }
-  try {
-    const reg = await ensureServiceWorker();
-    // Pre-fetch VAPID key so tapping the bell can call pushManager.subscribe() inside the user gesture.
-    if (!cachedVapidKey && state.drop?.authorized !== false && resolvedThisDeviceId()) {
-      const cfg = await request('/api/push/config', { timeoutMs: 6000 }).catch(() => null);
-      if (cfg?.vapidPublicKey) cachedVapidKey = cfg.vapidPublicKey;
-    }
-    const sub = await reg?.pushManager?.getSubscription();
-    if (!sub) {
-      if (state.pushStatus !== 'off') {
-        state.pushStatus = 'off';
-        render();
+  if (pushSyncInFlight) return pushSyncInFlight;
+  const runSync = (async () => {
+    const env = detectPushEnvironment();
+    if (env !== 'ready') {
+      if (state.pushStatus !== env) {
+        state.pushStatus = env;
+        scheduleRender();
       }
       return;
     }
-    if (!pushSynced && state.drop?.authorized !== false && resolvedThisDeviceId()) {
-      const vapidKey = cachedVapidKey || (await request('/api/push/config', { timeoutMs: 6000 }))?.vapidPublicKey;
-      if (vapidKey) cachedVapidKey = vapidKey;
+    if (Notification.permission === 'denied') {
+      if (state.pushStatus !== 'denied') {
+        state.pushStatus = 'denied';
+        scheduleRender();
+      }
+      return;
+    }
+    try {
+      const reg = await ensureServiceWorker();
+      const sub = await reg?.pushManager?.getSubscription();
+      const cachedSync = readLocalCache(CACHE_KEYS.pushSync, CACHE_TTL_MS)?.data || null;
+      if (cachedSync?.vapidKey && !cachedVapidKey) cachedVapidKey = cachedSync.vapidKey;
+
+      if (!sub) {
+        // Pre-fetch VAPID key so tapping the bell can call pushManager.subscribe() inside the user gesture.
+        if (!cachedVapidKey && state.drop?.authorized !== false && resolvedThisDeviceId()) {
+          const cfg = await request('/api/push/config', { timeoutMs: 6000 }).catch(() => null);
+          if (cfg?.vapidPublicKey) cachedVapidKey = cfg.vapidPublicKey;
+        }
+        if (state.pushStatus !== 'off') {
+          state.pushStatus = 'off';
+          scheduleRender();
+        }
+        return;
+      }
+
       const existingKey = sub.options?.applicationServerKey
         ? uint8ArrayToBase64Url(sub.options.applicationServerKey)
         : null;
-      if (existingKey && vapidKey && existingKey !== vapidKey) {
-        await sub.unsubscribe().catch(() => {});
-        const fresh = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidKey),
-        });
-        await request('/api/push/subscribe', { body: { subscription: serializePushSubscription(fresh) }, timeoutMs: 8000 });
-      } else {
-        await request('/api/push/subscribe', { body: { subscription: serializePushSubscription(sub) }, timeoutMs: 8000 });
+      if (!pushSynced && cachedSync?.endpoint === sub.endpoint && cachedSync?.vapidKey
+        && (!existingKey || existingKey === cachedSync.vapidKey)) {
+        pushSynced = true;
       }
-      pushSynced = true;
+
+      if (!pushSynced && state.drop?.authorized !== false && resolvedThisDeviceId()) {
+        const vapidKey = cachedVapidKey || (await request('/api/push/config', { timeoutMs: 6000 }))?.vapidPublicKey;
+        if (vapidKey) cachedVapidKey = vapidKey;
+        let activeSub = sub;
+        if (existingKey && vapidKey && existingKey !== vapidKey) {
+          await sub.unsubscribe().catch(() => {});
+          activeSub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(vapidKey),
+          });
+        }
+        await request('/api/push/subscribe', { body: { subscription: serializePushSubscription(activeSub) }, timeoutMs: 8000 });
+        pushSynced = true;
+        if (vapidKey) writeLocalCache(CACHE_KEYS.pushSync, { endpoint: activeSub.endpoint, vapidKey });
+      }
+      if (state.pushStatus !== 'on') {
+        state.pushStatus = 'on';
+        scheduleRender();
+      }
+    } catch {
+      if (state.pushStatus === 'unknown') {
+        state.pushStatus = 'off';
+        scheduleRender();
+      }
     }
-    if (state.pushStatus !== 'on') {
-      state.pushStatus = 'on';
-      render();
-    }
-  } catch {
-    if (state.pushStatus === 'unknown') {
-      state.pushStatus = 'off';
-      render();
-    }
+  })();
+  pushSyncInFlight = runSync;
+  try {
+    return await runSync;
+  } finally {
+    if (pushSyncInFlight === runSync) pushSyncInFlight = null;
   }
 }
 
@@ -4469,6 +4985,7 @@ async function toggleWebPush() {
       if (sub) await sub.unsubscribe().catch(() => {});
       await request('/api/push/unsubscribe', { body: { endpoint }, timeoutMs: 8000 }).catch(() => {});
       pushSynced = false;
+      removeLocalCache(CACHE_KEYS.pushSync);
       state.pushStatus = 'off';
       toast('Notifications off.', 'info');
       return;
@@ -4509,6 +5026,7 @@ async function toggleWebPush() {
     }
     await request('/api/push/subscribe', { body: { subscription: serializePushSubscription(sub) }, timeoutMs: 8000 });
     pushSynced = true;
+    writeLocalCache(CACHE_KEYS.pushSync, { endpoint: sub.endpoint, vapidKey });
     state.pushStatus = 'on';
     toast('Notifications on.', 'ok', () => void sendTestPush(), 'Test');
   } catch (err) {
@@ -4520,20 +5038,54 @@ async function toggleWebPush() {
 }
 
 let dropEvents = null;
+let dropSseReceived = false;
+let dropBootFallbackTimer = 0;
+let dropMutationFallbackTimer = 0;
+let lastDropJson = '';
+
 function connectDropEvents() {
-  if (dropEvents || typeof EventSource === 'undefined') return;
+  if (dropEvents || typeof EventSource === 'undefined' || document.hidden) return;
   const es = new EventSource('/api/drop/events');
   es.addEventListener('drop', (ev) => {
+    dropSseReceived = true;
+    clearTimeout(dropBootFallbackTimer);
+    dropBootFallbackTimer = 0;
+    clearTimeout(dropMutationFallbackTimer);
+    dropMutationFallbackTimer = 0;
+    if (ev.data === lastDropJson && state.drop) return;
     try {
-      state.drop = JSON.parse(ev.data);
-      syncDropDeviceState();
-      render();
+      const data = JSON.parse(ev.data);
+      applyDropData(data, ev.data);
     } catch {}
   });
   es.onerror = () => {
     // EventSource reconnects automatically
   };
   dropEvents = es;
+}
+
+function closeDropEvents() {
+  clearTimeout(dropBootFallbackTimer);
+  dropBootFallbackTimer = 0;
+  clearTimeout(dropMutationFallbackTimer);
+  dropMutationFallbackTimer = 0;
+  dropSseReceived = false;
+  if (dropEvents) {
+    dropEvents.close();
+    dropEvents = null;
+  }
+}
+
+async function refreshDropAfterMutation() {
+  if (dropEvents && dropEvents.readyState === EventSource.OPEN) {
+    clearTimeout(dropMutationFallbackTimer);
+    dropMutationFallbackTimer = setTimeout(() => {
+      dropMutationFallbackTimer = 0;
+      void fetchDrop();
+    }, 1200);
+    return;
+  }
+  await fetchDrop();
 }
 
 async function mutateDrop(url, { method = 'POST', body, okMsg, undo } = {}) {
@@ -4548,7 +5100,7 @@ async function mutateDrop(url, { method = 'POST', body, okMsg, undo } = {}) {
     if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
     const undoFn = typeof undo === 'function' ? undo(data) : undo;
     if (okMsg) toast(okMsg, 'ok', undoFn || null);
-    await fetchDrop();
+    await refreshDropAfterMutation();
     return data;
   } catch (err) {
     toast(err.message, 'bad');
@@ -4610,7 +5162,7 @@ function isBrowserWebAuthnContext() {
 
 async function syncWebAuthnState() {
   if (!isBrowserWebAuthnContext()) {
-    if (state.webauthnAvailable) { state.webauthnAvailable = false; render(); }
+    if (state.webauthnAvailable) { state.webauthnAvailable = false; scheduleRender(); }
     return;
   }
   try {
@@ -4619,22 +5171,32 @@ async function syncWebAuthnState() {
       : false;
     if (state.webauthnAvailable !== Boolean(ok)) {
       state.webauthnAvailable = Boolean(ok);
-      render();
+      scheduleRender();
     }
   } catch {
-    if (state.webauthnAvailable) { state.webauthnAvailable = false; render(); }
+    if (state.webauthnAvailable) { state.webauthnAvailable = false; scheduleRender(); }
   }
 }
 
 function startSecretTick() {
   if (secretTickTimer) return;
   secretTickTimer = setInterval(() => {
-    if (!Object.keys(state.revealedSecrets).length) {
+    const list = Object.values(state.revealedSecrets);
+    if (!list.length) {
       clearInterval(secretTickTimer);
       secretTickTimer = 0;
       return;
     }
-    render();
+    const now = Date.now();
+    const viewEl = routeViews.get(lastRouteKey)?.el;
+    let needsRender = false;
+    for (const rec of list) {
+      const secLeft = Math.max(1, Math.ceil((rec.expiresAt - now) / 1000));
+      const el = viewEl?.querySelector(`[data-key="rev-${CSS.escape(rec.id)}"] .drop-secret-card-meta .mono`);
+      if (el) el.textContent = `Hides in ${secLeft}s`;
+      else needsRender = true;
+    }
+    if (needsRender) scheduleRender();
   }, 1000);
 }
 
@@ -4825,7 +5387,7 @@ async function revealDropSecret(id) {
     const data = await fetchSecretPlaintext(id);
     storeRevealedSecret(id, from, data.text);
     await ackDropSecret(id);
-    await fetchDrop();
+    await refreshDropAfterMutation();
   } catch (err) {
     if (err?.cancelled || err?.name === 'NotAllowedError') {
       toast('Verification cancelled.', 'info');
@@ -4856,7 +5418,7 @@ async function copyDropSecret(id) {
       const data = await fetchSecretPlaintext(id);
       await window.__fleetNativeBridge.copySecret(data.text);
       await ackDropSecret(id);
-      await fetchDrop();
+      await refreshDropAfterMutation();
       toast('Secret copied (clears in 60s).');
       return;
     }
@@ -4871,7 +5433,7 @@ async function copyDropSecret(id) {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blobPromise })]);
         await ackDropSecret(id);
-        await fetchDrop();
+        await refreshDropAfterMutation();
         noteSecretCopied();
         return;
       } catch (err) {
@@ -4879,7 +5441,7 @@ async function copyDropSecret(id) {
           // Reveal succeeded but browser blocked clipboard write: keep locally for 30s so user can tap Copy.
           storeRevealedSecret(id, from, revealedText);
           await ackDropSecret(id);
-          await fetchDrop();
+          await refreshDropAfterMutation();
           toast('Secret unlocked — tap Copy to copy it.', 'info');
           return;
         }
@@ -4891,7 +5453,7 @@ async function copyDropSecret(id) {
     const data = await fetchSecretPlaintext(id);
     storeRevealedSecret(id, from, data.text);
     await ackDropSecret(id);
-    await fetchDrop();
+    await refreshDropAfterMutation();
     const copied = await copySecretText(data.text);
     if (!copied) {
       toast('Secret unlocked — tap Copy to copy it.', 'info');
@@ -5014,10 +5576,26 @@ function uploadSingleFile(file, target, shrink = null) {
     xhr.setRequestHeader('X-Drop-Target', target);
     xhr.setRequestHeader('X-Drop-From', encodeURIComponent(sendFromName()));
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    let lastProgressAt = 0;
+    let lastProgressPct = -1;
     xhr.upload.onprogress = (ev) => {
       if (ev.lengthComputable && ev.total > 0) {
-        state.dropUpload = { name: file.name || 'file', pct: Math.min(99, Math.round((ev.loaded / ev.total) * 100)) };
-        render();
+        const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
+        const now = performance.now();
+        if (pct === lastProgressPct || (now - lastProgressAt < 100 && pct < 99)) return;
+        lastProgressAt = now;
+        lastProgressPct = pct;
+        const name = file.name || 'file';
+        state.dropUpload = { name, pct };
+        const progEl = routeViews.get(lastRouteKey)?.el.querySelector('[data-key="drop-prog"], [data-key="progress"]');
+        if (progEl) {
+          const span = progEl.querySelector('span');
+          const bar = progEl.querySelector('.meter i');
+          if (span) span.textContent = `Uploading ${name} · ${pct}%`;
+          if (bar) bar.style.width = `${pct.toFixed(1)}%`;
+        } else {
+          scheduleRender();
+        }
       }
     };
     xhr.onload = () => {
@@ -5108,8 +5686,9 @@ async function uploadToShrink(files) {
     }
   }
   state.dropUpload = null;
+  scheduleRender();
   if (queued && queued === files.length) toast(`Shrinking ${queued === 1 ? files[0].name || 'file' : `${queued} files`}. You can leave this page.`);
-  await fetchDrop();
+  await refreshDropAfterMutation();
 }
 
 async function uploadDropFiles(fileList, target = state.dropTarget || 'all') {
@@ -5118,7 +5697,7 @@ async function uploadDropFiles(fileList, target = state.dropTarget || 'all') {
   const label = target === 'all' ? 'everyone' : targetName(target);
   for (const file of files) {
     state.dropUpload = { name: file.name || 'file', pct: 0 };
-    render();
+    scheduleRender();
     try {
       const data = await uploadSingleFile(file, target);
       const id = data?.item?.id;
@@ -5131,19 +5710,27 @@ async function uploadDropFiles(fileList, target = state.dropTarget || 'all') {
     }
   }
   state.dropUpload = null;
-  await fetchDrop();
+  scheduleRender();
+  await refreshDropAfterMutation();
 }
 /* ==================== Events ==================== */
 const $nav = document.getElementById('nav');
 const $page = document.getElementById('page');
 const $pane = document.getElementById('pane');
 // Page zoom in Fleet.app changes these sizes without a resize event.
-const pillObserver = new ResizeObserver(syncNavPill);
+const pillObserver = new ResizeObserver(() => scheduleNavPillSync(true));
 pillObserver.observe($nav);
 pillObserver.observe($pane);
-glassLayoutQuery.addEventListener('change', syncNavPill);
+glassLayoutQuery.addEventListener('change', () => scheduleNavPillSync(true));
 if (usesNativeGlass) {
-  $nav.addEventListener('scroll', syncNativeGlass, { passive: true });
+  let navScrollRaf = 0;
+  $nav.addEventListener('scroll', () => {
+    if (navScrollRaf) return;
+    navScrollRaf = requestAnimationFrame(() => {
+      navScrollRaf = 0;
+      syncNativeGlass();
+    });
+  }, { passive: true });
 }
 const $lightbox = document.getElementById('lightbox');
 const $toast = document.getElementById('toast');
@@ -5153,6 +5740,7 @@ function onRouteChange() {
   Object.assign(state, { confirm: null, timerOpen: null, modeOpen: null, appEdit: null, accountEdit: null, dropDrag: false, dropPreviewId: null, dropPreviewZoom: false, dropPreviewStatus: 'idle', dropMenuId: null, dropDeviceOpen: false });
   if (routeId() === 'drop') clearAppBadgeSafe();
   render();
+  maybeFetchAccounts();
 }
 
 function navigateToHash(href, { replace = false } = {}) {
@@ -5172,6 +5760,8 @@ function navigateToHash(href, { replace = false } = {}) {
 }
 
 document.addEventListener('click', (e) => {
+  const launchId = e.target.closest('a[data-launch]')?.dataset.launch;
+  if (launchId) void sendLaunch(launchId);
   if (!e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
     const navBtn = e.target.closest('.nav-item[data-href], .nav-alert[data-href]');
     if (navBtn) {
@@ -5180,7 +5770,7 @@ document.addEventListener('click', (e) => {
     }
     // The iPhone home screen app shows web links in its own browser sheet. This prefix opens Safari instead.
     const webLink = e.target.closest('a[target="_blank"]');
-    if (webLink && /^https?:$/.test(webLink.protocol) && webLink.origin !== location.origin && isIOSDevice() && isStandalonePWA()) {
+    if (webLink && /^https?:$/.test(webLink.protocol) && (webLink.origin !== location.origin || webLink.pathname === '/launch') && isIOSDevice() && isStandalonePWA()) {
       e.preventDefault();
       location.href = `x-safari-${webLink.href}`;
       return;
@@ -5228,8 +5818,8 @@ document.addEventListener('click', (e) => {
     state.confirm = null;
     dirty = true;
   }
-  if (dirty) render();
-  if (el && !el.disabled) actions[act]?.(el.dataset.id, el.dataset.arg, el.dataset.svc);
+  if (dirty) scheduleRender();
+  if (el && !el.disabled) actions[act]?.(el.dataset.id, el.dataset.arg, el.dataset.svc, e);
 });
 document.addEventListener('submit', (e) => {
   if (!e.target.dataset.accountForm) return;
@@ -5237,16 +5827,16 @@ document.addEventListener('submit', (e) => {
   void submitAccountForm(e.target);
 });
 document.addEventListener('input', (e) => {
-  if (e.target.dataset.appQuery && state.appEdit) { state.appEdit.query = e.target.value; render(); }
+  if (e.target.dataset.appQuery && state.appEdit) { state.appEdit.query = e.target.value; scheduleRender(); }
   if (e.target.dataset.machineText) {
     const id = e.target.dataset.machineText;
     const hasText = e.target.value.trim() !== '';
-    if (hasText !== Boolean(state.machineText[id])) { state.machineText[id] = hasText; render(); }
+    if (hasText !== Boolean(state.machineText[id])) { state.machineText[id] = hasText; scheduleRender(); }
   }
   if (e.target.id === 'deviceNameInput') state.dropDeviceName = e.target.value;
   if (e.target.id === 'dropText') {
     const hasText = e.target.value.trim() !== '';
-    if (hasText !== state.dropHasText) { state.dropHasText = hasText; render(); }
+    if (hasText !== state.dropHasText) { state.dropHasText = hasText; scheduleRender(); }
   }
 });
 document.addEventListener('change', (e) => {
@@ -5379,7 +5969,7 @@ document.addEventListener('pointerdown', () => document.body.classList.remove('k
 
 window.addEventListener('hashchange', onRouteChange);
 window.addEventListener('popstate', onRouteChange);
-PHONE_MQ.addEventListener?.('change', () => render());
+PHONE_MQ.addEventListener?.('change', () => scheduleRender());
 
 /* Drag right anywhere on a page with a back button to go back. Where the browser has its own edge swipe,
    it takes the touch over and sends touchcancel, so the page never goes back twice. */
@@ -5447,27 +6037,36 @@ function setupPullToRefresh() {
   $pull.innerHTML = icon('refresh', 'icon-sm').s;
   let touching = false;
   let busy = false;
+  let pullRaf = 0;
+  let lastPullPx = 0;
+  let lastReady = false;
   const pulled = () => document.body.classList.contains('lightbox-open') ? 0 : Math.max(0, -window.scrollY);
   const show = () => {
+    pullRaf = 0;
     if (busy) return;
     const px = pulled();
+    const ready = touching && px >= READY_PX;
+    if (px === 0 && lastPullPx === 0 && !lastReady) return;
+    if (px === lastPullPx && ready === lastReady) return;
+    lastPullPx = px;
+    lastReady = ready;
     $pull.style.opacity = String(Math.min(1, Math.max(0, (px - 25) / (READY_PX - 25))));
     $pull.style.transform = `rotate(${Math.min(px / READY_PX, 1) * 270}deg)`;
-    $pull.classList.toggle('is-ready', touching && px >= READY_PX);
+    $pull.classList.toggle('is-ready', ready);
+  };
+  const scheduleShow = () => {
+    if (!pullRaf) pullRaf = requestAnimationFrame(show);
   };
   const refresh = async () => {
     busy = true;
     $pull.classList.add('is-reloading');
-    // A reload would drop an upload, staged files or unsent text, so then only fetch new data.
-    const unsent = state.dropUpload || state.dropStaged.length > 0
-      || [...document.querySelectorAll('textarea')].some((el) => el.value.trim());
-    if (!unsent) { actions.reload(); return; }
-    await Promise.allSettled([poll({ fresh: true }), fetchDrop()]);
+    await refreshAll({ fresh: true });
     busy = false;
     $pull.classList.remove('is-reloading');
+    lastPullPx = -1;
     show();
   };
-  window.addEventListener('scroll', show, { passive: true });
+  window.addEventListener('scroll', scheduleShow, { passive: true });
   document.addEventListener('touchstart', () => { touching = true; }, { passive: true });
   document.addEventListener('touchend', (e) => {
     if (e.touches.length > 0) return;
@@ -5477,13 +6076,46 @@ function setupPullToRefresh() {
   document.addEventListener('touchcancel', () => { touching = false; }, { passive: true });
 }
 setupPullToRefresh();
+
+let hiddenGraceTimer = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearTimeout(pollTimer);
+    pollTimer = 0;
+    clearTimeout(logoTimer);
+    logoTimer = 0;
     clearAllRevealedSecrets();
+    clearTimeout(hiddenGraceTimer);
+    hiddenGraceTimer = setTimeout(() => {
+      hiddenGraceTimer = 0;
+      if (document.hidden) {
+        closeFleetEvents();
+        closeDropEvents();
+      }
+    }, 20_000);
   } else {
-    state.accountsAt = 0;
-    void poll();
+    clearTimeout(hiddenGraceTimer);
+    hiddenGraceTimer = 0;
+    fleetSseBackoffMs = 2000;
+    if (!fleetEvents || fleetEvents.readyState === EventSource.CLOSED) {
+      closeFleetEvents();
+      connectFleetEvents();
+      fleetBootFallbackTimer = setTimeout(() => {
+        fleetBootFallbackTimer = 0;
+        if (!isFleetSseHealthy() && !document.hidden) void poll();
+      }, 1200);
+    } else if (!isFleetSseHealthy()) {
+      void poll();
+    }
+    if (!dropEvents || dropEvents.readyState === EventSource.CLOSED) {
+      closeDropEvents();
+      connectDropEvents();
+      dropBootFallbackTimer = setTimeout(() => {
+        dropBootFallbackTimer = 0;
+        if (!dropSseReceived && !document.hidden) void fetchDrop();
+      }, 1500);
+    }
+    maybeFetchAccounts();
     if (routeId() === 'drop') clearAppBadgeSafe();
   }
 });
@@ -5501,14 +6133,23 @@ if ('serviceWorker' in navigator && !document.documentElement.classList.contains
   });
 }
 
+hydrateFromLocalCache();
 render();
 window.addEventListener('pageshow', () => {
   requestAnimationFrame(settleViewport);
   setTimeout(settleViewport, 300);
 });
-void poll();
-void fetchDrop();
+connectFleetEvents();
+fleetBootFallbackTimer = setTimeout(() => {
+  fleetBootFallbackTimer = 0;
+  if (!isFleetSseHealthy() && !document.hidden) void poll();
+}, 1200);
 connectDropEvents();
+dropBootFallbackTimer = setTimeout(() => {
+  dropBootFallbackTimer = 0;
+  if (!dropSseReceived && !document.hidden) void fetchDrop();
+}, 1500);
+maybeFetchAccounts();
 void syncWebPushState();
 void syncWebAuthnState();
 </script>

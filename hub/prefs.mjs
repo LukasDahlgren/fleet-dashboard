@@ -4,6 +4,7 @@ import { MAX_APPS } from './apps.mjs';
 
 export const MAX_PINS = 20;
 export const MAX_NAME_LENGTH = 100;
+export const MAX_QUICK_ACCESS = 12;
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -48,14 +49,16 @@ function readApps(stored, machineIds) {
   return apps;
 }
 
+const readQuickAccess = (stored) => (Array.isArray(stored) ? [...new Set(stored.filter((id) => typeof id === 'string' && id))].slice(0, MAX_QUICK_ACCESS) : []);
+
 /** Preferences kept in memory and mirrored to a JSON file on the Hub. */
 export function createPrefsStore(filePath, machineIds) {
-  let prefs = { pinnedProcesses: {}, apps: {} };
+  let prefs = { pinnedProcesses: {}, apps: {}, quickAccess: [] };
   try {
     const stored = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     // Skip machines that have since left config.json instead of rejecting the whole file.
     const known = Object.entries(stored?.pinnedProcesses || {}).filter(([id]) => machineIds.includes(id));
-    prefs = { ...validatePrefs({ pinnedProcesses: Object.fromEntries(known) }, machineIds), apps: readApps(stored?.apps, machineIds) };
+    prefs = { ...validatePrefs({ pinnedProcesses: Object.fromEntries(known) }, machineIds), apps: readApps(stored?.apps, machineIds), quickAccess: readQuickAccess(stored?.quickAccess) };
   } catch (err) {
     if (err?.code !== 'ENOENT') console.error(`[fleet-dashboard] Ignoring unreadable ${filePath}: ${err.message}`);
   }
@@ -81,6 +84,13 @@ export function createPrefsStore(filePath, machineIds) {
       if (list.some((a) => a.id === id)) return prefs;
       if (list.length >= MAX_APPS) throw new Error(`You can add at most ${MAX_APPS} apps per machine.`);
       return save({ ...prefs, apps: { ...prefs.apps, [machineId]: [...list, { id, name, process }] } });
+    },
+    /** `id` is a service or project id. Pins of apps that are gone are kept, since a host can be briefly unreadable. */
+    setQuickAccess(id, pinned) {
+      const others = prefs.quickAccess.filter((x) => x !== id);
+      if (pinned === (others.length < prefs.quickAccess.length)) return prefs;
+      if (pinned && others.length >= MAX_QUICK_ACCESS) throw new Error(`Quick access has room for ${MAX_QUICK_ACCESS}. Unpin something first.`);
+      return save({ ...prefs, quickAccess: pinned ? [...others, id] : others });
     },
     removeApp(machineId, appId) {
       const list = prefs.apps[machineId] || [];

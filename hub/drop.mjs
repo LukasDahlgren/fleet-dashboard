@@ -409,6 +409,7 @@ export function createDropStore({
   maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES,
 }) {
   const filesDir = path.join(dataDir, 'files');
+  const thumbsDir = path.join(dataDir, '.thumbs');
   const indexPath = path.join(dataDir, 'items.json');
   const devicesPath = path.join(dataDir, 'devices.json');
   const seededDevices = baseTargets
@@ -622,22 +623,45 @@ export function createDropStore({
     return path.join(filesDir, id);
   }
 
+  function thumbPathFor(id) {
+    if (!/^drp_[0-9]+_[a-f0-9]+$/.test(id)) return null;
+    return path.join(thumbsDir, `${id}.jpg`);
+  }
+
   function removeBlob(id) {
     const fp = filePathFor(id);
-    if (!fp) return;
-    try {
-      fs.unlinkSync(fp);
-    } catch (err) {
-      if (err?.code !== 'ENOENT') console.error(`[drop] unlink failed for ${id}:`, err.message);
+    if (fp) {
+      try {
+        fs.unlinkSync(fp);
+      } catch (err) {
+        if (err?.code !== 'ENOENT') console.error(`[drop] unlink failed for ${id}:`, err.message);
+      }
+    }
+    const tp = thumbPathFor(id);
+    if (tp) {
+      try {
+        fs.unlinkSync(tp);
+      } catch (err) {
+        if (err?.code !== 'ENOENT') console.error(`[drop] thumb unlink failed for ${id}:`, err.message);
+      }
     }
   }
 
-  function sweepExpired(now = Date.now()) {
+  function sweepExpired(arg1, arg2) {
+    let now = Date.now();
+    let checkBlobs = false;
+    if (typeof arg1 === 'number') {
+      now = arg1;
+      if (arg2 && typeof arg2 === 'object') checkBlobs = Boolean(arg2.checkBlobs);
+    } else if (arg1 && typeof arg1 === 'object') {
+      if (typeof arg1.now === 'number') now = arg1.now;
+      checkBlobs = Boolean(arg1.checkBlobs);
+    }
     const kept = [];
     let removedItems = 0;
     for (const it of items) {
       const expired = !it.pinned && typeof it.expiresAt === 'number' && it.expiresAt <= now;
-      const missingBlob = (it.kind === 'file' || it.kind === 'image') && !fs.existsSync(filePathFor(it.id) || '');
+      const missingBlob = checkBlobs && (it.kind === 'file' || it.kind === 'image') && !fs.existsSync(filePathFor(it.id) || '');
       if (expired || missingBlob) {
         removeBlob(it.id);
         removedItems += 1;
@@ -975,7 +999,14 @@ export function createDropStore({
   } catch {
     // ignore
   }
-  sweepExpired();
+  try {
+    for (const f of fs.readdirSync(thumbsDir)) {
+      if (f.endsWith('.part')) fs.unlinkSync(path.join(thumbsDir, f));
+    }
+  } catch {
+    // ignore
+  }
+  sweepExpired({ checkBlobs: true });
 
   return {
     get targets() {
@@ -987,6 +1018,8 @@ export function createDropStore({
     list,
     get,
     filePathFor,
+    thumbPathFor,
+    thumbsDir,
     addText,
     addSecret,
     canRevealSecret,
