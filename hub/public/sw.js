@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'fleet-shell-v2';
+const SHELL_CACHE = 'fleet-shell-v6';
 const MEDIA_CACHE = 'fleet-media-v1';
 const ACTIVE_CACHES = new Set([SHELL_CACHE, MEDIA_CACHE]);
 const MAX_MEDIA_ENTRIES = 60;

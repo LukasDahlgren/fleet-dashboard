@@ -7,6 +7,7 @@
       "type": "local-mac",
       "name": "M1 Pro",
       "role": "24/7 Home Hub",
+      "hardware": "auto",
       "tailscaleIp": "100.64.0.1",
       "rex": true,
       "remote": {
@@ -19,6 +20,7 @@
       "type": "remote-win",
       "name": "Windows PC",
       "role": "Lumex Host & RTX 3070",
+      "hardware": "pc-tower",
       "agentUrl": "http://<pc-tailscale-ip>:8787",
       "macAddress": "XX:XX:XX:XX:XX:XX",
       "lumexUrl": "https://lumex.example.com",
@@ -31,6 +33,7 @@
     }
   ],
   "terminal": { "devices": ["100.64.0.2"] },
+  "files": { "devices": ["100.64.0.2"] },
   "drop": {
     "secretTtlMs": 600000,
     "maxPendingSecrets": 50

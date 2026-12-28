@@ -14,6 +14,7 @@ const ADDED = {
   '/__fleet/connect.js': { file: new URL('./screen-connect.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
   '/__fleet/phone.css': { file: new URL('./screen-phone.css', import.meta.url), type: 'text/css; charset=utf-8' },
   '/__fleet/keys.js': { file: new URL('./screen-keys.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
+  '/__fleet/trackpad.js': { file: new URL('./screen-trackpad.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
   '/__fleet/phone.js': { file: new URL('./screen-phone.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
 };
 const escapeHtml = (text) => String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);

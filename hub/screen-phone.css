@@ -1,8 +1,8 @@
 /* Added to TailRemote's page when Fleet shows it on a phone. In landscape the controls move off the picture:
-   left click, Esc, Back and Forward to the left bar; right click, scroll and keyboard to the right.
+   left click, Esc, Back and Forward to the left bar; right click, scroll, keyboard, Shortcuts and Trackpad to the right.
    If TailRemote renames its parts, they go back to the middle. */
 
-/* Esc, Back and Forward, from screen-phone.js. In portrait they sit above and beside the mouse. */
+/* Esc, Back, Forward, Shortcuts and Trackpad, from screen-phone.js. In portrait they sit above and beside the mouse. */
 .fleet-key {
   position: absolute;
   z-index: 2;
@@ -28,6 +28,9 @@
 .fleet-esc { margin-left: -158px; }
 .fleet-back { margin-left: -158px; bottom: 84px; }
 .fleet-forward { margin-left: 112px; bottom: 84px; }
+.fleet-shortcuts { margin-left: -158px; bottom: 140px; }
+.fleet-trackpad-key { margin-left: 112px; bottom: 140px; }
+.fleet-key[aria-pressed='true'] { background: rgba(59, 130, 246, 0.42); border-color: rgba(96, 165, 250, 0.72); }
 .fleet-key:active { background: rgba(59, 130, 246, 0.36); border-color: rgba(96, 165, 250, 0.65); }
 /* TailRemote's keyboard has its own row of keys, with Esc. */
 #dockKeyboard[hidden] ~ .fleet-key,
@@ -135,6 +138,101 @@
   }
   body.touch-mode .fleet-forward { left: calc(var(--bar) / 2 + 2px); }
   body.touch-mode .fleet-esc { left: calc(var(--bar) / 2 - 28px); top: 56px; width: 56px; }
+  /* Between the keyboard and the scroll wheel. */
+  body.touch-mode :is(.fleet-shortcuts, .fleet-trackpad-key) { left: auto; right: calc(var(--bar) / 2 + 2px); top: 64px; }
+  body.touch-mode .fleet-trackpad-key { right: calc(var(--bar) / 2 - var(--small) - 2px); }
+}
+
+/* The trackpad, from screen-trackpad.js: over the picture, under the buttons and the connecting screen. */
+.fleet-pad { position: absolute; z-index: 1; inset: 0; animation: fp-in 0.22s ease-out; }
+.fleet-pad[hidden] { display: none; }
+.fp-surface {
+  --x: 50%;
+  --y: 38%;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: radial-gradient(120% 80% at 50% 0%, rgba(58, 62, 82, 0.5), transparent 70%), rgba(13, 13, 17, 0.9);
+  -webkit-backdrop-filter: blur(36px) saturate(150%);
+  backdrop-filter: blur(36px) saturate(150%);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.fp-surface > * { pointer-events: none; } /* every finger is on the surface itself */
+/* Follows the finger. */
+.fp-glow {
+  position: absolute;
+  left: -210px;
+  top: -210px;
+  width: 420px;
+  height: 420px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(120, 160, 255, 0.2), rgba(120, 160, 255, 0.06) 55%, transparent);
+  translate: var(--x) var(--y);
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+.is-touched > .fp-glow { opacity: 1; transition-duration: 0.1s; }
+.is-dragging > .fp-glow { background: radial-gradient(closest-side, rgba(59, 130, 246, 0.42), rgba(59, 130, 246, 0.12) 55%, transparent); }
+.fp-guide {
+  max-width: 270px;
+  padding-bottom: 72px;
+  color: rgba(244, 244, 245, 0.5);
+  font: 400 14px/20px -apple-system, system-ui, sans-serif;
+  text-align: center;
+  text-wrap: balance;
+  transition: opacity 0.3s ease;
+}
+.fp-guide b { display: block; margin-bottom: 6px; color: rgba(244, 244, 245, 0.92); font-size: 20px; line-height: 26px; font-weight: 600; }
+.fp-guide p { margin: 0; }
+.is-touched > .fp-guide { opacity: 0.45; }
+.fp-ripple {
+  position: absolute;
+  left: -36px;
+  top: -36px;
+  box-sizing: border-box;
+  width: 72px;
+  height: 72px;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  animation: fp-ripple 0.45s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+.fp-ripple.is-right { border-color: rgba(96, 165, 250, 0.85); background: rgba(59, 130, 246, 0.22); }
+.fp-ripple.is-wide { left: -90px; top: -90px; width: 180px; height: 180px; }
+.fp-exit {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 17px 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(120, 120, 134, 0.34) 0%, rgba(70, 70, 82, 0.26) 100%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  color: rgba(244, 244, 245, 0.92);
+  font: 600 14px/1 -apple-system, system-ui, sans-serif;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  touch-action: manipulation;
+}
+.fp-exit:active { background: rgba(59, 130, 246, 0.36); border-color: rgba(96, 165, 250, 0.65); }
+/* TailRemote's toolbar would be under the button. */
+body.fleet-trackpad :is(#toolbar, #revealBar) { visibility: hidden; }
+@keyframes fp-in { from { opacity: 0; } }
+@keyframes fp-ripple { from { opacity: 1; scale: 0.35; } to { opacity: 0; scale: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .fleet-pad { animation: none; }
+  .fp-ripple { animation-name: fp-fade; }
+  @keyframes fp-fade { from { opacity: 1; } to { opacity: 0; } }
 }
 
 /* Fleet's keys, from screen-keys.js, in TailRemote's key bar. */
@@ -219,7 +317,7 @@
 .is-tall .fk-strip { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px 5px; }
 #keyBar .is-tall .fk-strip .fk-gap { margin-left: 0; }
 #keyBar .is-tall .fk-strip button { font-size: 11.5px; letter-spacing: -0.2px; }
-.is-tall.has-more .fk-more { grid-auto-flow: row; grid-template-columns: repeat(4, 1fr); gap: 6px 5px; }
+.is-tall.has-more .fk-more { grid-auto-flow: row; grid-template-columns: repeat(5, 1fr); gap: 6px 5px; }
 
 /* The box for longer text. */
 .fleet-keys[data-mode='type'] :is(.fk-typed, .fk-strip) { display: none !important; }
@@ -256,4 +354,7 @@ body.touch-mode #viewer:has(#keyBar:not([hidden])) #transferStack { z-index: 7; 
 @media (orientation: landscape) {
   /* Clear of the camera cutout and the round corners, whichever way it is turned. */
   #keyBar:has(.fleet-keys) { padding-inline: 52px; }
+}
+@media (orientation: landscape) and (max-width: 760px) {
+  .has-more .fk-more { grid-auto-flow: row; grid-template-columns: repeat(7, 1fr); }
 }

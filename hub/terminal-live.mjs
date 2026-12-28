@@ -13,6 +13,10 @@ const MAX_TEXT = 100_000;
 const MAX_PARTS = 200;
 const MAX_UNSENT_BYTES = 4 * 1024 * 1024;
 const SIZE_MAX_AGE_MS = 2000;
+const META_MAX_AGE_MS = 2000;
+const MAX_CWD = 4096;
+const MAX_TITLE = 200;
+const MAX_DISPLAY_CWD = 48;
 const KEY_RE = /^(?:(?:ctrl|alt|shift)\+){0,3}(?:[a-z]|enter|tab|escape|backspace|delete|up|down|left|right|home|end|page_up|page_down|space)$/;
 
 export const BOLD = 1, DIM = 2, ITALIC = 4, UNDERLINE = 8, INVERSE = 16, STRIKE = 32, HIDDEN = 64, CURSOR = 128;
@@ -156,6 +160,69 @@ export function parseScreen(content, rows) {
   return lines.slice(0, end);
 }
 
+/* ---------- Where it is ---------- */
+
+const OSC_META_RE = /\x1b\](0|2|7);([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+const CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/;
+// Characters that reorder the text around them, which could make a title or path read as another one.
+const BIDI_RE = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const HOME_RE = /^(?:\/(?:Users|home)\/(?!Shared(?:\/|$))[^/]+|\/root|[A-Z]:\\Users\\(?!Public(?:\\|$))[^\\]+)(?=[\\/]|$)/;
+
+/** Percent-decodes what is valid and keeps the rest, since some shells don't encode a `%` in a folder's name. */
+function decodePath(text) {
+  try { return decodeURIComponent(text); } catch {}
+  return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => { try { return decodeURIComponent(run); } catch { return run; } });
+}
+
+/** The absolute path in a file:// URL, or a plain absolute path, in the form its own system uses. Null for anything else. */
+function normalizeCwd(value) {
+  if (typeof value !== 'string' || value.length > MAX_CWD * 3) return null;
+  let path = value;
+  const [, scheme, host, rest] = /^(file|kitty-shell-cwd):\/\/([^/]*)(.*)$/is.exec(value) || [];
+  if (scheme) {
+    path = /^[a-z]:$/i.test(host) ? host + rest : rest;
+    if (scheme.toLowerCase() === 'file') path = decodePath(path);
+    // Windows' address of a folder inside WSL: the first part names the distribution.
+    if (/^wsl(?:\.localhost|\$|%24)$/i.test(host)) path = path.replace(/^\/[^/]+/, '') || '/';
+  }
+  // It ends up on the clipboard and may be pasted into a shell, so nothing that could press Enter gets through.
+  if (!path || path.length > MAX_CWD || CONTROL_RE.test(path)) return null;
+  const drive = /^\/?([a-z]):(?=[\\/]|$)(.*)$/is.exec(path);
+  if (drive) return `${drive[1].toUpperCase()}:\\${drive[2].split(/[\\/]+/).filter(Boolean).join('\\')}`;
+  if (path.startsWith('\\\\')) return path;
+  return path.startsWith('/') ? path.replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1') : null;
+}
+
+function cleanTitle(value) {
+  if (typeof value !== 'string') return null;
+  const text = value.replace(BIDI_RE, '').replace(/[\s\x00-\x1f\x7f-\x9f]+/g, ' ').trim();
+  return [...text].slice(0, MAX_TITLE).join('') || null;
+}
+
+/** A path short enough to show: `~` for the home folder, and `…` for folders in the middle of a long one. */
+export function formatDisplayCwd(cwd, { home, max = MAX_DISPLAY_CWD } = {}) {
+  if (typeof cwd !== 'string' || !cwd) return null;
+  const sep = /^(?:[a-z]:)?\\/i.test(cwd) ? '\\' : '/';
+  const base = normalizeCwd(home) || HOME_RE.exec(cwd)?.[0];
+  const inHome = base && base.length > 1 && (cwd === base || cwd.startsWith(base + sep));
+  const path = (inHome ? `~${cwd.slice(base.length)}` : cwd).replace(BIDI_RE, '');
+  if (path.length <= max) return path;
+  const [first, ...parts] = path.split(sep);
+  let tail = parts.pop() ?? '';
+  while (parts.length && first.length + tail.length + parts.at(-1).length + 4 <= max) tail = parts.pop() + sep + tail;
+  return parts.length ? [first, '…', tail].join(sep) : path;
+}
+
+/** The working directory (OSC 7) and window title (OSC 0 or 2) last set in `vt` output. Null for what isn't there. */
+export function parseOscMeta(content, { home } = {}) {
+  let cwd = null;
+  let title = null;
+  for (const [, code, value] of String(content ?? '').matchAll(OSC_META_RE)) {
+    if (code === '7') cwd = normalizeCwd(value); else title = cleanTitle(value);
+  }
+  return { cwd, displayCwd: formatDisplayCwd(cwd, { home }), title };
+}
+
 /** What to do to `prev` to get `next`: drop lines from the top, keep some, then add the rest. */
 export function screenDelta(prev, next, moved = 0) {
   const drop = Math.min(Math.max(0, moved), prev.length);
@@ -207,6 +274,8 @@ export function exceedsMaxLines(content, maxLines = MAX_LINES) {
 
 /* ---------- The live screen ---------- */
 
+const NO_META = JSON.stringify({ cwd: null, displayCwd: null, title: null });
+
 /**
  * `call(machine, sessionId, method, args)` runs a Rex block method, `find(machine)` gives the session's ID or null,
  * and `remove(machine, sessionId)` ends a session.
@@ -216,7 +285,7 @@ export function createLiveTerminals({ call, find, remove }) {
 
   async function read(t) {
     const area = (y) => ({
-      format: 'vt', max_bytes: MAX_READ_BYTES, extra_cursor: true, extra_modes: true,
+      format: 'vt', max_bytes: MAX_READ_BYTES, extra_cursor: true, extra_modes: true, extra_pwd: true,
       area: { from: y === null ? { tag: 'active', x: 0, y: 0 } : { tag: 'screen', x: 0, y } },
     });
     const ask = async (y) => {
@@ -251,6 +320,7 @@ export function createLiveTerminals({ call, find, remove }) {
       return { unchanged: true, start, lines: t.lines };
     }
     const lines = parseScreen(rawContent, rows).map((line) => JSON.stringify(line));
+    t.osc = parseOscMeta(rawContent);
     t.lastRaw = rawContent;
     t.lastStart = start;
     t.lastRows = rows;
@@ -262,6 +332,38 @@ export function createLiveTerminals({ call, find, remove }) {
 
   function send(t, res, text) {
     if (res.writableLength > MAX_UNSENT_BYTES) { t.viewers.delete(res); res.destroy(); } else res.write(text);
+  }
+
+  const encodeMeta = (t) => `event: meta\ndata: ${t.meta}\n\n`;
+
+  /** Tells viewers where the terminal is, when that changed. A title or folder a program reports goes before what Rex sees itself. */
+  function updateMeta(t) {
+    const cwd = t.osc.cwd || t.seen.cwd;
+    const title = t.osc.title || t.seen.title;
+    const meta = JSON.stringify({ cwd, displayCwd: formatDisplayCwd(cwd, { home: t.seen.home }), title });
+    if (meta === (t.meta ?? NO_META)) return;
+    t.meta = meta;
+    for (const res of t.viewers) if (!t.fresh.has(res)) send(t, res, encodeMeta(t));
+  }
+
+  /**
+   * Asks Rex for the title, which its `vt` output leaves out, and for the folder of the program in front, since many
+   * shells never send OSC 7. Runs beside the reading, so it can't hold up the screen, and keeps the last answer on errors.
+   */
+  async function look(t) {
+    if (t.looking || Date.now() - t.seenAt < META_MAX_AGE_MS) return;
+    t.looking = true;
+    const ask = async (method) => { try { return await call(t.machine, t.session, method); } catch { return null; } };
+    const [title, process] = await Promise.all([ask('title'), ask('process')]);
+    t.looking = false;
+    t.seenAt = Date.now();
+    if (title) t.seen.title = cleanTitle(title.title);
+    if (process) {
+      // Another user's program, as under sudo, hides its folder. The shell that started it doesn't.
+      const from = [process.foreground, ...(process.ancestors || []), process.child].find((p) => p?.cwd);
+      Object.assign(t.seen, { cwd: normalizeCwd(from?.cwd), home: process.home });
+    }
+    if (live.get(t.machine.id) === t) updateMeta(t);
   }
 
   function end(t, error) {
@@ -277,6 +379,7 @@ export function createLiveTerminals({ call, find, remove }) {
     t.reading = true;
     t.again = false;
     const startedAt = Date.now();
+    void look(t);
     try {
       const { unchanged, start, lines } = await read(t);
       if (unchanged) {
@@ -290,7 +393,11 @@ export function createLiveTerminals({ call, find, remove }) {
           for (const res of t.viewers) if (!t.fresh.has(res)) send(t, res, encode(delta, t));
         }
       }
-      for (const res of t.fresh) if (t.viewers.has(res)) send(t, res, encode({ drop: 0, keep: 0, lines }, t));
+      updateMeta(t);
+      for (const res of t.fresh) {
+        if (t.viewers.has(res)) send(t, res, encode({ drop: 0, keep: 0, lines }, t));
+        if (t.meta && t.viewers.has(res)) send(t, res, encodeMeta(t));
+      }
       t.fresh.clear();
     } catch (err) {
       t.failures += 1;
@@ -317,7 +424,7 @@ export function createLiveTerminals({ call, find, remove }) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
     let t = live.get(machine.id);
     if (!t) {
-      t = { machine, session, start: 1e9, lines: [], viewers: new Set(), fresh: new Set(), changedAt: Date.now(), typedAt: 0, failures: 0 };
+      t = { machine, session, start: 1e9, lines: [], viewers: new Set(), fresh: new Set(), changedAt: Date.now(), typedAt: 0, failures: 0, osc: {}, seen: { cwd: null, title: null }, seenAt: 0 };
       live.set(machine.id, t);
     }
     t.viewers.add(res);

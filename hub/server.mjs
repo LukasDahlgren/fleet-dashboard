@@ -40,6 +40,8 @@ import { allRemoteLinks } from './remote.mjs';
 import { startScreenProxies } from './screen-proxy.mjs';
 import { createScreenFirewall, createScreenShare } from './screen-firewall.mjs';
 import { createUpdater } from './update.mjs';
+import { createMachineIcons } from './machine-icons.mjs';
+import { createFilesHandler, filesAccess } from './files.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -124,7 +126,17 @@ const updater = createUpdater({
   logPath: path.join(path.dirname(DROP_DIR), 'update.log'),
 });
 const hubHosts = config.machines.filter((m) => m.type === 'local-mac' && m.dnsName).map((m) => m.dnsName.toLowerCase());
+const allowedFiles = (() => {
+  try {
+    return filesAccess(config.files, config.terminal);
+  } catch (err) {
+    console.error(`[files] Turned off: ${err.message}`);
+    return null;
+  }
+})();
+const handleFiles = createFilesHandler({ access: allowedFiles, hosts: hubHosts, machines: config.machines });
 const remoteLinks = allRemoteLinks(config.machines);
+const machineIcons = createMachineIcons();
 // Only the Hub's own Mac is shown through Direct Network.
 const screenMac = config.machines.find((m) => m.type === 'local-mac' && m.remote?.phone);
 const screenFirewall = screenMac && createScreenFirewall({
@@ -591,6 +603,7 @@ async function collectFleet(forceFresh = false) {
     ...results.map(async (m, i) => {
       m.terminal = await terminals.view(config.machines[i], { online: m.online, fresh: forceFresh });
       m.remote = remoteLinks.get(m.id);
+      Object.assign(m, await machineIcons.view(config.machines[i], m));
       if (m.id === screenMac?.id) {
         m.screenWarning = screenFirewall.warning();
         m.screenShare = screenShare.view();
@@ -814,6 +827,8 @@ function compactMachine(m) {
   };
   if (m.terminal !== undefined) out.terminal = m.terminal;
   if (m.remote !== undefined) out.remote = m.remote;
+  if (m.hardware !== undefined) out.hardware = m.hardware;
+  if (m.artworkUrl !== undefined) out.artworkUrl = m.artworkUrl;
   if (m.kind === 'windows') {
     out.mode = m.mode;
     if (m.modeBusy !== undefined) out.modeBusy = m.modeBusy;
@@ -1041,6 +1056,23 @@ function sendJson(res, status, payload, { req = null, etag = false, cacheControl
   headers['Content-Length'] = String(body.length);
   res.writeHead(status, headers);
   res.end(body);
+}
+
+/** A machine's picture. One that's only a guess is asked for again each time, so the right one shows up once it's known. */
+function sendArtwork(req, res, art) {
+  const headers = {
+    'Cache-Control': art.sure === false ? 'private, no-cache' : 'private, max-age=3600, stale-while-revalidate=86400',
+    ETag: art.etag,
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+  };
+  if (etagMatches(req, art.etag)) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  res.writeHead(200, { ...headers, 'Content-Type': art.type, 'Content-Length': String(art.body.length) });
+  res.end(art.body);
 }
 
 function readJsonBody(req, maxBytes = 8192) {
@@ -1447,6 +1479,10 @@ function createServer() {
     if (req.method === 'GET' && urlPath === '/icon.svg') return serveStatic(req, res, 'icon.svg');
     if (req.method === 'GET' && urlPath === '/apple-touch-icon.png') return serveStatic(req, res, 'apple-touch-icon.png');
     if (req.method === 'GET' && urlPath === '/lumex-icon.png') return serveStatic(req, res, 'lumex-icon.png');
+    if (req.method === 'GET' && urlPath === '/terminal-enhancements.js') return serveStatic(req, res, 'terminal-enhancements.js');
+    if (req.method === 'GET' && urlPath === '/terminal-enhancements.css') return serveStatic(req, res, 'terminal-enhancements.css');
+    if (req.method === 'GET' && urlPath === '/files-ui.js') return serveStatic(req, res, 'files-ui.js');
+    if (req.method === 'GET' && urlPath === '/files-ui.css') return serveStatic(req, res, 'files-ui.css');
     const iconMatch = urlPath.match(/^\/icons\/([a-z0-9][a-z0-9_-]{0,47}\.(?:png|svg))$/i);
     if (req.method === 'GET' && iconMatch) {
       const full = path.join(PUBLIC_DIR, 'icons', path.basename(iconMatch[1]));
@@ -1543,6 +1579,25 @@ function createServer() {
       } catch (err) {
         return sendJson(res, 502, { error: err.message });
       }
+    }
+
+    const artworkMatch = urlPath.match(/^\/api\/machines\/([^/]+)\/artwork$/);
+    if (req.method === 'GET' && artworkMatch) {
+      let machine = null;
+      try {
+        machine = findMachine(decodeURIComponent(artworkMatch[1]));
+      } catch {
+        // not a valid id, so no machine has it
+      }
+      if (!machine) return sendJson(res, 404, { error: 'Unknown machine.' });
+      return sendArtwork(req, res, await machineIcons.forMachine(machine));
+    }
+
+    const artworkKindMatch = urlPath.match(/^\/api\/machine-artwork\/([^/]+)$/);
+    if (req.method === 'GET' && artworkKindMatch) {
+      const art = await machineIcons.artwork(artworkKindMatch[1]);
+      if (!art) return sendJson(res, 404, { error: 'Unknown kind of hardware.' });
+      return sendArtwork(req, res, art);
     }
 
     if (req.method === 'GET' && urlPath === '/api/app-icon') {
@@ -1695,6 +1750,8 @@ function createServer() {
         return sendJson(res, 500, { error: `Could not start the update: ${err.message}` });
       }
     }
+
+    if (await handleFiles(req, res)) return;
 
     if (req.method === 'GET' && urlPath === '/api/terminal') {
       return sendJson(res, 200, { allowed: !terminalRefusal(req, allowedTerminals, { hosts: hubHosts }) });

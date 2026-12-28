@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Fleet</title>
-<meta name="theme-color" content="#090909">
+<meta name="theme-color" content="#0e0e0e">
 <meta name="color-scheme" content="dark">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Fleet">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -588,6 +588,7 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
 .hero h1, .head h1 { font-size: 24px; font-weight: 650; letter-spacing: -0.018em; line-height: 1.2; text-wrap: balance; }
 .hero-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .head-actions, .drop-head-right { display: flex; align-items: center; gap: 8px; flex: none; }
+.action-capsule { display: contents; }
 .back-btn { display: none; }
 .mobile-refresh-btn {
   display: none;
@@ -605,34 +606,51 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
 .facts > li { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .fact-link { color: inherit; text-decoration: none; transition: color 0.14s ease; }
 
-.machines { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(232px, 1fr)); gap: 12px; margin-top: 22px; }
+.machines { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 22px; }
 .machines.is-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .machines:has(.is-pop-open) { z-index: 25; }
+/* Frosted by its fill alone: a backdrop-filter here would stop the menus inside from seeing the page. */
 .machine {
+  --tile-radius: 22px;
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 14px 15px 13px;
-  background: var(--card);
+  padding: 12px 12px 12px 16px;
+  background: radial-gradient(90% 70% at 50% 0, rgba(255, 255, 255, 0.075), transparent 72%), var(--card);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--glass-edge);
+  border-radius: var(--tile-radius);
+  box-shadow: var(--glass-edge), 0 10px 28px rgba(0, 0, 0, 0.16);
   contain: layout style;
-  transition: background 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
 }
 .machine.is-pop-open { z-index: 30; }
-.machine-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.machine-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.machine h2 { min-width: 0; font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.machine-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.machine-top .dot { width: 8px; height: 8px; }
+.dot.is-busy { background: var(--yellow); animation: dot-pulse 1.4s ease-in-out infinite; }
+@keyframes dot-pulse { 50% { opacity: 0.35; } }
+.machine-art { display: grid; place-content: center; height: 140px; margin: 2px 4px 10px 0; pointer-events: none; }
+.machine-art img { width: 156px; height: 156px; object-fit: contain; filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.38)); transition: transform 0.32s var(--ease), opacity 0.24s ease, filter 0.24s ease; }
+.machine-art .icon { width: 64px; height: 64px; color: var(--text-2); stroke-width: 1; }
+.machine.is-offline .machine-art :is(img, .icon) { opacity: 0.42; filter: grayscale(0.75); }
+.machine-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; }
+.machine-text { flex: 1; min-width: 0; }
+.machine h2 { font-size: 15px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .machine h2 a { color: inherit; text-decoration: none; }
-.machine h2 a::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-md); }
-.machine:has(h2 a:active) { background: var(--surface-hover); }
-body.keyboard-nav .machine:has(h2 a:focus-visible) { background: var(--surface-hover); border-color: var(--border-strong); }
-.machine-top-right { display: flex; align-items: center; gap: 4px; flex: none; }
-.machine-top-right .power-btn, .machine-top-right .timer-btn { min-width: 28px; height: 28px; padding: 0 6px; }
-.machine-top-right .power-btn.is-busy { padding: 0 8px; }
-.machine-top-right .timer-btn.is-on { padding: 0 8px; }
-.machine-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 7px; border-radius: var(--radius-sm); background: var(--fill-active); color: var(--text); font-size: 11px; font-weight: 600; }
+.machine h2 a::after { content: ""; position: absolute; inset: 0; border-radius: var(--tile-radius); }
+.machine:has(h2 a:active) { background-color: var(--surface-hover); }
+body.keyboard-nav .machine:has(h2 a:focus-visible) { background-color: var(--surface-hover); border-color: var(--border-strong); }
+.machine-sub { margin-top: 1px; color: var(--text-2); font-size: 12px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.machine-sub.is-warn { color: var(--yellow); }
+.machine-sub.is-bad { color: var(--red); }
+.machine-top-right, .machine-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.machine-actions { position: relative; z-index: 2; gap: 2px; }
+.machine-files { display: inline-flex; align-items: center; }
+.machine-files:has(> :only-child:empty) { display: none; }
+.machine :is(.power-btn, .timer-btn) { min-width: 28px; height: 28px; padding: 0 6px; }
+.machine .timer-btn.is-on { padding: 0 8px; }
+/* The line under the name already says what it's busy with. */
+.machine .power-btn.is-busy > span:not(.spin) { display: none; }
+.machine-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--radius-soft); background: var(--fill-active); color: var(--text); font-size: 11px; font-weight: 600; }
 .mode-btn {
   position: relative;
   z-index: 2;
@@ -654,9 +672,6 @@ body.keyboard-nav .machine:has(h2 a:focus-visible) { background: var(--surface-h
 .mode-btn.is-open { background: var(--surface-active); }
 .mode-btn:disabled { opacity: 0.65; }
 body.keyboard-nav .mode-btn:focus-visible { background: var(--surface-active); }
-.machine-empty { padding: 4px 0 2px; color: var(--muted); font-size: 12.5px; }
-.machine .vital { padding: 5px 0 7px; }
-.machine-state { display: none; flex: none; color: var(--muted); font-size: 13px; }
 
 /* Segmented energy mode switcher (Overview PC card) */
 .seg {
@@ -827,18 +842,35 @@ body.keyboard-nav .section-toggle:focus-visible { color: var(--text); }
 .acc-form-foot .btn-danger { margin-left: auto; }
 
 .vital { padding: 7px 0 9px; }
-.vital-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.vital-line > :first-child { color: var(--text-2); }
-.vital-line > :last-child { text-align: right; }
+.vital-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.vital-line > :first-child { color: var(--text-2); flex: none; }
+.vital-line > :last-child { text-align: right; white-space: nowrap; }
 .meter { height: 2px; margin-top: 7px; border-radius: 1px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: 1px; background: rgba(255, 255, 255, 0.6); transition: width 0.4s var(--ease); }
 .meter.is-warn i { background: var(--yellow); }
 .meter.is-bad i { background: var(--red); }
 
+/* The machine page's live stats */
+.sys-vitals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 26px; padding: 9px 16px 8px; }
+.sys-vitals .meter { height: 3px; margin-top: 9px; border-radius: 2px; }
+.sys-vitals .meter i { border-radius: 2px; }
+.sys-vitals .vital:has(.is-warn) .mono, .sys-more .is-warn { color: var(--yellow); }
+.sys-vitals .vital:has(.is-bad) .mono, .sys-more .is-bad { color: var(--red); }
+.sys-more { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 9px 16px 10px; border-top: 1px solid var(--divider); font-size: 12px; }
+.sys-more > div { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.sys-more dt { color: var(--muted); }
+.sys-more dd { margin: 0; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
 /* ---------- Machine page ---------- */
 .head { position: relative; display: flex; flex-direction: column; gap: 10px; }
 .head:has(.pop-wrap.is-open) { z-index: 25; }
 .head-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.head-copy { display: flex; align-items: baseline; gap: 11px; min-width: 0; }
+.head-copy h1 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.head-art { flex: none; display: grid; place-items: center; width: 52px; height: 52px; margin: -8px 0; }
+.head-art img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.35)); transition: opacity 0.24s ease, filter 0.24s ease; }
+.head-art .icon { width: 30px; height: 30px; color: var(--text-2); }
+.head-art.is-offline :is(img, .icon) { opacity: 0.45; filter: grayscale(0.75); }
 .group-head { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin: 0 0 8px 2px; }
 .group-head h2 { font-size: 13px; font-weight: 600; color: var(--text-2); }
 .group-head .btn { min-height: 26px; margin-block: -2px; padding: 0 9px; }
@@ -1478,6 +1510,8 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .nav-alert:hover { background: rgba(251, 191, 36, 0.15); }
   .nav-alert.is-bad:hover { background: rgba(248, 113, 113, 0.17); }
   .svc-row:has(.svc-name-link:hover) { background: var(--surface-hover); }
+  .machine:not(.is-pop-open):hover { background-color: rgba(255, 255, 255, 0.025); border-color: var(--border-strong); }
+  .machine:not(.is-pop-open):hover .machine-art img { transform: translateY(-4px) scale(1.02); }
   .fact-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
   .btn:hover { background: var(--surface-active); border-color: var(--border-strong); }
   .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
@@ -1532,6 +1566,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .bench.has-screen > .term-tile { min-height: 164px; }
   .screen-tile { min-height: 210px; }
   .strip-line { flex-direction: column; }
+  .sys-vitals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .strip-service .row { border-radius: 0 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px); }
   .strip-line:not(:last-child) .strip-service .row { border-radius: 0; }
   .app-chips { flex: none; }
@@ -1540,7 +1575,17 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
 
 /* ---------- Phone: Lumex Web Sharing's flush bottom tab bar ---------- */
 @media (max-width: 640px) {
-  :root { --row: 48px; --control: 40px; --gutter: 16px; --tab-bar-height: 50px; }
+  :root {
+    --row: 50px;
+    --control: 44px;
+    --gutter: 16px;
+    --tab-bar-height: 50px;
+    --phone-btn-bg: rgba(255, 255, 255, 0.085);
+    --phone-btn-active: rgba(255, 255, 255, 0.16);
+    --phone-btn-border: rgba(255, 255, 255, 0.1);
+    --phone-green-bg: rgba(52, 211, 153, 0.14);
+    --phone-green-border: rgba(52, 211, 153, 0.28);
+  }
   /* The page itself scrolls here, so let it bounce at the ends and pull to refresh. The bounce shows html's background. */
   html { height: auto; overflow: visible; overscroll-behavior: auto; background: var(--surface); }
   body {
@@ -1571,11 +1616,8 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .page {
     padding: calc(18px + env(safe-area-inset-top, 0px)) max(var(--gutter), env(safe-area-inset-right, 0px)) calc(var(--tab-bar-height) + env(safe-area-inset-bottom, 0px) + 22px) max(var(--gutter), env(safe-area-inset-left, 0px));
   }
-  /* iOS 26.1+ blurs the top of home-screen apps down to about 90px, past the safe area, and CSS can't turn it off.
-     Start the page below it. */
-  @media (display-mode: standalone) {
-    .page { padding-top: calc(42px + env(safe-area-inset-top, 0px)); }
-  }
+  .lightbox { background: #090909; }
+  .lightbox-head { background: #090909; }
   .nav {
     position: fixed;
     top: auto;
@@ -1599,31 +1641,230 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .nav-item[aria-current="page"] { color: var(--text); }
   .nav-item .icon { width: 22px; height: 22px; }
   .nav-label { flex: none; max-width: 100%; }
+  .btn {
+    padding: 0 16px;
+    gap: 8px;
+    font-size: 14.5px;
+    font-weight: 590;
+    background: var(--phone-btn-bg);
+    border-color: var(--phone-btn-border);
+    box-shadow: none;
+    transition: transform 0.14s var(--ease), background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .btn .icon { width: 17px; height: 17px; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+  .btn-danger { background: transparent; border-color: color-mix(in srgb, var(--red) 42%, transparent); color: var(--red); }
+  .icon-btn { transition: transform 0.14s var(--ease), background 0.12s ease, color 0.12s ease; }
+  .icon-btn .icon { width: 19px; height: 19px; }
+  .icon-btn .icon-sm { width: 17px; height: 17px; }
+  :is(.btn, .icon-btn, .power-btn, .timer-btn, .mode-btn, .back-btn, .mobile-refresh-btn, .pill, .term-tool, .toast-action, .lightbox-close):not(:disabled):active { transform: scale(0.94); }
+
   .machines, .machines.is-even { grid-template-columns: minmax(0, 1fr); margin-top: 18px; gap: 12px; }
-  .machine { padding: 15px 16px 14px; }
+  .machine { padding: 12px 12px 14px 16px; }
+  .machine-art { height: 168px; margin-bottom: 12px; }
+  .machine-art img { width: 184px; height: 184px; }
   .machine h2 { font-size: 16px; }
-  /* Overview keeps just the top bar; the Machines tab has the full cards. */
-  .machines.is-compact { gap: 8px; }
-  .is-compact .machine { justify-content: center; min-height: 54px; padding: 8px 10px 8px 16px; }
-  .is-compact .machine-top { margin-bottom: 0; }
-  .is-compact .vital, .is-compact .machine-empty { display: none; }
-  .is-compact .machine-state { display: inline; }
-  .machine-top-right { gap: 6px; }
-  .machine-top-right .power-btn, .machine-top-right .timer-btn { min-width: 36px; height: 36px; padding: 0 8px; }
-  .mode-btn { height: 28px; padding: 0 8px 0 10px; font-size: 12px; }
-  .power-btn, .timer-btn { min-width: 36px; height: 36px; }
-  .mobile-refresh-btn { display: grid; width: 36px; height: 36px; }
-  .back-btn { display: grid; place-items: center; position: relative; width: 38px; height: 38px; border-radius: 50%; background: var(--fill-active); color: var(--text); }
-  .back-btn::after { content: ""; position: absolute; inset: -5px; }
-  .back-btn:active { background: var(--surface-active); }
+  .machine-sub { font-size: 13px; }
+  .machine-top-right { gap: 8px; }
+  .power-btn, .timer-btn {
+    min-width: 44px;
+    height: 44px;
+    padding: 0 10px;
+    background: var(--phone-btn-bg);
+    border: 1px solid var(--phone-btn-border);
+    color: var(--text);
+    transition: transform 0.14s var(--ease), background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .power-btn .icon { width: 20px; height: 20px; }
+  .power-btn.is-on {
+    background: var(--phone-green-bg);
+    border-color: var(--phone-green-border);
+    color: var(--green);
+  }
+  .power-btn.is-open { background: var(--phone-btn-active); }
+  .power-btn.is-on.is-open { background: rgba(52, 211, 153, 0.24); border-color: rgba(52, 211, 153, 0.42); color: var(--green); }
+  .power-btn.is-busy { padding: 0 14px; font-size: 13.5px; }
+  .timer-btn { padding: 0 11px; font-size: 13px; }
+  .timer-btn .icon { width: 17px; height: 17px; }
+  .timer-btn.is-on {
+    background: rgba(251, 191, 36, 0.15);
+    border-color: rgba(251, 191, 36, 0.3);
+    color: var(--yellow);
+    padding: 0 12px;
+  }
+  .machine :is(.power-btn, .timer-btn) { min-width: 44px; height: 44px; padding: 0 10px; }
+  .machine .timer-btn.is-on { padding: 0 12px; }
+  .machine-actions {
+    height: 44px;
+    padding: 0 2px;
+    gap: 0;
+    border-radius: 999px;
+    background: var(--phone-btn-bg);
+    border: 1px solid var(--phone-btn-border);
+  }
+  .machine-actions:not(:has(button, a)) { display: none; }
+  .machine-actions .machine-files,
+  .machine-actions .machine-files > [data-orbit-files-slot] { display: contents; }
+  .machine-actions :is(.power-btn, a.power-btn) {
+    position: relative;
+    min-width: 42px;
+    height: 38px;
+    padding: 0 10px;
+    background: none;
+    border: 0;
+    color: var(--text);
+  }
+  .machine-actions :is(.power-btn, a.power-btn) .icon { width: 19px; height: 19px; }
+  .machine-actions :is(.power-btn, a.power-btn):active { background: var(--phone-btn-active); }
+  .machine-actions > :is(a, button) + :is(a, button)::before,
+  .machine-actions:has(> :is(a, button)) .machine-files .power-btn::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1px;
+    height: 18px;
+    background: var(--divider);
+    pointer-events: none;
+  }
+  /* Overview has the same tiles lying down, so the services below stay in reach. So does the Machines tab from four machines up. */
+  .machines.is-compact { gap: 10px; }
+  .is-compact .machine { --tile-radius: 20px; display: grid; grid-template: "art text top" auto "art text acts" auto / 56px minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; min-height: 100px; padding: 10px 10px 10px 12px; }
+  .is-compact :is(.machine-top, .machine-foot) { display: contents; }
+  .is-compact .machine-top > .dot { grid-area: art; place-self: end; z-index: 1; margin: 0 2px 4px 0; box-shadow: 0 0 0 3px #161616; }
+  .is-compact .machine-top > .dot.is-off { background: #161616; box-shadow: inset 0 0 0 1.5px var(--muted), 0 0 0 3px #161616; }
+  .is-compact .machine-top-right { grid-area: top; justify-content: flex-end; gap: 6px; }
+  .is-compact .machine-top-right :is(.power-btn, .timer-btn) { min-width: 40px; height: 40px; padding: 0 8px; }
+  .is-compact .machine-top-right .power-btn .icon { width: 19px; height: 19px; }
+  /* A running timer takes the room the name needs, so it shows just the time left. */
+  .is-compact .timer-btn.is-on .icon { display: none; }
+  .is-compact .machine-art { grid-area: art; height: 60px; margin: 0; }
+  .is-compact .machine-art img { width: 58px; height: 58px; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.35)); }
+  .is-compact .machine-art .icon { width: 34px; height: 34px; }
+  .is-compact .machine-text { grid-area: text; }
+  .is-compact .machine-actions { grid-area: acts; justify-content: flex-end; height: 40px; }
+  .is-compact .machine-actions :is(.power-btn, a.power-btn) { min-width: 38px; height: 34px; padding: 0 8px; }
+  .is-compact .machine-actions :is(.power-btn, a.power-btn) .icon { width: 18px; height: 18px; }
+  .is-compact .is-offline .machine-top-right { grid-row: 1 / -1; }
+  .mode-btn {
+    height: 36px;
+    padding: 0 11px 0 13px;
+    gap: 4px;
+    font-size: 13px;
+    background: var(--phone-btn-bg);
+    border: 1px solid var(--phone-btn-border);
+    transition: transform 0.14s var(--ease), background 0.12s ease;
+  }
+  .mode-btn .icon { width: 13px; height: 13px; }
+  .is-compact .mode-btn { height: 34px; padding: 0 9px 0 11px; font-size: 12.5px; }
+  .mobile-refresh-btn {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    background: var(--phone-btn-bg);
+    border: 1px solid var(--phone-btn-border);
+    color: var(--text);
+    transition: transform 0.14s var(--ease), background 0.12s ease, color 0.12s ease;
+  }
+  .mobile-refresh-btn .icon { width: 19px; height: 19px; }
+  .mobile-refresh-btn:active { background: var(--phone-btn-active); color: var(--text); }
+  .action-capsule {
+    display: inline-flex;
+    align-items: center;
+    height: 44px;
+    padding: 0 2px;
+    border-radius: 999px;
+    background: var(--phone-btn-bg);
+    border: 1px solid var(--phone-btn-border);
+  }
+  .action-capsule:empty { display: none; }
+  .action-capsule:has(> :only-child) { width: 44px; padding: 0; justify-content: center; }
+  .action-capsule > :is(.power-btn, .mobile-refresh-btn, button, a) {
+    position: relative;
+    width: auto;
+    min-width: 42px;
+    height: 38px;
+    padding: 0 10px;
+    background: none;
+    border: 0;
+    color: var(--text);
+  }
+  .action-capsule:has(> :only-child) > :is(.power-btn, .mobile-refresh-btn, button, a) {
+    min-width: 42px;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+  }
+  .action-capsule > * + *::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1px;
+    height: 18px;
+    background: var(--divider);
+    pointer-events: none;
+  }
+  .action-capsule > :is(.power-btn, .mobile-refresh-btn, button, a):active { background: var(--phone-btn-active); }
+  .action-capsule > :is(.power-btn, .mobile-refresh-btn, button, a) .icon { width: 19px; height: 19px; }
+  .back-btn {
+    display: grid;
+    place-items: center;
+    position: relative;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--phone-btn-bg);
+    border: 1px solid var(--phone-btn-border);
+    color: var(--text);
+    transition: transform 0.14s var(--ease), background 0.12s ease;
+  }
+  .back-btn::after { content: ""; position: absolute; inset: -4px; }
+  .back-btn:active { background: var(--phone-btn-active); }
   .back-btn .icon { width: 22px; height: 22px; margin-right: 2px; }
   .hero .back-btn { margin-bottom: 12px; }
-  .seg-btn { min-height: 36px; font-size: 13px; }
+  .seg-btn { min-height: 42px; font-size: 14px; }
   .svc-icon { width: 34px; height: 34px; }
   .svc-head .head-bar { flex-wrap: wrap; }
   .svc-head .head-title { flex: 1 1 100%; }
   .svc-head .head-actions { flex: 1; flex-wrap: wrap; }
-  .head-actions .seg-btn { min-height: 34px; padding: 0 14px; }
+  .head-actions .seg-btn { min-height: 40px; padding: 0 15px; font-size: 14px; }
+  .head.is-bench .head-bar { gap: 8px; }
+  .head.is-bench .head-title { gap: 10px; }
+  .head.is-bench .head-copy { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .head.is-bench h1 { font-size: 20px; line-height: 1.18; }
+  .head.is-bench .bench-status { font-size: 12.5px; }
+  .head.is-bench .head-art { width: 42px; height: 42px; margin: 0; }
+  .head.is-bench .head-actions { gap: 8px; }
+  .term-bar { gap: 6px; padding: 6px 8px 6px 10px; min-height: 48px; }
+  .term-tool {
+    min-width: 36px;
+    height: 36px;
+    margin: 0;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: var(--phone-btn-bg);
+    border: 1px solid var(--phone-btn-border);
+    color: var(--text);
+    font-size: 12px;
+    transition: transform 0.14s var(--ease), background 0.12s ease;
+  }
+  .term-tool .icon { width: 16px; height: 16px; }
+  .term-tool:active { background: var(--phone-btn-active); }
+  .term-full .term-bar { padding: 8px 10px; }
+  .term-full .term-tool { min-width: 42px; height: 42px; padding: 0 12px; font-size: 12.5px; }
+  .term-full .term-tool .icon { width: 18px; height: 18px; }
+  .term-foot { padding: 10px 10px 10px 14px; }
+  .term-foot .btn { min-height: 40px; padding: 0 15px; font-size: 13.5px; }
+  .term-keys { gap: 6px; padding: 7px 8px; }
+  .term-keys button { min-width: 40px; height: 42px; border-radius: 11px; font-size: 14px; }
+  .sys-vitals { gap: 0 16px; padding: 9px 14px 8px; }
+  .sys-vitals .vital-line { font-size: 13px; gap: 6px; }
+  .sys-vitals .mono { font-size: 12px; }
+  .sys-more { padding: 9px 14px 10px; gap: 4px 14px; }
   /* With only the refresh button, there's room for it next to the title. */
   .svc-head .head-bar:has(.head-actions > :only-child) { flex-wrap: nowrap; }
   .svc-head .head-bar:has(.head-actions > :only-child) .head-title { flex: 1 1 auto; }
@@ -1635,9 +1876,9 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .svc-facts > div:nth-child(n + 3) { border-top: 1px solid var(--divider); }
   .svc-facts > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .svc-alert { flex-direction: column; align-items: flex-start; }
-  .svc-actions .btn { min-height: 34px; padding: 0 13px; font-size: 13px; }
+  .svc-actions .btn { min-height: 38px; padding: 0 15px; font-size: 13.5px; }
   .row-sub, .svc-status, .group-note, .proc-state { font-size: 13px; }
-  .group-head .btn { min-height: 34px; margin-block: -6px; }
+  .group-head .btn { min-height: 38px; margin-block: -6px; padding: 0 13px; font-size: 13.5px; }
   .field { height: 44px; font-size: 16px; }
   .acc-form textarea.acc-json { font-size: 16px; }
   .acc-more { min-height: 44px; }
@@ -1645,42 +1886,56 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .app-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .app-chips > .icon-btn, .app-chips > .btn { justify-self: start; }
   .app-chip-btn { min-height: 48px; font-size: 15px; }
-  .term-sessions a { min-height: 40px; }
+  .term-sessions a { min-height: 44px; }
   .drop-to { height: 40px; font-size: 14px; }
-  .drop-staged-rm { width: 34px; height: 34px; }
-  .drop-bar-actions .btn { min-height: 36px; }
+  .drop-staged-rm { width: 40px; height: 40px; }
+  .drop-bar-actions .btn { min-height: 40px; padding: 0 14px; font-size: 13.5px; }
   .drop-row { min-height: 52px; }
   .drop-preview { margin: 4px 0 14px 0; max-width: 100%; }
   .drop-preview img { max-height: 240px; }
   .drop-menu { width: 220px; }
   .drop-menu button { min-height: 44px; font-size: 15px; }
-  .pop-menu { min-width: 192px; }
-  .pop-menu-item { min-height: 40px; font-size: 14px; }
+  .pop-menu { min-width: 204px; }
+  .pop-menu-item { min-height: 44px; padding: 0 12px; font-size: 15px; }
+  .pop-menu-item .icon { width: 17px; height: 17px; }
   .pop-panel { width: min(296px, calc(100vw - 32px)); }
   .confirm-inline-label { display: none; }
-  .pill { height: 32px; padding: 0 12px; font-size: 13px; }
+  .pill { height: 36px; padding: 0 14px; font-size: 13.5px; }
   .drop-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
   .drop-bar > .btn, .drop-bar-actions { margin-left: auto; }
-  .drop-acts > .btn { min-height: 36px; padding: 0 12px; font-size: 13px; }
-  .drop-secret-toggle { height: 34px; padding: 0 10px; font-size: 13px; }
-  .drop-secret-card-acts .btn { min-height: 34px; padding: 0 12px; font-size: 13px; }
+  .drop-acts > .btn { min-height: 40px; padding: 0 14px; font-size: 13.5px; }
+  .drop-secret-toggle { height: 40px; padding: 0 12px; font-size: 13.5px; }
+  .drop-secret-card-acts .btn { min-height: 40px; padding: 0 14px; font-size: 13.5px; }
   .drop-secret-note { flex-basis: 100%; margin-left: 0; }
   .lightbox-stage { padding: 10px; }
   .lightbox-stage.is-zoomed .lightbox-img { width: 220%; }
-  .lightbox-close { width: 40px; height: 40px; }
-  .lightbox-foot .btn { flex: 1 1 auto; min-height: 40px; font-size: 14px; }
-  .card-foot .btn { flex: 1; font-size: 14px; }
-  .card-foot-confirm .btn { flex: none; padding: 0 12px; font-size: 13.5px; }
-  .switch { width: 44px; height: 26px; border-radius: 13px; }
-  .switch::after { width: 20px; height: 20px; }
+  .lightbox-close { width: 44px; height: 44px; background: var(--phone-btn-bg); border: 1px solid var(--phone-btn-border); color: var(--text); }
+  .lightbox-foot .btn { flex: 1 1 auto; min-height: 44px; font-size: 14.5px; }
+  .card-foot .btn { flex: 1; font-size: 14.5px; }
+  .card-foot-confirm .btn { flex: none; padding: 0 14px; font-size: 14px; }
+  .switch { width: 46px; height: 28px; border-radius: 14px; }
+  .switch::after { width: 22px; height: 22px; }
   [aria-checked="true"] > .switch::after { transform: translateX(18px); }
   .toast { left: 14px; right: 14px; bottom: calc(var(--tab-bar-height) + max(4px, calc(env(safe-area-inset-bottom, 0px) - 12px)) + 10px); max-width: none; transform: translateY(12px); }
-  .toast-action { height: 36px; padding: 0 14px; }
+  .toast-action { height: 38px; padding: 0 15px; font-size: 13px; }
 }
 
-/* iOS home-screen app: dvh can come back short after a reload, vh is always the full screen. */
+.ios-top-bar { display: none; }
+/* iOS home-screen app: dvh can come back short after a reload, vh is always the full screen.
+   A solid fixed strip across the top safe area also keeps WebKit from painting its top scroll-edge blur. */
 @media (max-width: 640px) and (display-mode: standalone) {
   body, .pane { min-height: 100vh; }
+  .ios-top-bar {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: env(safe-area-inset-top, 0px);
+    background: var(--surface);
+    z-index: 45;
+    pointer-events: none;
+  }
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -1707,14 +1962,16 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   left: 12px;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 999px;
-  background: rgba(18, 18, 22, 0.6);
+  background: rgba(18, 18, 22, 0.72);
   color: rgba(244, 244, 245, 0.92);
+  transition: transform 0.14s var(--ease);
 }
+.screen-close:active { transform: scale(0.94); }
 @media (orientation: landscape) and (max-height: 520px) {
   /* Ends above the home bar, which would cover the PC's taskbar. */
   .screen-view { --frame: calc(100vh - env(safe-area-inset-bottom, 0px)); }
@@ -1724,8 +1981,12 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .screen-close { top: 10px; left: calc(max(64px, (100vw - var(--frame) * 1.7778) / 2) / 2 - 20px); }
 }
 </style>
+<link rel="stylesheet" href="/terminal-enhancements.css">
+<script type="module" src="/terminal-enhancements.js"></script>
+<script type="module" src="/files-ui.js"></script>
 </head>
 <body>
+<div class="ios-top-bar" aria-hidden="true"></div>
 <div class="glow" aria-hidden="true"></div>
 <nav class="nav" id="nav" aria-label="Main"></nav>
 <main class="pane" id="pane" tabindex="-1"><div class="page" id="page"></div></main>
@@ -1787,6 +2048,7 @@ const PATHS = {
   home: html`<path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/>`,
   inbox: html`<path d="M4 13.5 6.4 6a1.5 1.5 0 0 1 1.4-1h8.4a1.5 1.5 0 0 1 1.4 1L20 13.5V18a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18z"/><path d="M4 13.5h4.5l1.5 2h4l1.5-2H20"/>`,
   file: html`<path d="M7 3.5h6.5L18 8v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M13.5 3.5V8H18"/>`,
+  folder: html`<path d="M3.5 7.5a2 2 0 0 1 2-2h4.2l2 2h6.8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>`,
   upload: html`<path d="M12 15.5V5.5"/><path d="m8 9.5 4-4 4 4"/><path d="M5 17.5v1.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1.5"/>`,
   mac: html`<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M2.5 18.5h19"/>`,
   windows: html`<rect x="6.5" y="3" width="11" height="18" rx="1.5"/><path d="M10 7h4M10 10h4"/><circle cx="12" cy="16.5" r="1"/>`,
@@ -1831,6 +2093,7 @@ const PATHS = {
   globe: html`<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.5 3.8 5.4 3.8 8.5s-1.2 6-3.8 8.5c-2.6-2.5-3.8-5.4-3.8-8.5s1.2-6 3.8-8.5z"/>`,
   terminal: html`<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m7.5 10 3 2.5-3 2.5M12.5 15h4"/>`,
   database: html`<ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v11c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-11"/><path d="M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/>`,
+  screen: html`<rect x="3.5" y="5" width="17" height="11.5" rx="2"/><path d="M12 16.500V20M8.500 20h7"/>`,
   cpu: html`<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M9.5 4v3M14.5 4v3M9.5 17v3M14.5 17v3M4 9.5h3M4 14.5h3M17 9.5h3M17 14.5h3"/>`,
   edit: html`<path d="M4.5 19.5h4L19 9l-4-4L4.500 15.500z"/><path d="m12.500 7.500 4 4"/>`,
   card: html`<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M3.500 10h17M7 14.500h3"/>`,
@@ -2137,6 +2400,7 @@ const state = {
   hydratedFromCache: false,
   fleetEtag: null,
   error: null,
+  noArtwork: new Set(), // machines whose picture didn't load
   noAppIcon: new Set(), // app names the Hub has no icon for
   busy: {},          // "<machine>:<action>"
   confirm: null,     // "<machine>:<action>"
@@ -2197,6 +2461,7 @@ const state = {
   dropDeviceBusy: false,
   pushStatus: 'unknown', // 'unknown' | 'unsupported' | 'needs-https' | 'needs-homescreen' | 'denied' | 'off' | 'on'
   pushBusy: false,
+  filesAllowed: false,
   reloading: false,
 };
 
@@ -2327,6 +2592,9 @@ function notices(m) {
   return out;
 }
 
+/** A notice without the machine's name in front, for places that already show it. */
+const noticeText = (m, n) => n.text.slice(machineLabel(m).length + 2).replace(/^./, (c) => c.toUpperCase());
+
 /* ==================== Shared pieces ==================== */
 const meter = (pct, tone = '') => html`<div class="meter ${tone}"><i style="width:${clamp(Number(pct) || 0, 0, 100).toFixed(1)}%"></i></div>`;
 const vital = (label, value, pct, tone) => html`<div class="vital"><div class="vital-line"><span>${label}</span><span class="mono">${value}</span></div>${isNum(pct) && meter(pct, tone)}</div>`;
@@ -2375,11 +2643,11 @@ function terminalTile(m) {
   const starting = isBusy(m.id, 'terminal-open') || queued;
   return html`<section class="term-tile" data-key="terminal" aria-label="Terminal">
     <div class="term-bar" data-key="bar"><span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Terminal</span>
-      ${live && html`${own && html`<a class="term-tool" data-key="rex" href="${own.url}" title="Open in Rex">Rex</a>`}<button type="button" class="term-tool" data-key="full" data-act="terminal-full" data-id="${m.id}" aria-label="Expand terminal" title="Expand">${icon('expand', 'icon-sm')}</button>`}</div>
+      ${live && html`<span class="term-enh-slot" data-live data-key="enh"></span>${own && html`<a class="term-tool" data-key="rex" href="${own.url}" title="Open in Rex">Rex</a>`}<button type="button" class="term-tool" data-key="full" data-act="terminal-full" data-id="${m.id}" aria-label="Expand terminal" title="Expand">${icon('expand', 'icon-sm')}</button>`}</div>
     ${live ? html`<div class="term-live" data-live data-key="live-${m.id}" data-term="${m.id}"></div>`
       : here ? html`<button type="button" class="term-prompt is-button" data-key="start" data-act="terminal-start" data-id="${m.id}" aria-label="Start the terminal on ${m.name}" ${new Safe(starting ? 'disabled' : '')}><b>${m.id}</b> <em>~</em> <i></i></button>`
       : html`<div class="term-prompt" data-key="prompt" aria-hidden="true"><b>${m.id}</b> <em>~</em> <i></i></div>`}
-    ${others.length > 0 && html`<ul class="term-sessions" data-key="sessions">${others.map((s) => html`<li data-key="${s.url}"><a href="${s.url}" aria-label="Open ${s.label} in Rex"><span class="dot"></span><span>${s.label}</span></a></li>`)}</ul>`}
+    ${!live && others.length > 0 && html`<ul class="term-sessions" data-key="sessions">${others.map((s) => html`<li data-key="${s.url}"><a href="${s.url}" aria-label="Open ${s.label} in Rex"><span class="dot"></span><span>${s.label}</span></a></li>`)}</ul>`}
     ${!live && html`<div class="term-foot" data-key="foot"><span>${here ? 'Not started' : status}</span>${here ? button('terminal-start', m.id, 'Start terminal', { busy: starting, busyLabel: 'Starting…' }) : control}</div>`}
   </section>`;
 }
@@ -2487,7 +2755,9 @@ function connectTerm(t) {
     while (out.childNodes.length > keep) out.lastChild.remove();
     out.insertAdjacentHTML('beforeend', lines.map((line) => html`<div>${line.map(termRun)}</div>`.s).join(''));
     if (atEnd) out.scrollTop = out.scrollHeight;
+    t.enh?.refreshSearch();
   });
+  t.es.addEventListener('meta', (e) => { t.meta = JSON.parse(e.data); t.enh?.updateMeta(t.meta); });
   t.es.addEventListener('open', () => { t.refused = false; });
   t.es.addEventListener('ended', () => {
     closeTerm();
@@ -2548,6 +2818,17 @@ const fitTermSoon = (() => {
   return () => { clearTimeout(timer); timer = setTimeout(() => { if (term && (term.full || term.el.contains(document.activeElement))) fitTerm(term); }, 150); };
 })();
 
+/** Adds the folder, search and session buttons (terminal-enhancements.js), and moves them to the bar in view. */
+function enhanceTerm(t) {
+  const add = window.FleetTerminalEnhancements?.attachTerminalEnhancements;
+  if (!t.enh && add) {
+    t.enh = add({ termEl: t.el, outEl: t.out });
+    t.enh.updateMeta(t.meta);
+  }
+  t.enh?.mount(t.full?.querySelector('.term-bar') || t.el.closest('.term-tile')?.querySelector('.term-enh-slot'));
+  t.enh?.updateSessions(machineById(t.id)?.terminal?.sessions);
+}
+
 /* Above the phone keyboard, which covers the page instead of shrinking it. */
 function placeTermFull() {
   const vv = window.visualViewport;
@@ -2555,7 +2836,7 @@ function placeTermFull() {
   const covered = window.innerHeight - vv.height > 80;
   term.full.classList.toggle('is-typing', covered);
   Object.assign(term.full.style, covered ? { top: `${vv.offsetTop}px`, bottom: 'auto', height: `${vv.height}px` } : { top: '', bottom: '', height: '' });
-  term.out.scrollTop = term.out.scrollHeight;
+  if (!term.enh?.searching) term.out.scrollTop = term.out.scrollHeight;
   fitTermSoon();
 }
 
@@ -2572,6 +2853,7 @@ function openTermFull(t) {
   t.full = view;
   view.append(t.el);
   document.body.append(view);
+  enhanceTerm(t);
   t.out.scrollTop = t.out.scrollHeight;
   placeTermFull();
   fitTerm(t);
@@ -2589,6 +2871,7 @@ function closeTerm() {
   if (!term) return;
   term.es?.close();
   term.es = null;
+  term.enh?.destroy();
   term.full?.remove();
   term.el.remove();
   term = null;
@@ -2605,6 +2888,7 @@ function syncTerm() {
     if (!document.hidden) connectTerm(term);
   }
   if (!term.full && term.el.parentNode !== host) host.replaceChildren(term.el);
+  enhanceTerm(term);
   if (state.terminalFocus === id) {
     state.terminalFocus = null;
     if (isTouchDevice()) openTermFull(term);
@@ -2617,6 +2901,15 @@ async function checkTerminalAllowed() {
     state.terminalAllowed = (await request('/api/terminal')).allowed === true;
   } catch {
     return; // an older Hub, or offline: the Rex button stays
+  }
+  render();
+}
+
+async function checkFilesAllowed() {
+  try {
+    state.filesAllowed = (await request('/api/files/status')).allowed === true;
+  } catch {
+    return;
   }
   render();
 }
@@ -2836,48 +3129,80 @@ function storageVital(free, total) {
   return vital('Storage', `${num(used, '', 0)} / ${num(total, ' GB', 0)}`, (used / total) * 100, tone);
 }
 
+/** The machine's picture from the Hub, or a plain icon when that didn't load. */
+const machineArt = (m, size) => state.noArtwork.has(m.id) ? icon(isPc(m) ? 'windows' : 'mac')
+  : html`<img src="${m.artworkUrl || `/api/machines/${encodeURIComponent(m.id)}/artwork`}" data-machine-art="${m.id}" alt="" width="${size}" height="${size}" decoding="async" draggable="false">`;
+document.addEventListener('error', (e) => {
+  const id = e.target.dataset?.machineArt;
+  if (!id || state.noArtwork.has(id)) return;
+  state.noArtwork.add(id);
+  scheduleRender();
+  // The Hub may just be restarting.
+  setTimeout(() => { state.noArtwork.delete(id); scheduleRender(); }, 60_000);
+}, true);
+
+/** The dot and the line under the name on a machine's card: what it's busy with, else what's wrong, else how it's doing. */
+function machineStatus(m) {
+  const wakePhase = wakePhaseOf(m);
+  const busy = wakePhase ? (wakePhase === 'waking' ? 'Waking…' : 'Starting…')
+    : isBusy(m.id, 'restart') || state.restarting[m.id] || m.restarting ? 'Restarting…'
+    : isBusy(m.id, 'shutdown') || (state.stopping[m.id] && m.online) ? 'Shutting down…'
+    : isBusy(m.id, 'sleep') ? 'Sleeping…' : '';
+  if (busy) return { tone: 'is-busy', text: busy };
+  if (!m.online) return { tone: 'is-off', text: m.sshReachable ? 'Offline · SSH reachable' : 'Offline' };
+  const alerts = notices(m);
+  const alert = alerts.find((n) => n.bad) || alerts[0];
+  if (alert) return { tone: alert.bad ? 'is-bad' : 'is-warn', text: noticeText(m, alert) };
+  if (isPc(m)) {
+    const mode = MODES.find((x) => x.id === m.mode)?.name || 'Online';
+    return { tone: '', text: `${mode} · ${isMachineStreaming(m) ? 'Streaming' : 'Awake'}` };
+  }
+  const detail = m.battery?.present && !m.battery.onAc ? `Battery ${num(m.battery.pct, '%')}` : m.services?.Tailscale ? 'Tailscale' : m.sshReachable ? 'SSH' : '';
+  return { tone: '', text: ['Online', detail].filter(Boolean).join(' · ') };
+}
+
+function screenButton(m) {
+  if (!m.online || !isScreenLink(m.remote?.url)) return '';
+  const label = `Open the screen of ${m.name}`;
+  if (!phoneScreenUrl(m)) return html`<a class="power-btn" data-key="scr-link-${m.id}" href="${m.remote.url}" ${new Safe(isTouchDevice() ? '' : 'target="_blank" rel="noopener"')} aria-label="${label}" title="${label}">${icon('screen')}</a>`;
+  const busy = isBusy(m.id, 'screen-share');
+  return html`<button type="button" class="power-btn" data-key="scr-${m.id}" data-act="${m.screenShare?.on === false ? 'screen-on' : 'screen-open'}" data-id="${m.id}" aria-label="${label}" title="${label}" ${new Safe(busy ? 'disabled' : '')}>${busy ? spinner() : icon('screen')}</button>`;
+}
+
+function filesButton(m) {
+  if (!m.online || !state.filesAllowed) return '';
+  const label = `Browse files on ${m.name}`;
+  return html`<button type="button" class="power-btn" data-key="files-btn-${m.id}" data-act="files-open" data-id="${m.id}" aria-label="${label}" title="${label}">${icon('folder')}</button>`;
+}
+
 function machineCard(m) {
   const confirmingPower = m.online && (!isPc(m) || !wakePhaseOf(m)) && state.confirm === `${m.id}:power`;
   const timerOpen = isPc(m) && m.online && state.timerOpen === m.id && !confirmingPower;
   const modeOpen = isPc(m) && m.online && state.modeOpen === m.id && !confirmingPower && !timerOpen;
   const popOpen = confirmingPower || timerOpen || modeOpen;
-  const offline = !m.online && !(wakePhaseOf(m) || m.restarting || state.restarting[m.id]);
-  let vitals;
-  if (!m.online) {
-    vitals = !offline ? '' : html`<p class="machine-empty">${m.sshReachable ? 'Offline · SSH reachable' : 'Offline'}</p>`;
-  } else if (isPc(m)) {
-    const g = m.gpu;
-    const s = m.sys;
-    vitals = html`
-      ${vital('CPU', s ? num(s.cpuPct, '%') : '–', s?.cpuPct ?? null)}
-      ${vital('GPU', g ? `${num(g.utilPct, '%')} · ${num(g.tempC, '°C')}` : '–', g?.utilPct ?? null, g && g.tempC >= 83 ? 'is-warn' : '')}
-      ${vital('RAM', s ? `${num(s.ramUsedGb, '', 1)} / ${num(s.ramTotalGb, ' GB', 1)}` : '–', s ? s.ramUsedGb / s.ramTotalGb * 100 : null)}
-      ${storageVital(s?.diskFreeGb, s?.diskTotalGb)}`;
-  } else {
-    const gpuPct = isNum(m.gpuPct) ? m.gpuPct : (isNum(m.gpu?.utilPct) ? m.gpu.utilPct : null);
-    vitals = html`
-      ${vital('CPU', num(m.cpuPct, '%'), m.cpuPct)}
-      ${vital('GPU', num(gpuPct, '%'), gpuPct)}
-      ${vital('RAM', `${num(m.ramUsedGb, '', 1)} / ${num(m.ramTotalGb, ' GB', 1)}`, m.ramUsedGb / m.ramTotalGb * 100, pressureTone(m.memoryPressure))}
-      ${storageVital(m.diskFreeGb, m.diskTotalGb)}`;
-  }
-  return html`<article class="machine ${popOpen ? 'is-pop-open' : ''}" data-key="m-${m.id}">
-    <div class="machine-top">
-      <div class="machine-title">
-        <span class="dot ${m.online ? '' : 'is-off'}"></span>
-        <h2><a href="#/${encodeURIComponent(m.id)}">${machineLabel(m)}</a></h2>
-        ${offline && html`<span class="machine-state">Offline</span>`}
-      </div>
-      <div class="machine-top-right">
-        ${isPc(m) && modeControl(m)}
-        ${m.online && m.sshReachable && !(isPc(m) && timerActive(m)) && html`<span class="machine-tag" title="SSH reachable">SSH</span>`}
-        ${!isPc(m) && m.keepAwake && html`<span class="machine-tag">Awake</span>`}
-        ${terminalButton(m)}
+  const { tone, text } = machineStatus(m);
+  return html`<article class="machine ${m.online ? '' : 'is-offline'} ${popOpen ? 'is-pop-open' : ''}" data-key="m-${m.id}">
+    <div class="machine-top" data-key="top">
+      <span class="dot ${tone}" data-key="dot" title="${text}"></span>
+      <div class="machine-top-right" data-key="controls">
+        ${modeControl(m)}
+        ${!isPc(m) && m.online && m.keepAwake && html`<span class="machine-tag" data-key="awake" title="Kept awake">Awake</span>`}
         ${isPc(m) && timerControl(m)}
         ${powerControl(m)}
       </div>
     </div>
-    ${vitals}
+    <div class="machine-art" data-key="art">${machineArt(m, 156)}</div>
+    <div class="machine-foot" data-key="foot">
+      <div class="machine-text" data-key="text">
+        <h2><a href="#/${encodeURIComponent(m.id)}">${machineLabel(m)}</a></h2>
+        <p class="machine-sub ${tone === 'is-warn' || tone === 'is-bad' ? tone : ''}" title="${text}">${text}</p>
+      </div>
+      <div class="machine-actions" data-key="actions">
+        ${screenButton(m)}
+        ${terminalButton(m)}
+        <div class="machine-files" data-key="files"><span data-orbit-files-slot="${m.id}">${filesButton(m)}</span></div>
+      </div>
+    </div>
   </article>`;
 }
 
@@ -3257,7 +3582,7 @@ function listPage(title, body, { back = '' } = {}) {
 function machinesPage() {
   const list = machines();
   return listPage('Machines', list.length > 0
-    ? html`<section class="machines ${list.length === 4 ? 'is-even' : ''}" data-key="machines" aria-label="Machines">${list.map(machineCard)}</section>`
+    ? html`<section class="machines ${list.length >= 4 ? 'is-compact' : ''} ${list.length === 4 ? 'is-even' : ''}" data-key="machines" aria-label="Machines">${list.map(machineCard)}</section>`
     : html`<p class="dim" data-key="empty">No machines.</p>`);
 }
 
@@ -3886,6 +4211,34 @@ function renderLightbox() {
 /* ==================== Machine page ==================== */
 const group = (key, title, body, { action = '', note = '' } = {}) => html`
   <section data-key="${key}"><div class="group-head"><h2>${title}</h2>${action}</div><div class="card">${body}</div>${note && html`<p class="group-note">${note}</p>`}</section>`;
+const rate = (kbs) => kbs >= 1024 ? num(kbs / 1024, ' MB/s', 1) : num(kbs, ' KB/s');
+
+/** Live stats. Nothing here while the machine is offline. */
+function machineVitals(m) {
+  if (!m.online) return '';
+  const pc = isPc(m);
+  const s = (pc ? m.sys : m) || {};
+  const gpuPct = isNum(m.gpuPct) ? m.gpuPct : isNum(m.gpu?.utilPct) ? m.gpu.utilPct : null;
+  const temp = m.gpu?.tempC;
+  const hasRam = isNum(s.ramUsedGb) && s.ramTotalGb > 0;
+  const more = [
+    Array.isArray(m.loadAvg) && isNum(m.loadAvg[0]) && ['Load', num(m.loadAvg[0], '', 2)],
+    isNum(s.uptimeSec) && ['Uptime', fmtUptime(s.uptimeSec)],
+    m.battery?.present && ['Battery', `${num(m.battery.pct, '%')}${m.battery.onAc ? ' · On power' : ''}`, m.battery.onAc || m.battery.pct > 20 ? '' : m.battery.pct <= 10 ? 'is-bad' : 'is-warn'],
+    m.thermal && ['Thermal', m.thermal, m.thermal === 'Nominal' ? '' : m.thermal === 'Throttled' ? 'is-bad' : 'is-warn'],
+    m.gpu?.powerW > 0 && ['GPU power', num(m.gpu.powerW, ' W')],
+    isNum(s.rxKBs) && isNum(s.txKBs) && ['Network', `↓ ${rate(s.rxKBs)} · ↑ ${rate(s.txKBs)}`],
+  ].filter(Boolean);
+  return group('vitals', 'System', html`
+    <div class="sys-vitals" data-key="main">
+      ${vital('CPU', num(s.cpuPct, '%'), s.cpuPct)}
+      ${vital('GPU', isNum(temp) ? `${num(gpuPct, '%')} · ${num(temp, '°C')}` : num(gpuPct, '%'), gpuPct, temp >= 90 ? 'is-bad' : temp >= 83 ? 'is-warn' : '')}
+      ${vital('RAM', hasRam ? `${num(s.ramUsedGb, '', 1)} / ${num(s.ramTotalGb, ' GB', 1)}` : '–', hasRam ? s.ramUsedGb / s.ramTotalGb * 100 : null, pressureTone(m.memoryPressure))}
+      ${storageVital(s.diskFreeGb, s.diskTotalGb)}
+    </div>
+    ${more.length > 0 && html`<dl class="sys-more" data-key="more">${more.map(([label, value, tone = '']) => html`<div data-key="${label}"><dt>${label}</dt><dd class="${tone}">${value}</dd></div>`)}</dl>`}`);
+}
+
 function machinePage(m) {
   const status = m.restarting || state.restarting[m.id] ? 'Restarting…'
     : m.online ? (state.stopping[m.id] ? 'Shutting down…' : 'On')
@@ -3901,16 +4254,17 @@ function machinePage(m) {
     <header class="head is-bench" data-key="head-${m.id}">
       ${backButton('#/machines')}
       <div class="head-bar">
-        <div class="head-title"><h1>${machineLabel(m)}</h1><span class="bench-status"><span class="dot ${m.online ? '' : 'is-off'}"></span>${status}</span></div>
+        <div class="head-title"><span class="head-art ${m.online ? '' : 'is-offline'}" data-key="art">${machineArt(m, 52)}</span><div class="head-copy"><h1>${machineLabel(m)}</h1><span class="bench-status"><span class="dot ${m.online ? '' : 'is-off'}"></span>${status}</span></div></div>
         <div class="head-actions">
+          <div class="action-capsule" data-key="head-cap">${filesButton(m)}${mobileRefreshButton()}</div>
           ${powerControl(m)}
-          ${mobileRefreshButton()}
         </div>
       </div>
       ${connectionNotice()}
-      ${alerts.length > 0 && html`<ul class="notices">${alerts.map((n) => html`<li class="notice ${n.bad ? 'is-bad' : ''}">${icon('alert', 'icon-sm')}<span>${n.text.slice(machineLabel(m).length + 2).replace(/^./, (c) => c.toUpperCase())}</span></li>`)}</ul>`}
+      ${alerts.length > 0 && html`<ul class="notices">${alerts.map((n) => html`<li class="notice ${n.bad ? 'is-bad' : ''}">${icon('alert', 'icon-sm')}<span>${noticeText(m, n)}</span></li>`)}</ul>`}
     </header>
     <div class="stack is-bench" data-key="stack-${m.id}">
+      ${machineVitals(m)}
       <div class="bench ${screen ? 'has-screen' : ''}" data-key="bench">
         ${main}
         ${(drop || side) && html`<div class="bench-rail" data-key="rail">${drop}${side}</div>`}
@@ -5110,6 +5464,10 @@ const actions = {
     if (term?.id !== id) return;
     openTermFull(term);
     term.input.focus({ preventScroll: true });
+  },
+  'files-open': (id) => {
+    const m = machineById(id);
+    window.FleetFiles?.openFileBrowser({ machineId: id, machineName: m?.name || id });
   },
   'screen-open': (id) => openPhoneScreen(machineById(id)),
   'screen-wake': (id) => {
@@ -6954,6 +7312,7 @@ hydrateFromLocalCache();
 render();
 void checkUpdate();
 void checkTerminalAllowed();
+void checkFilesAllowed();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     // Keep a full view and its unsent state; only the stream stops.

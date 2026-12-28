@@ -8,6 +8,7 @@ const os = require('node:os');
 const { execFile, spawn } = require('node:child_process');
 const { createWslMonitor } = require('./wsl.js');
 const { readAccessMode, setAccessMode } = require('./lumex-access.js');
+const { createAgentFiles } = require('./files.js');
 
 const AGENT_VERSION = 6;
 const PORT = Number(process.env.PC_DASH_PORT || 8787);
@@ -24,6 +25,7 @@ const LUMEX_PUBLIC_URL = process.env.LUMEX_PUBLIC_URL || 'https://lumex.lukasdah
 const LUMEX_BROWSER_PORT = 47102;
 
 const wsl = createWslMonitor();
+const handleFiles = createAgentFiles();
 
 const CACHE_TTL_MS = 2500;
 const APPS_CACHE_TTL_MS = 60_000;
@@ -739,6 +741,8 @@ async function start() {
       child.unref();
       return sendJson(res, 200, { ok: true, message: isRestart ? 'PC restarting in 5 s...' : 'PC shutting down in 5 s...' });
     }
+
+    if (await handleFiles(req, res)) return;
 
     res.writeHead(404);
     res.end('Not found');

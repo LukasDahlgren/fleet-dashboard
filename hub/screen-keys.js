@@ -48,12 +48,13 @@ const STRIP = [
 const CHORDS = {
   undo: [['main'], 'z'],
   all: [['main'], 'a'],
+  search: [['win'], 's', 'Search'],
+  switch: [['alt'], 'tab', 'Alt+Tab'],
+  windows: [['win'], 'tab', 'Windows'],
   cut: [['main'], 'x', 'Cut'],
   redo: [['main'], 'y', 'Redo'],
   save: [['main'], 's', 'Save'],
   find: [['main'], 'f', 'Find'],
-  switch: [['alt'], 'tab', 'Alt+Tab'],
-  windows: [['win'], 'tab', 'Windows'],
   desktop: [['win'], 'd', 'Desktop'],
   close: [['alt'], 'F4', 'Close app'],
   newtab: [['main'], 't', 'New tab'],
@@ -61,7 +62,14 @@ const CHORDS = {
   reload: [['main'], 'r', 'Reload'],
   address: [['main'], 'l', 'Address'],
 };
-const MAC_CHORDS = { redo: [['main', 'shift'], 'z', 'Redo'], switch: [['main'], 'tab', '⌘Tab'], close: [['main'], 'q', 'Quit app'], desktop: null, windows: null };
+const MAC_CHORDS = {
+  search: [['main'], ' ', 'Spotlight'],
+  switch: [['main'], 'tab', '⌘Tab'],
+  windows: [['ctrl'], 'up', 'Mission Ctrl'],
+  redo: [['main', 'shift'], 'z', 'Redo'],
+  close: [['main'], 'q', 'Quit app'],
+  desktop: null,
+};
 const LAYERS = {
   letters: ['qwertyuiopå', 'asdfghjklöä', 'zxcvbnm,.-'],
   numbers: ['1234567890+', '!@#€%&/()=?', '-_:;\'"*\\<>'],
@@ -309,7 +317,12 @@ function drawHeld() {
     const button = panel.querySelector(`.fk-strip [data-act="${name}"]`);
     if (button.getAttribute('aria-pressed') !== String(on)) button.setAttribute('aria-pressed', String(on));
   }
-  if (isMac()) for (const name of ['ctrl', 'alt', 'win']) panel.querySelector(`.fk-strip [data-act="${name}"]`).textContent = NATIVE.mac[name];
+  if (!isMac()) return;
+  for (const name of ['ctrl', 'alt', 'win']) {
+    const button = panel.querySelector(`.fk-strip [data-act="${name}"]`);
+    // Writing the same text again would set off the observer below again, forever.
+    if (button.textContent !== NATIVE.mac[name]) button.textContent = NATIVE.mac[name];
+  }
 }
 
 /** TailRemote empties its bar each time it opens. */
@@ -357,7 +370,15 @@ function onClick(e) {
   else act(button.dataset.act);
 }
 
-if (stage && bar && field && opener && !/Android/i.test(navigator.userAgent)) {
+const ready = Boolean(stage && bar && field && opener && !/Android/i.test(navigator.userAgent));
+
+/** Shows every shortcut without a keyboard, to reach with one thumb. Null where TailRemote's own rows show instead. */
+export const openShortcuts = ready ? () => {
+  state.more = true;
+  open();
+} : null;
+
+if (ready) {
   document.addEventListener('click', (e) => {
     if (!opener.contains(e.target) || isTall()) return;
     e.stopImmediatePropagation();
