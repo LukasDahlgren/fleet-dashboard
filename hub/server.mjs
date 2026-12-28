@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process';
 import { collectMacStatus, setKeepAwake, sleepMac, cleanupMacMetrics } from './mac-metrics.mjs';
 import { sendWakeOnLan } from './wol.mjs';
 import { createPrefsStore, validatePrefs } from './prefs.mjs';
+import { MAX_LAYOUT_BODY } from './layouts.mjs';
 import { closeMacApp, listMacApps, macAppIcon, openMacApp, resolveApps } from './apps.mjs';
 import { aggregateProcesses, resolvePinned, topUnpinned } from './processes.mjs';
 import { evaluateAutoShutdown, validateAutoShutdownInput } from './automation.mjs';
@@ -894,6 +895,14 @@ function parseFleetViewKey(urlStr) {
   };
 }
 
+const MENU_BAR_SURFACES = { sections: 'menubar', machines: 'menubar-machines', services: 'menubar-services', network: 'menubar-network' };
+/** How Fleet.app arranges its menu bar popover. The app does the arranging, because it needs every machine and service for other things. */
+function menuBarLayout({ layouts }) {
+  const saved = Object.entries(MENU_BAR_SURFACES).filter(([, surface]) => layouts[surface])
+    .map(([key, surface]) => [key, { order: layouts[surface].order, hidden: layouts[surface].hidden }]);
+  return saved.length ? { menuBar: Object.fromEntries(saved) } : {};
+}
+
 /** What clients see: pins resolved to live state. The full process list has its own endpoint. */
 function buildFleetView(data, prefs, viewKey) {
   const includeHistory = viewKey.endsWith('+history');
@@ -904,6 +913,7 @@ function buildFleetView(data, prefs, viewKey) {
       hubName: data.hubName,
       machines: data.machines.map(compactMachine),
       fleetServices: data.fleetServices.map(compactService),
+      ...menuBarLayout(prefs),
       ...(includeHistory ? { history: data.history } : {}),
     };
   }
@@ -1644,6 +1654,19 @@ function createServer() {
         const { fleetServices, projects } = fleetCache.data || await getFleetCached();
         if (pinned && ![...fleetServices, ...projects].some((s) => s.id === id)) return sendJson(res, 404, { error: `Unknown project: ${id}` });
         const prefs = prefsStore.setQuickAccess(id, pinned);
+        if (fleetCache.data) broadcastFleetSse(fleetCache.data);
+        return sendJson(res, 200, { ok: true, prefs });
+      } catch (err) {
+        return sendJson(res, err.code ? 500 : 400, { error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/layout') {
+      markClientActivity();
+      const guardErr = verifyMutationRequest(req);
+      if (guardErr) return sendJson(res, 403, { error: guardErr });
+      try {
+        const prefs = prefsStore.setLayout(await readJsonBody(req, MAX_LAYOUT_BODY));
         if (fleetCache.data) broadcastFleetSse(fleetCache.data);
         return sendJson(res, 200, { ok: true, prefs });
       } catch (err) {

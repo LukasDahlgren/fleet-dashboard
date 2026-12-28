@@ -145,9 +145,10 @@ button { appearance: none; border: 0; background: none; cursor: default; touch-a
   box-shadow: var(--glass-rim), var(--glass-lift);
   opacity: var(--pill-on, 0);
 }
-/* Phone tab bar only: the sidebar lists every machine and service itself. */
+/* The phone's tabs and the sidebar's links are arranged apart, so each screen size hides the other's. */
 @media (min-width: 640.02px) { .nav-item.nav-tab { display: none; } }
 @media (max-width: 640px) { .nav .nav-item.nav-wide { display: none; } }
+.nav-row + .nav-wide { margin-top: 14px; } /* a link moved below a block isn't part of it */
 .nav-brand { padding: 0 10px 16px; font-size: 14px; font-weight: 600; }
 .nav-section {
   display: flex;
@@ -340,7 +341,7 @@ body.keyboard-nav .nav-alert:focus-visible { background: rgba(251, 191, 36, 0.16
   gap: 5px;
   flex: none;
   height: 24px;
-  margin: -4px -6px -4px 0;
+  margin: -4px 0;
   padding: 0 8px;
   border-radius: var(--radius-soft);
   background: var(--fill-hover);
@@ -351,6 +352,8 @@ body.keyboard-nav .nav-alert:focus-visible { background: rgba(251, 191, 36, 0.16
 }
 .nav-update .spin { width: 10px; height: 10px; border-width: 1.5px; }
 body.keyboard-nav .nav-update:focus-visible { background: var(--fill-active); color: var(--text); }
+.nav-foot .icon-btn { width: 24px; height: 24px; margin: -4px -6px -4px -2px; color: var(--muted); }
+.nav-foot .icon-btn .icon { width: 14px; height: 14px; }
 .nav-foot-time { font-family: var(--font-mono); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .pane {
@@ -651,6 +654,9 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
 .machine-art img { width: 156px; height: 156px; object-fit: contain; filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.38)); transition: transform 0.32s var(--ease), opacity 0.24s ease, filter 0.24s ease; }
 .machine-art .icon { width: 64px; height: 64px; color: var(--text-2); stroke-width: 1; }
 .machine.is-offline .machine-art :is(img, .icon) { opacity: 0.42; filter: grayscale(0.75); }
+.is-small .machine-art { height: 72px; margin-bottom: 6px; }
+.is-small .machine-art img { width: 80px; height: 80px; }
+.is-small .machine-art .icon { width: 40px; height: 40px; }
 .machine-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; }
 .machine-text { flex: 1; min-width: 0; }
 .machine h2 { font-size: 15px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -804,6 +810,34 @@ body.keyboard-nav .svc-row:has(.svc-name-link:focus-visible) { background: var(-
 body.keyboard-nav .section-toggle:focus-visible { color: var(--text); }
 .svc-empty-note { padding: 12px 14px; color: var(--text-2); font-size: 12.5px; line-height: 1.5; }
 
+/* Customize panel; see layoutEditor. */
+.layout-editor { margin-top: 18px; user-select: none; -webkit-user-select: none; }
+.hero-bar > [data-key="customize"] { margin: -4px 0 -4px auto; }
+.stack > .layout-editor { margin-top: 0; }
+/* Many groups of very different heights, so they fill columns instead of rows. */
+.is-bench > .layout-editor .layout-groups { display: block; columns: 2 280px; column-gap: 14px; }
+.is-bench > .layout-editor .layout-group { break-inside: avoid; }
+.layout-head { display: flex; align-items: center; gap: 6px; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--divider); }
+.layout-head h2 { flex: 1; font-size: 13px; font-weight: 600; }
+.layout-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 6px 14px; padding: 6px 8px 10px; }
+.layout-group { min-width: 0; }
+.layout-group h3 { padding: 8px 8px 4px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.layout-row { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 3px 8px 3px 0; border-radius: var(--radius-sm); }
+.layout-row.is-off > :is(.row-main, .layout-icon) { opacity: 0.5; }
+.layout-row.is-dragging { background: var(--surface-active); }
+.layout-grip { flex: none; display: grid; place-items: center; width: 32px; height: 34px; border-radius: var(--radius-sm); color: var(--muted); cursor: grab; touch-action: none; }
+.layout-row.is-dragging .layout-grip { cursor: grabbing; }
+.layout-icon { flex: none; display: grid; place-items: center; width: 20px; height: 20px; color: var(--text-2); }
+.layout-icon :is(.icon, img) { width: 16px; height: 16px; }
+.layout-switch { flex: none; display: grid; place-items: center; min-height: 34px; padding: 0; border-radius: 999px; }
+.layout-group > .row.switch-row { padding: 3px 8px; border: 0; border-radius: var(--radius-sm); }
+.layout-choice { padding: 5px 8px 8px; }
+.layout-choice .seg { margin-top: 6px; }
+.seg:not(:has(> .seg-btn[aria-checked="true"]))::before { opacity: 0; }
+.layout-link { border-top: 1px solid var(--divider); color: inherit; text-decoration: none; }
+.layout-link > .icon { color: var(--muted); }
+body.keyboard-nav :is(.layout-grip, .layout-switch):focus-visible { background: var(--surface-active); color: var(--text); }
+
 /* Service pages */
 .svc-title { min-width: 0; }
 .svc-title h1 { overflow-wrap: anywhere; }
@@ -870,12 +904,13 @@ body.keyboard-nav .section-toggle:focus-visible { color: var(--text); }
 .meter.is-bad i { background: var(--red); }
 
 /* The machine page's live stats */
-.sys-vitals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 26px; padding: 9px 16px 8px; }
+.sys-vitals { display: grid; grid-template-columns: repeat(var(--stats, 4), minmax(0, 1fr)); gap: 0 26px; padding: 9px 16px 8px; }
 .sys-vitals .meter { height: 3px; margin-top: 9px; border-radius: 2px; }
 .sys-vitals .meter i { border-radius: 2px; }
 .sys-vitals .vital:has(.is-warn) .mono, .sys-more .is-warn { color: var(--yellow); }
 .sys-vitals .vital:has(.is-bad) .mono, .sys-more .is-bad { color: var(--red); }
 .sys-more { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 9px 16px 10px; border-top: 1px solid var(--divider); font-size: 12px; }
+.sys-more:first-child { border-top: 0; }
 .sys-more > div { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
 .sys-more dt { color: var(--muted); }
 .sys-more dd { margin: 0; color: var(--text-2); font-variant-numeric: tabular-nums; }
@@ -916,9 +951,10 @@ body.keyboard-nav .section-toggle:focus-visible { color: var(--text); }
 .bench > *, .bench-rail > * { min-width: 0; }
 .bench.has-screen { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
 .bench.has-screen > .term-tile { min-height: 330px; }
-.bench > .app-strip { grid-column: 1 / -1; }
+/* The strip, and a tile with nothing beside it. */
+.bench.has-screen > :not(.bench-rail, :has(+ .bench-rail)) { grid-column: 1 / -1; }
 .bench-rail { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
-.has-screen .bench-rail { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto; }
+.has-screen .bench-rail { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; }
 .bench-drop { display: flex; flex-direction: column; }
 .bench-drop .drop-box { flex: 1; display: flex; flex-direction: column; }
 .bench-drop .drop-area { flex: 1; min-height: 88px; }
@@ -1536,6 +1572,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .nav-row.has-quick:focus-within .nav-quick-btn { opacity: 1; pointer-events: auto; }
   .nav-row.has-quick:hover .nav-meta,
   .nav-row.has-quick:focus-within .nav-meta { opacity: 0; }
+  .nav-foot .icon-btn:hover { background: var(--fill-active); color: var(--text); }
   .nav-update:not(:disabled):hover { background: var(--fill-active); color: var(--text); }
   .nav-quick-btn:hover { background: var(--fill-active); color: var(--text); }
   .nav-alert:hover { background: rgba(251, 191, 36, 0.15); }
@@ -1591,6 +1628,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
 @media (max-width: 860px) {
   :root { --sidebar-width: 176px; --gutter: 22px; }
   .nav-tag { display: none; }
+  .nav-foot:has(.nav-update) .nav-foot-time { display: none; }
 }
 @media (max-width: 760px) {
   .bench.has-screen { grid-template-columns: minmax(0, 1fr); }
@@ -1598,6 +1636,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .screen-tile { min-height: 210px; }
   .strip-line { flex-direction: column; }
   .sys-vitals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sys-vitals > :last-child:nth-child(odd) { grid-column: 1 / -1; }
   .strip-service .row { border-radius: 0 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px); }
   .strip-line:not(:last-child) .strip-service .row { border-radius: 0; }
   .app-chips { flex: none; }
@@ -1779,6 +1818,12 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .is-compact .machine-actions :is(.power-btn, a.power-btn) { min-width: 38px; height: 34px; padding: 0 8px; }
   .is-compact .machine-actions :is(.power-btn, a.power-btn) .icon { width: 18px; height: 18px; }
   .is-compact .is-offline .machine-top-right { grid-row: 1 / -1; }
+  .is-compact.is-none .machine { grid-template-columns: 12px minmax(0, 1fr) auto; }
+  .is-compact.is-none .machine-top > .dot { place-self: center start; margin: 0; }
+  /* With every button of one row hidden, the other row takes the whole height. */
+  .is-compact .machine:not(:has(.machine-top-right > *)) .machine-actions { grid-row: 1 / -1; }
+  .is-compact .machine:not(:has(.machine-actions > *)) .machine-top-right { grid-row: 1 / -1; }
+  .is-compact .machine-top-right:not(:has(> *)) { display: none; }
   .mode-btn {
     height: 36px;
     padding: 0 11px 0 13px;
@@ -1870,6 +1915,9 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .head.is-bench .bench-status { font-size: 12.5px; }
   .head.is-bench .head-art { width: 42px; height: 42px; margin: 0; }
   .head.is-bench .head-actions { gap: 8px; }
+  /* Level with the back button: next to the others it would cover the machine's name. */
+  .head.is-bench .head-actions > [data-key="customize"] { position: absolute; top: 0; right: 0; width: 44px; height: 44px; background: var(--phone-btn-bg); border: 1px solid var(--phone-btn-border); color: var(--text); }
+  .head.is-bench .head-actions > [data-key="customize"] .icon { width: 19px; height: 19px; }
   .term-bar { gap: 6px; padding: 6px 8px 6px 10px; min-height: 48px; }
   .term-tool {
     min-width: 36px;
@@ -1896,10 +1944,10 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .sys-vitals .vital-line { font-size: 13px; gap: 6px; }
   .sys-vitals .mono { font-size: 12px; }
   .sys-more { padding: 9px 14px 10px; gap: 4px 14px; }
-  /* With only the refresh button, there's room for it next to the title. */
-  .svc-head .head-bar:has(.head-actions > :only-child) { flex-wrap: nowrap; }
-  .svc-head .head-bar:has(.head-actions > :only-child) .head-title { flex: 1 1 auto; }
-  .svc-head .head-bar:has(.head-actions > :only-child) .head-actions { flex: none; }
+  /* With only the refresh button, or Customize before it, there's room next to the title. */
+  .svc-head .head-bar:has(.head-actions > :is(:only-child, [data-key="customize"]:first-child)) { flex-wrap: nowrap; }
+  .svc-head .head-bar:has(.head-actions > :is(:only-child, [data-key="customize"]:first-child)) .head-title { flex: 1 1 auto; }
+  .svc-head .head-bar:has(.head-actions > :is(:only-child, [data-key="customize"]:first-child)) .head-actions { flex: none; }
   .section-toggle { min-height: 44px; }
   .wsl-vitals { grid-template-columns: minmax(0, 1fr); }
   .svc-facts { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2128,6 +2176,8 @@ const PATHS = {
   cpu: html`<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M9.5 4v3M14.5 4v3M9.5 17v3M14.5 17v3M4 9.5h3M4 14.5h3M17 9.5h3M17 14.5h3"/>`,
   edit: html`<path d="M4.5 19.5h4L19 9l-4-4L4.500 15.500z"/><path d="m12.500 7.500 4 4"/>`,
   card: html`<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M3.500 10h17M7 14.500h3"/>`,
+  sliders: html`<path d="M4 7.500h8M17 7.500h3M4 16.500h3M12 16.500h8"/><circle cx="14.500" cy="7.500" r="2.500"/><circle cx="9.500" cy="16.500" r="2.500"/>`,
+  grip: html`<path d="M5 9.500h14M5 14.500h14"/>`,
   sparkles: html`<path d="m12 3.5 1.8 4.7 4.7 1.8-4.7 1.8-1.8 4.7-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="m18.5 15.5.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>`,
 };
 const icon = (name, cls = '') => html`<svg class="icon ${cls}" data-icon="${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name] || PATHS.server}</svg>`;
@@ -2483,11 +2533,16 @@ const state = {
   launchBusy: null,  // id of the app whose launch is being sent
   removeBusy: null,  // id of the app being taken offline
   quickBusy: false,  // saving a quick access pin
-  machineText: {},   // machine id -> true while its drop box has text
+  layoutEdit: null,  // the page being customized, e.g. 'overview' or 'machine:pc'
+  layoutDrag: null,  // { surface, id, moved } while a row is dragged in the editor
+  layoutDrafts: {},  // surface -> layout shown here but not yet confirmed by the Hub
+  machineText: {},   // machine id -> what is typed in its drop box, which may be hidden or moved meanwhile
   drop: null,            // { authorized, targets, items, stats, detectedDeviceId, detectedClient, webauthn }
   dropTarget: readStoredTarget(),
   dropSecret: false,     // one-time secret mode in text composer
   dropHasText: false,
+  dropBoxOpen: false,    // a hidden Send box that was brought back, until its text is sent or the page is left
+  dropAll: {},           // 'received' or 'sent' -> true while a shortened list is shown in full
   dropSecretBusy: {},    // item id -> true while revealing/copying secret
   revealedSecrets: {},   // id -> { id, from, text, visible, expiresAt, timer }
   webauthnAvailable: false,
@@ -2668,6 +2723,167 @@ function backButton(parent = '') {
 const mobileRefreshButton = () => html`
   <button type="button" class="mobile-refresh-btn ${state.reloading ? 'is-reloading' : ''}" data-key="mobile-refresh" data-act="reload" aria-label="Refresh" title="Refresh" ${new Safe(state.reloading ? 'disabled' : '')}>${icon('refresh', 'icon-sm')}</button>`;
 
+/* ==================== Layouts ====================
+   What each part of the UI shows and in what order, saved on the Hub so every device matches. A `surface` is one
+   list that can be arranged, like 'overview' or 'machine:pc'; pages pick the names and the ids in them. */
+/* layout-logic:start (pure, tested in tests/layouts.test.mjs) */
+/** `ids` in the saved order. One the layout doesn't know yet goes after the id it follows by default. */
+function arrangeIds(ids, order = []) {
+  const out = order.filter((id) => ids.includes(id));
+  ids.forEach((id, i) => {
+    if (!out.includes(id)) out.splice(i === 0 ? 0 : out.indexOf(ids[i - 1]) + 1, 0, id);
+  });
+  return out;
+}
+/** The order to save: `next`, plus ids that aren't on screen right now, each after the one it used to follow. */
+function mergeOrder(next, previous = []) {
+  const out = [...next];
+  previous.forEach((id, i) => {
+    if (!out.includes(id)) out.splice(i === 0 ? 0 : out.indexOf(previous[i - 1]) + 1, 0, id);
+  });
+  return out;
+}
+/* layout-logic:end */
+
+const NO_LAYOUT = { order: [], hidden: [], options: {} };
+function layoutOf(surface) {
+  const saved = state.data?.prefs?.layouts;
+  return state.layoutDrafts[surface] || (saved && Object.hasOwn(saved, surface) ? saved[surface] : NO_LAYOUT);
+}
+/** An id from config.json as part of a surface name. What such a name can't hold is encoded. */
+const surfacePart = (id) => id.replace(/[^a-z0-9_-]/gi, (c) => `_${c.charCodeAt(0).toString(16)}_`).slice(0, 90);
+const isShown = (surface, id) => !layoutOf(surface).hidden.includes(id);
+/** A saved choice or switch, or `fallback` while it has never been changed. */
+const layoutOption = (surface, key, fallback) => layoutOf(surface).options?.[key] ?? fallback;
+/** `items` in the saved order without the hidden ones. `all` keeps those too. Every item needs an `id`. */
+function arranged(surface, items, { all = false } = {}) {
+  const byId = new Map(items.map((it) => [it.id, it]));
+  return arrangeIds([...byId.keys()], layoutOf(surface).order).filter((id) => all || isShown(surface, id)).map((id) => byId.get(id));
+}
+
+const customizeButton = (page) => html`<button type="button" class="icon-btn ${state.layoutEdit === page ? 'is-open' : ''}" data-key="customize" data-act="layout-edit" data-id="${page}" aria-expanded="${state.layoutEdit === page ? 'true' : 'false'}" aria-label="Customize" title="Customize">${icon('sliders', 'icon-sm')}</button>`;
+
+const layoutGroups = new Map(); // surface -> the ids its editor lists, in default order
+/** The panel behind customizeButton(page). Nothing until it's opened.
+    groups: [{ surface, title, items: [{ id, label, sub, icon, locked }], options: [{ key, label, sub, value, choices: [{ value, label }] }] }]
+    `locked` items can move but not be hidden. An option without `choices` is a switch. `value` is its default.
+    `footer` is optional markup for the bottom of the panel. */
+function layoutEditor(page, groups, footer = '') {
+  if (state.layoutEdit !== page) return '';
+  const changed = groups.some(({ surface }) => layoutOf(surface) !== NO_LAYOUT);
+  return html`<section class="card layout-editor" data-key="layout-editor" aria-label="Customize">
+    <div class="layout-head" data-key="head"><h2>Customize</h2>${changed && button('layout-reset', groups.map((g) => g.surface).join(' '), 'Reset', { cls: 'btn-ghost' })}${button('layout-done', page, 'Done')}</div>
+    <div class="layout-groups" data-key="groups">${groups.filter((g) => g.items?.length || g.options?.length).map(layoutGroup)}</div>
+    ${footer}
+  </section>`;
+}
+function layoutGroup({ surface, title, items = [], options = [] }) {
+  layoutGroups.set(surface, items.map((it) => it.id));
+  const drag = state.layoutDrag?.surface === surface ? state.layoutDrag.id : null;
+  return html`<div class="layout-group" data-key="${surface}" data-layout-group="${surface}">
+    ${title && html`<h3 data-key="title">${title}</h3>`}
+    ${options.map((o) => layoutOptionRow(surface, o))}
+    ${arranged(surface, items, { all: true }).map((it) => {
+      const on = isShown(surface, it.id);
+      return html`<div class="layout-row ${on ? '' : 'is-off'} ${drag === it.id ? 'is-dragging' : ''}" data-key="row-${it.id}" data-layout-id="${it.id}">
+        <button type="button" class="layout-grip" data-key="grip" aria-label="Move ${it.label}. Use the up and down arrow keys." title="Drag to move">${icon('grip', 'icon-sm')}</button>
+        ${it.icon && html`<span class="layout-icon" data-key="icon">${it.icon}</span>`}
+        <span class="row-main" data-key="label">${it.label}${it.sub && html`<span class="row-sub">${it.sub}</span>`}</span>
+        ${!it.locked && html`<button type="button" class="layout-switch" role="switch" data-key="show" data-act="layout-toggle" data-id="${surface}" data-arg="${it.id}" aria-checked="${on ? 'true' : 'false'}" aria-label="Show ${it.label}"><span class="switch"></span></button>`}
+      </div>`;
+    })}
+  </div>`;
+}
+function layoutOptionRow(surface, { key, label, sub, value, choices }) {
+  const current = layoutOption(surface, key, value);
+  if (!choices) {
+    return html`<button type="button" class="row switch-row" role="switch" data-key="opt-${key}" data-act="layout-option" data-id="${surface}" data-arg="${JSON.stringify([key, !current])}" aria-checked="${current ? 'true' : 'false'}"><span class="row-main">${label}${sub && html`<span class="row-sub">${sub}</span>`}</span><span class="switch"></span></button>`;
+  }
+  return html`<div class="layout-choice" data-key="opt-${key}"><span class="row-main" data-key="label">${label}${sub && html`<span class="row-sub">${sub}</span>`}</span>
+    <div class="seg" role="radiogroup" aria-label="${label}" data-key="seg" style="--seg-n:${choices.length}">${choices.map((c) => html`<button type="button" class="seg-btn" role="radio" data-key="${c.value}" data-act="layout-option" data-id="${surface}" data-arg="${JSON.stringify([key, c.value])}" aria-checked="${c.value === current ? 'true' : 'false'}">${c.label}</button>`)}</div></div>`;
+}
+
+const setLayoutDraft = (surface, change) => { state.layoutDrafts[surface] = { ...layoutOf(surface), ...change }; };
+/** Moves a row in the open editor to the place `to(from)` gives. False when it is already there. */
+function moveLayoutRow(surface, id, to) {
+  const { order } = layoutOf(surface);
+  const ids = arrangeIds(layoutGroups.get(surface) || [], order);
+  const from = ids.indexOf(id);
+  const target = clamp(to(from), 0, ids.length - 1);
+  if (from < 0 || target === from) return false;
+  ids.splice(target, 0, ids.splice(from, 1)[0]);
+  setLayoutDraft(surface, { order: mergeOrder(ids, order) });
+  return true;
+}
+
+const layoutSaves = new Set();
+/** Sends the draft. Changes made meanwhile go out in the next round, so they reach the Hub in order. */
+async function saveLayout(surface) {
+  if (layoutSaves.has(surface)) return;
+  layoutSaves.add(surface);
+  while (state.layoutDrafts[surface]) {
+    const draft = state.layoutDrafts[surface];
+    try {
+      const { prefs } = await request('/api/layout', { body: { surface, ...draft } });
+      if (state.data) state.data = { ...state.data, prefs };
+    } catch (err) {
+      toast(`Couldn't save the layout. ${err.message}`, 'bad');
+      delete state.layoutDrafts[surface];
+      break;
+    }
+    if (state.layoutDrag?.surface === surface) break; // saved again when it's dropped
+    if (state.layoutDrafts[surface] === draft) delete state.layoutDrafts[surface];
+  }
+  layoutSaves.delete(surface);
+  scheduleRender();
+}
+
+function endLayoutDrag() {
+  const drag = state.layoutDrag;
+  if (!drag) return;
+  state.layoutDrag = null;
+  render();
+  if (drag.moved) void saveLayout(drag.surface);
+}
+// On the document, because moving a row in the page ends its own hold on the pointer.
+document.addEventListener('pointerdown', (e) => {
+  const grip = e.target.closest('.layout-grip');
+  if (!grip || e.button !== 0) return;
+  state.layoutDrag = { surface: grip.closest('[data-layout-group]').dataset.layoutGroup, id: grip.closest('[data-layout-id]').dataset.layoutId, pointer: e.pointerId, moved: false };
+  render();
+});
+document.addEventListener('pointermove', (e) => {
+  const drag = state.layoutDrag;
+  if (!drag || e.pointerId !== drag.pointer) return;
+  const group = [...document.querySelectorAll('[data-layout-group]')].find((el) => el.dataset.layoutGroup === drag.surface && el.offsetParent);
+  if (!group) return;
+  const rows = [...group.querySelectorAll('.layout-row')];
+  const over = rows.filter((el) => el.dataset.layoutId !== drag.id && el.getBoundingClientRect().top + el.offsetHeight / 2 < e.clientY).length;
+  if (moveLayoutRow(drag.surface, drag.id, () => over)) { drag.moved = true; render(); }
+});
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, (e) => { if (e.pointerId === state.layoutDrag?.pointer) endLayoutDrag(); });
+document.addEventListener('keydown', (e) => {
+  const grip = e.target.closest?.('.layout-grip');
+  if (!grip || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  e.preventDefault();
+  const surface = grip.closest('[data-layout-group]').dataset.layoutGroup;
+  if (!moveLayoutRow(surface, grip.closest('[data-layout-id]').dataset.layoutId, (i) => i + (e.key === 'ArrowUp' ? -1 : 1))) return;
+  render();
+  void saveLayout(surface);
+});
+
+/** What the menu bar popover in Fleet.app shows. Machines go by name, since "This machine" is another one there. */
+function menuBarLayoutGroups() {
+  const [svcs, network] = splitServices(fleetServices());
+  const rows = (list) => list.map((svc) => ({ id: svc.id, label: svc.name, sub: svc.machineName, icon: serviceIconMarkup(svc) }));
+  return [
+    { surface: 'menubar', title: 'Sections', items: [['machines', 'Machines', 'mac'], ['services', 'Services', 'grid'], ['network', 'Network', 'globe']].map(([id, label, glyph]) => ({ id, label, icon: icon(glyph) })) },
+    { surface: 'menubar-machines', title: 'Machines', items: machines().map((m) => ({ id: m.id, label: m.name, icon: icon(isPc(m) ? 'windows' : 'mac') })) },
+    { surface: 'menubar-services', title: 'Services', items: rows(svcs) },
+    { surface: 'menubar-network', title: 'Network', items: rows(network) },
+  ];
+}
+
 /* Terminals open in the Rex app through the session's own link. A real link is used whenever the session
    already exists, because iOS may block a page from opening another app after a wait. */
 const isRexLink = (url) => /^rex:\/\/session\/session:[0-9a-f-]{36}$/.test(url || '');
@@ -2774,6 +2990,7 @@ function createTerm(id) {
     const text = e.clipboardData?.getData('text/plain');
     if (text) typeTerm(t, { paste: text });
   });
+  out.addEventListener('scroll', () => { t.at = out.scrollHeight - out.scrollTop - out.clientHeight < 24 ? 'end' : out.scrollTop; });
   input.addEventListener('focus', () => {
     out.scrollTop = out.scrollHeight;
     fitTerm(t);
@@ -2943,6 +3160,8 @@ function syncTerm() {
     if (!document.hidden) connectTerm(term);
   }
   if (!term.full && term.el.parentNode !== host) host.replaceChildren(term.el);
+  // Moving it, or the tile around it, scrolls it to the top.
+  if (!term.out.scrollTop && term.at) term.out.scrollTop = term.at === 'end' ? term.out.scrollHeight : term.at;
   enhanceTerm(term);
   if (state.terminalFocus === id) {
     state.terminalFocus = null;
@@ -3230,32 +3449,33 @@ function filesButton(m) {
   return html`<button type="button" class="power-btn" data-key="files-btn-${m.id}" data-act="files-open" data-id="${m.id}" aria-label="${label}" title="${label}">${icon('folder')}</button>`;
 }
 
-function machineCard(m) {
-  const confirmingPower = m.online && (!isPc(m) || !wakePhaseOf(m)) && state.confirm === `${m.id}:power`;
-  const timerOpen = isPc(m) && m.online && state.timerOpen === m.id && !confirmingPower;
-  const modeOpen = isPc(m) && m.online && state.modeOpen === m.id && !confirmingPower && !timerOpen;
+/** `art`: whether to draw the machine's picture. `shows(control)`: which buttons it has; see CARD_CONTROLS. */
+function machineCard(m, { art = true, shows = () => true } = {}) {
+  const confirmingPower = shows('power') && m.online && (!isPc(m) || !wakePhaseOf(m)) && state.confirm === `${m.id}:power`;
+  const timerOpen = shows('timer') && isPc(m) && m.online && state.timerOpen === m.id && !confirmingPower;
+  const modeOpen = shows('mode') && isPc(m) && m.online && state.modeOpen === m.id && !confirmingPower && !timerOpen;
   const popOpen = confirmingPower || timerOpen || modeOpen;
   const { tone, text } = machineStatus(m);
   return html`<article class="machine ${m.online ? '' : 'is-offline'} ${popOpen ? 'is-pop-open' : ''}" data-key="m-${m.id}" data-hue="${machineHue(m)}">
     <div class="machine-top" data-key="top">
       <span class="dot ${tone}" data-key="dot" title="${text}"></span>
       <div class="machine-top-right" data-key="controls">
-        ${modeControl(m)}
+        ${shows('mode') && modeControl(m)}
         ${!isPc(m) && m.online && m.keepAwake && html`<span class="machine-tag" data-key="awake" title="Kept awake">Awake</span>`}
-        ${isPc(m) && timerControl(m)}
-        ${powerControl(m)}
+        ${isPc(m) && shows('timer') && timerControl(m)}
+        ${shows('power') && powerControl(m)}
       </div>
     </div>
-    <div class="machine-art" data-key="art">${machineArt(m, 156)}</div>
+    ${art && html`<div class="machine-art" data-key="art">${machineArt(m, 156)}</div>`}
     <div class="machine-foot" data-key="foot">
       <div class="machine-text" data-key="text">
         <h2><a href="#/${encodeURIComponent(m.id)}">${machineLabel(m)}</a></h2>
         <p class="machine-sub ${tone === 'is-warn' || tone === 'is-bad' ? tone : ''}" title="${text}">${text}</p>
       </div>
       <div class="machine-actions" data-key="actions">
-        ${screenButton(m)}
-        ${terminalButton(m)}
-        <div class="machine-files" data-key="files"><span data-orbit-files-slot="${m.id}">${filesButton(m)}</span></div>
+        ${shows('screen') && screenButton(m)}
+        ${shows('terminal') && terminalButton(m)}
+        ${shows('files') && html`<div class="machine-files" data-key="files"><span data-orbit-files-slot="${m.id}">${filesButton(m)}</span></div>`}
       </div>
     </div>
   </article>`;
@@ -3375,10 +3595,10 @@ function fleetServiceRow(svc, { here = false, quick = false, pin = false } = {})
 
 const projectsLink = html`<a class="group-link" href="#/projects">All projects</a>`;
 
-function quickAccessSection() {
-  const pinned = quickAccess().map((id) => projects().find((svc) => svc.id === id) || serviceById(id)).filter(Boolean);
-  if (!pinned.length) return '';
-  return html`<section class="overview-section" data-key="quick-access">
+const pinnedServices = () => quickAccess().map((id) => projects().find((svc) => svc.id === id) || serviceById(id)).filter(Boolean);
+
+function quickAccessSection(pinned) {
+  return pinned.length > 0 && html`<section class="overview-section" data-key="quick-access">
     <div class="group-head"><h2>Quick access</h2>${projectsLink}</div>
     <div class="quick-grid">${pinned.map((svc) => html`<div class="card" data-key="quick-card-${svc.id}">${fleetServiceRow(svc, { quick: true })}</div>`)}</div>
   </section>`;
@@ -3388,24 +3608,67 @@ function networkSection(svcs) {
   return svcs.length > 0 && html`<div class="overview-section" data-key="network">${group('fleet-network', 'Network', svcs.map((svc) => fleetServiceRow(svc)))}</div>`;
 }
 
+const PICTURE_SIZES = [{ value: 'auto', label: 'Auto' }, { value: 'large', label: 'Large' }, { value: 'small', label: 'Small' }, { value: 'none', label: 'None' }];
+const CARD_CONTROLS = [
+  { id: 'mode', label: 'Energy mode', pc: true },
+  { id: 'timer', label: 'Shutdown timer', sub: 'While one is running', pc: true },
+  { id: 'power', label: 'Power' },
+  { id: 'screen', label: 'Screen' },
+  { id: 'terminal', label: 'Terminal' },
+  { id: 'files', label: 'Files' },
+];
+
+/** `surface` holds what the cards show; see machineCardsGroup. `compact`: whether an automatic picture is the small one on a phone. */
+function machineCards(list, surface, compact) {
+  const picture = layoutOption(surface, 'picture', 'auto');
+  const card = { art: picture !== 'none', shows: (id) => layoutOption(surface, id, true) };
+  const size = picture === 'auto' ? (compact ? 'is-compact' : '') : picture === 'large' ? '' : `is-compact is-${picture}`;
+  return list.length > 0 && html`<section class="machines ${size} ${list.length === 4 ? 'is-even' : ''}" data-key="machines" aria-label="Machines">${list.map((m) => machineCard(m, card))}</section>`;
+}
+const machineCardsGroup = (surface, list, sub) => ({ surface, title: 'Machine cards', items: [], options: list.length ? [
+  { key: 'picture', label: 'Picture', sub, value: 'auto', choices: PICTURE_SIZES },
+  ...CARD_CONTROLS.filter((c) => !c.pc || list.some(isPc)).map(({ id, label, sub: note }) => ({ key: id, label, sub: note, value: true })),
+] : [] });
+
 function overview() {
   const list = machines();
   const warnings = list.flatMap(notices);
   const [svcs, network] = splitServices(fleetServices());
+  const pinned = arranged('overview-quick', pinnedServices());
+  const shownSvcs = arranged('overview-services', svcs);
+  const quickShown = pinned.length > 0 && isShown('overview', 'quick');
+  const svcsShown = shownSvcs.length > 0 && isShown('overview', 'services');
+  const sections = arranged('overview', [
+    { id: 'quick', label: 'Quick access', body: () => quickAccessSection(pinned) },
+    { id: 'machines', label: 'Machines', body: () => machineCards(arranged('overview-machines', list), 'overview-cards', true) },
+    { id: 'services', label: 'Services', body: () => shownSvcs.length > 0 && html`<div class="overview-section" data-key="services">${group('fleet-services', 'Services', shownSvcs.map((svc) => fleetServiceRow(svc)), { action: quickShown ? '' : projectsLink })}</div>` },
+    { id: 'network', label: 'Network', body: () => networkSection(arranged('overview-network', network)) },
+    { id: 'accounts', label: 'Accounts', body: () => accountsSection() },
+  ], { all: true });
+  const bodies = sections.filter(({ id }) => isShown('overview', id)).map(({ body }) => body()).filter(Boolean);
+  const accountsLoading = !state.accounts && isShown('overview', 'accounts');
+  const serviceItem = (svc) => ({ id: svc.id, label: svc.name, sub: serviceMachineLabel(svc), icon: serviceIconMarkup(svc) });
   return html`
     <header class="hero" data-key="hero">
       <div class="hero-bar">
         <h1>${state.data.hubName || 'Fleet'}</h1>
+        ${customizeButton('overview')}
         ${mobileRefreshButton()}
       </div>
       ${connectionNotice()}
       ${warnings.length > 0 && html`<ul class="notices">${warnings.map((n) => html`<li class="notice ${n.bad ? 'is-bad' : ''}">${icon('alert', 'icon-sm')}<span>${n.text}</span></li>`)}</ul>`}
     </header>
-    ${quickAccessSection()}
-    <section class="machines is-compact ${list.length === 4 ? 'is-even' : ''}" data-key="machines" aria-label="Machines">${list.map(machineCard)}</section>
-    ${svcs.length > 0 && html`<div class="overview-section">${group('fleet-services', 'Services', svcs.map((svc) => fleetServiceRow(svc)), { action: quickAccess().length ? '' : projectsLink })}</div>`}
-    ${networkSection(network)}
-    ${accountsSection()}`;
+    ${layoutEditor('overview', [
+      { surface: 'overview', title: 'Sections', items: sections.map(({ id, label }) => ({ id, label })) },
+      { surface: 'overview-quick', title: 'Quick access', items: pinned.map((svc) => ({ ...serviceItem(svc), locked: true })) },
+      { surface: 'overview-machines', title: 'Machines', items: list.map((m) => ({ id: m.id, label: machineLabel(m), icon: icon(isPc(m) ? 'windows' : 'mac') })) },
+      machineCardsGroup('overview-cards', list, 'Auto is large, and small on a phone'),
+      { surface: 'overview-services', title: 'Services', items: svcs.map(serviceItem) },
+      { surface: 'overview-network', title: 'Network', items: network.map(serviceItem) },
+      { surface: 'overview-accounts', title: 'Accounts', options: [{ key: 'count', label: 'Shown at first', value: ACCOUNTS_SHOWN, choices: [3, ACCOUNTS_SHOWN, 12, 'All'].map((n) => ({ value: n, label: String(n) })) }] },
+    ], html`<a class="row layout-link" data-key="more" href="#/customize"><span class="row-main">Sidebar and menu bar</span>${icon('right', 'icon-sm')}</a>`)}
+    ${bodies.length ? bodies : !accountsLoading && html`<p class="dim overview-section" data-key="empty">Nothing to show here. Use Customize to bring sections back.</p>`}
+    ${!quickShown && !svcsShown && (pinned.length > 0 || svcs.length > 0) && html`<p class="overview-section" data-key="projects-link">${projectsLink}</p>`}`;
 }
 
 /* ==================== Accounts ==================== */
@@ -3485,8 +3748,9 @@ function accountsSection() {
   const row = (a) => (edit === a.id ? accountForm(a) : accountRow(a));
   const byName = (a, b) => a.name.localeCompare(b.name);
   const nextFirst = [...accounts].sort((a, b) => (a.due?.days ?? Infinity) - (b.due?.days ?? Infinity) || byName(a, b));
+  const count = layoutOption('overview-accounts', 'count', ACCOUNTS_SHOWN);
   // Keep every due-soon account visible, however many there are.
-  const shown = nextFirst.filter((a, i) => i < ACCOUNTS_SHOWN || a.due?.soon || edit === a.id);
+  const shown = nextFirst.filter((a, i) => count === 'All' || i < count || a.due?.soon || edit === a.id);
   const canExpand = accounts.length > 0;
   const list = state.accountsAll
     ? ACCOUNT_CATEGORIES.map(([id, label]) => {
@@ -3520,7 +3784,7 @@ function isOverviewRoute() {
 }
 
 function maybeFetchAccounts() {
-  if (document.hidden || state.error || !isOverviewRoute()) return;
+  if (document.hidden || state.error || !isOverviewRoute() || !isShown('overview', 'accounts')) return;
   if (Date.now() - state.accountsAt > ACCOUNTS_REFRESH_MS) {
     void fetchAccounts();
   }
@@ -3624,36 +3888,76 @@ async function deleteAccount(id) {
 }
 
 /* List pages behind the phone tab bar's Machines and Services tabs. */
-function listPage(title, body, { back = '' } = {}) {
+/** `customize`: { page, groups } for layoutEditor. Left out while there is nothing to arrange. */
+function listPage(title, body, { back = '', customize = null } = {}) {
+  const canCustomize = customize?.groups.some((g) => g.items.length > 0);
   return html`
     <header class="hero" data-key="hero">
       ${back && backButton(back)}
-      <div class="hero-bar"><h1>${title}</h1>${mobileRefreshButton()}</div>
+      <div class="hero-bar"><h1>${title}</h1>${canCustomize && customizeButton(customize.page)}${mobileRefreshButton()}</div>
       ${connectionNotice()}
     </header>
+    ${canCustomize && layoutEditor(customize.page, customize.groups)}
     ${body}`;
 }
+const allHiddenNote = html`<p class="overview-section dim" data-key="all-hidden">Everything here is hidden. Use Customize to bring it back.</p>`;
+const serviceLayoutItem = (svc, sub) => ({ id: svc.id, label: svc.name, sub, icon: serviceIconMarkup(svc) });
+/** Services in the order of `surface`. With `showOff` false, those that are off are left out, but never one with a problem or on its way up or down. */
+const arrangedServices = (surface, svcs, showOff) => arranged(surface, svcs)
+  .filter((svc) => showOff || svc.running || svc.degraded || svc.alert || serviceTransitionOf(svc, machineById(svc.machineId)));
 
 function machinesPage() {
-  const list = machines();
+  const all = machines();
+  const list = arranged('machines', all);
   return listPage('Machines', list.length > 0
-    ? html`<section class="machines ${list.length >= 4 ? 'is-compact' : ''} ${list.length === 4 ? 'is-even' : ''}" data-key="machines" aria-label="Machines">${list.map(machineCard)}</section>`
-    : html`<p class="dim" data-key="empty">No machines.</p>`);
+    ? machineCards(list, 'machines-cards', list.length >= 4)
+    : all.length > 0 ? allHiddenNote : html`<p class="dim" data-key="empty">No machines.</p>`, {
+    customize: { page: 'machines', groups: [
+      { surface: 'machines', title: 'Machines', items: all.map((m) => ({ id: m.id, label: machineLabel(m), icon: icon(isPc(m) ? 'windows' : 'mac') })) },
+      machineCardsGroup('machines-cards', all, 'Auto is large, and small on a phone with 4 or more machines'),
+    ] },
+  });
 }
 
 function servicesPage() {
   const [svcs, network] = splitServices(fleetServices());
-  return listPage('Services', svcs.length + network.length > 0
-    ? html`${svcs.length > 0 && html`<div class="overview-section" data-key="services"><div class="group-head"><h2>Watched</h2>${projectsLink}</div><div class="card">${svcs.map((svc) => fleetServiceRow(svc))}</div></div>`}${networkSection(network)}`
-    : html`<p class="dim" data-key="empty">No services.</p>`);
+  const showOff = layoutOption('services', 'showOff', true);
+  const sections = [
+    { id: 'watched', label: 'Watched', all: svcs, body: (list) => html`<div class="overview-section" data-key="services"><div class="group-head"><h2>Watched</h2>${projectsLink}</div><div class="card">${list.map((svc) => fleetServiceRow(svc))}</div></div>` },
+    { id: 'network', label: 'Network', all: network, body: networkSection },
+  ].filter(({ all }) => all.length > 0);
+  const shown = arranged('services', sections)
+    .map((s) => ({ ...s, list: arrangedServices(`services-${s.id}`, s.all, showOff) })).filter(({ list }) => list.length > 0);
+  const linkAlone = svcs.length > 0 && !shown.some(({ id }) => id === 'watched'); // the way to All projects is in that heading
+  return listPage('Services', sections.length > 0
+    ? html`${shown.map(({ list, body }) => body(list))}${!shown.length && allHiddenNote}
+      ${linkAlone && html`<div class="overview-section" data-key="projects-link">${projectsLink}</div>`}`
+    : html`<p class="dim" data-key="empty">No services.</p>`, {
+    customize: { page: 'services', groups: [
+      { surface: 'services', title: 'Sections', items: sections.map(({ id, label }) => ({ id, label })), options: [{ key: 'showOff', label: 'Show services that are off', value: true }] },
+      ...sections.map(({ id, label, all }) => ({ surface: `services-${id}`, title: label, items: all.map((svc) => serviceLayoutItem(svc, serviceMachineLabel(svc))) })),
+    ] },
+  });
 }
+
+/** Where a project runs, as an id that fits in a surface name: the machine's own, or the cloud host's name. */
+const projectHostId = (svc) => (svc.machineId === 'cloud' ? `cloud:${String(svc.machineName || 'other').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 90)}` : surfacePart(svc.machineId || 'other'));
 
 /** Grouped by where they run: your machines first, then each cloud host. */
 function projectsPage() {
-  const hosts = Map.groupBy(projects(), (svc) => serviceMachineLabel(svc) || 'Other');
-  return listPage('Projects', hosts.size > 0
-    ? html`<div class="projects" data-key="projects">${[...hosts].map(([host, list]) => group(`host-${host}`, host, list.map((svc) => fleetServiceRow(svc, { here: true, pin: true }))))}</div>`
-    : html`<p class="dim" data-key="empty">No projects.</p>`, { back: '#/services' });
+  const hosts = [...Map.groupBy(projects(), projectHostId)].map(([id, all]) => ({ id, all, label: serviceMachineLabel(all[0]) || 'Other' }));
+  const showOff = layoutOption('projects', 'showOff', true);
+  const shown = arranged('projects', hosts)
+    .map((h) => ({ ...h, list: arrangedServices(`projects:${h.id}`, h.all, showOff) })).filter(({ list }) => list.length > 0);
+  return listPage('Projects', shown.length > 0
+    ? html`<div class="projects" data-key="projects">${shown.map(({ id, label, list }) => group(`host-${id}`, label, list.map((svc) => fleetServiceRow(svc, { here: true, pin: true }))))}</div>`
+    : hosts.length > 0 ? allHiddenNote : html`<p class="dim" data-key="empty">No projects.</p>`, {
+    back: '#/services',
+    customize: { page: 'projects', groups: [
+      { surface: 'projects', title: 'Hosts', items: hosts.map(({ id, label }) => ({ id, label })), options: [{ key: 'showOff', label: 'Show projects that are off', value: true }] },
+      ...hosts.map(({ id, label, all }) => ({ surface: `projects:${id}`, title: label, items: all.map((svc) => serviceLayoutItem(svc, svc.group !== svc.name && svc.group)) })),
+    ] },
+  });
 }
 
 /* ==================== Drop page ==================== */
@@ -4025,6 +4329,24 @@ function shrinkJobs() {
   </ul>`;
 }
 
+const DROP_LIMITS = [{ value: 0, label: 'All' }, ...[5, 10, 20].map((n) => ({ value: n, label: String(n) }))];
+
+/** What to show of Received or Sent. A limit only counts unpinned items, so pins can't push new ones out of sight. */
+function limitDropList(id, list) {
+  const limit = layoutOption('drop', id, 0);
+  const max = list.filter((it) => it.pinned).length + limit;
+  if (!limit || list.length <= max) return { rows: list, more: '' };
+  const all = Boolean(state.dropAll[id]);
+  return {
+    rows: all ? list : list.slice(0, max),
+    more: html`<button type="button" class="row acc-more" data-key="drop-more-${id}" data-act="drop-all" data-id="${id}" aria-expanded="${all ? 'true' : 'false'}">${all ? 'Show less' : `Show all ${list.length}`}</button>`,
+  };
+}
+const dropSectionHead = (title, count) => html`<div class="drop-section-head">
+    <h2>${title}</h2>
+    <span class="drop-section-count">${count}</span>
+  </div>`;
+
 function dropPage() {
   if (state.drop?.authorized === false) {
     const hint = state.drop.detectedClient;
@@ -4063,21 +4385,14 @@ function dropPage() {
   const stagedTotalBytes = state.dropStaged.reduce((sum, st) => sum + (isNum(st.size) ? st.size : 0), 0);
   const canSendText = state.dropHasText && !state.dropUpload && (!isSecret || Boolean(selected));
 
-  return html`
-    <header class="hero" data-key="drop-hero">
-      ${backButton()}
-      <div class="drop-head ${state.dropDeviceOpen ? 'is-open' : ''}">
-        <h1>Drop</h1>
-        <div class="drop-head-right">
-          ${meObj && biometricButton()}
-          ${meObj && pushButton()}
-          ${meObj && html`<button type="button" class="icon-btn ${state.dropDeviceOpen ? 'is-open' : ''}" id="dropDeviceBtn" data-key="drop-device" data-act="drop-device-toggle" aria-haspopup="dialog" aria-expanded="${state.dropDeviceOpen ? 'true' : 'false'}" aria-label="Devices. This is ${meObj.name}" title="Devices">${icon(deviceIconName(meObj.kind))}</button>`}
-          ${mobileRefreshButton()}
-        </div>
-        ${state.dropDeviceOpen && dropDevicePanel()}
-      </div>
-      ${connectionNotice()}
-    </header>
+  const parts = arranged('drop', [{ id: 'send' }, { id: 'received' }, { id: 'sent' }]).map((it) => it.id);
+  const lists = parts.filter((id) => id !== 'send');
+  // A hidden Send box comes back, on top, while it holds something or is about to.
+  if (!parts.includes('send') && (state.dropBoxOpen || state.dropDrag || state.dropHasText || hasStaged || state.dropUpload)) parts.unshift('send');
+  const sentShown = lists.includes('sent') && sent.length > 0;
+  const nothing = !sentShown && !(lists.includes('received') && items.length > 0);
+
+  const box = html`
     <section class="drop-box ${state.dropDrag ? 'is-dragover' : ''} ${state.dropHasText && !hasStaged ? 'has-text' : ''} ${hasStaged ? 'has-staged' : ''} ${isSecret ? 'is-secret' : ''}" data-key="drop-box" aria-label="Send">
       <textarea class="drop-area" id="dropText" data-key="drop-textarea" aria-label="${isSecret ? 'Secret text to send' : 'Text or link to send'}" placeholder="${isSecret ? 'Secret text (10m, one-time)' : (isTouchDevice() ? 'Paste or type' : 'Drop, paste or type')}" ${new Safe(isSecret ? 'autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true"' : '')} ${new Safe(hasStaged ? 'hidden' : '')}></textarea>
       ${hasStaged && html`<div class="drop-staged" data-key="drop-staged">
@@ -4120,33 +4435,66 @@ function dropPage() {
             </div>`
           : state.dropHasText && html`<button type="button" class="btn btn-primary" data-key="drop-send" data-act="drop-send" ${new Safe(canSendText ? '' : 'disabled')}>${isSecret ? 'Send secret' : 'Send'}</button>`}
       </div>
-    </section>
+    </section>`;
+  const status = html`
     ${secretOnClipboard() && html`<div class="clip-clear" data-key="clip-clear">
       <span>Secret copied</span>
       <button type="button" class="btn" data-key="clip-clear-btn" data-act="drop-clipboard-clear">Clear clipboard</button>
     </div>`}
     ${revealedSecretCards()}
-    ${shrinkJobs()}
-    ${items.length === 0 && sent.length === 0 && revealedCount === 0
-      ? !state.drop?.shrink?.jobs?.length && html`<p class="drop-empty" data-key="drop-empty">Nothing here yet. Items disappear after 24 hours.</p>`
-      : html`
-        ${items.length > 0 && (sent.length > 0
-          ? html`<section class="drop-section" data-key="drop-sec-received" aria-label="Received">
-              <div class="drop-section-head">
-                <h2>Received</h2>
-                <span class="drop-section-count">${items.length}</span>
-              </div>
-              <ul class="drop-list" data-key="drop-list">${items.map((it) => dropItemRow(it, { isSent: false }))}</ul>
-            </section>`
-          : html`<ul class="drop-list" data-key="drop-list">${items.map((it) => dropItemRow(it, { isSent: false }))}</ul>`)}
-        ${sent.length > 0 && html`<section class="drop-section" data-key="drop-sec-sent" aria-label="Sent">
-          <div class="drop-section-head">
-            <h2>Sent</h2>
-            <span class="drop-section-count">${sent.length}</span>
-          </div>
-          <ul class="drop-list" data-key="drop-sent-list">${sent.map((it) => dropItemRow(it, { isSent: true }))}</ul>
-        </section>`}
-      `}`;
+    ${shrinkJobs()}`;
+  const body = {
+    send: () => box,
+    received: () => {
+      if (!items.length) return '';
+      const { rows, more } = limitDropList('received', items);
+      const list = html`<ul class="drop-list" data-key="drop-list">${rows.map((it) => dropItemRow(it, { isSent: false }))}</ul>${more}`;
+      return sentShown ? html`<section class="drop-section" data-key="drop-sec-received" aria-label="Received">${dropSectionHead('Received', items.length)}${list}</section>` : list;
+    },
+    sent: () => {
+      if (!sent.length) return '';
+      const { rows, more } = limitDropList('sent', sent);
+      return html`<section class="drop-section" data-key="drop-sec-sent" aria-label="Sent">
+        ${dropSectionHead('Sent', sent.length)}
+        <ul class="drop-list" data-key="drop-sent-list">${rows.map((it) => dropItemRow(it, { isSent: true }))}</ul>${more}
+      </section>`;
+    },
+  };
+  const empty = nothing && revealedCount === 0 && !state.drop?.shrink?.jobs?.length
+    && html`<p class="drop-empty" data-key="drop-empty">Nothing ${lists.length > 1 ? 'here' : lists[0]} yet. Items disappear after 24 hours.</p>`;
+  const boxFirst = parts[0] === 'send';
+
+  return html`
+    <header class="hero" data-key="drop-hero">
+      ${backButton()}
+      <div class="drop-head ${state.dropDeviceOpen ? 'is-open' : ''}">
+        <h1>Drop</h1>
+        <div class="drop-head-right">
+          ${meObj && biometricButton()}
+          ${meObj && pushButton()}
+          ${meObj && html`<button type="button" class="icon-btn ${state.dropDeviceOpen ? 'is-open' : ''}" id="dropDeviceBtn" data-key="drop-device" data-act="drop-device-toggle" aria-haspopup="dialog" aria-expanded="${state.dropDeviceOpen ? 'true' : 'false'}" aria-label="Devices. This is ${meObj.name}" title="Devices">${icon(deviceIconName(meObj.kind))}</button>`}
+          ${state.data && customizeButton('drop')}
+          ${mobileRefreshButton()}
+        </div>
+        ${state.dropDeviceOpen && dropDevicePanel()}
+      </div>
+      ${connectionNotice()}
+    </header>
+    ${state.data && layoutEditor('drop', [{
+      surface: 'drop',
+      items: [
+        { id: 'send', label: 'Send box', sub: 'When hidden, it comes back while you drop or paste something' },
+        { id: 'received', label: 'Received' },
+        { id: 'sent', label: 'Sent' },
+      ],
+      options: [
+        { key: 'received', label: 'Received items to show', sub: 'Pinned items always show', value: 0, choices: DROP_LIMITS },
+        { key: 'sent', label: 'Sent items to show', sub: 'Pinned items always show', value: 0, choices: DROP_LIMITS },
+      ],
+    }])}
+    ${boxFirst && box}
+    ${status}
+    ${parts.slice(boxFirst ? 1 : 0).map((id) => id === lists[0] && empty ? empty : body[id]())}`;
 }
 
 /** The select keeps its own value once touched, so set it from state after each patch. */
@@ -4157,13 +4505,20 @@ function syncDropSelect() {
   if (sel.value !== desired) sel.value = desired;
 }
 
+/** Brings the Send box into view when the layout may have put it out of sight. */
+function showDropBox() {
+  if (layoutOf('drop') !== NO_LAYOUT) document.querySelector('[data-key="drop-box"]')?.scrollIntoView({ block: 'nearest' });
+}
+
 function setDropText(value) {
+  if (!isShown('drop', 'send')) { state.dropBoxOpen = true; render(); }
   const input = document.getElementById('dropText');
   if (!input) return;
   input.value = value;
   state.dropHasText = value.trim() !== '';
   render();
   input.focus({ preventScroll: true });
+  showDropBox();
 }
 
 let lastLightboxHtml = '';
@@ -4268,30 +4623,57 @@ const group = (key, title, body, { action = '', note = '' } = {}) => html`
   <section data-key="${key}"><div class="group-head"><h2>${title}</h2>${action}</div><div class="card">${body}</div>${note && html`<p class="group-note">${note}</p>`}</section>`;
 const rate = (kbs) => kbs >= 1024 ? num(kbs / 1024, ' MB/s', 1) : num(kbs, ' KB/s');
 
-/** Live stats. Nothing here while the machine is offline. */
-function machineVitals(m) {
-  if (!m.online) return '';
+/** The layouts of a machine's page. */
+const machineSurface = (m, part = '') => `machine:${surfacePart(m.id)}${part && `:${part}`}`;
+
+/** What the System card can show: the ones with a meter, and the line below. `fits` keeps one in the editor while it has no value. */
+function machineStats(m) {
   const pc = isPc(m);
   const s = (pc ? m.sys : m) || {};
   const gpuPct = isNum(m.gpuPct) ? m.gpuPct : isNum(m.gpu?.utilPct) ? m.gpu.utilPct : null;
   const temp = m.gpu?.tempC;
   const hasRam = isNum(s.ramUsedGb) && s.ramTotalGb > 0;
-  const more = [
-    Array.isArray(m.loadAvg) && isNum(m.loadAvg[0]) && ['Load', num(m.loadAvg[0], '', 2)],
-    isNum(s.uptimeSec) && ['Uptime', fmtUptime(s.uptimeSec)],
-    m.battery?.present && ['Battery', `${num(m.battery.pct, '%')}${m.battery.onAc ? ' · On power' : ''}`, m.battery.onAc || m.battery.pct > 20 ? '' : m.battery.pct <= 10 ? 'is-bad' : 'is-warn'],
-    m.thermal && ['Thermal', m.thermal, m.thermal === 'Nominal' ? '' : m.thermal === 'Throttled' ? 'is-bad' : 'is-warn'],
-    m.gpu?.powerW > 0 && ['GPU power', num(m.gpu.powerW, ' W')],
-    isNum(s.rxKBs) && isNum(s.txKBs) && ['Network', `↓ ${rate(s.rxKBs)} · ↑ ${rate(s.txKBs)}`],
-  ].filter(Boolean);
-  return group('vitals', 'System', html`
-    <div class="sys-vitals" data-key="main">
-      ${vital('CPU', num(s.cpuPct, '%'), s.cpuPct)}
-      ${vital('GPU', isNum(temp) ? `${num(gpuPct, '%')} · ${num(temp, '°C')}` : num(gpuPct, '%'), gpuPct, temp >= 90 ? 'is-bad' : temp >= 83 ? 'is-warn' : '')}
-      ${vital('RAM', hasRam ? `${num(s.ramUsedGb, '', 1)} / ${num(s.ramTotalGb, ' GB', 1)}` : '–', hasRam ? s.ramUsedGb / s.ramTotalGb * 100 : null, pressureTone(m.memoryPressure))}
-      ${storageVital(s.diskFreeGb, s.diskTotalGb)}
-    </div>
-    ${more.length > 0 && html`<dl class="sys-more" data-key="more">${more.map(([label, value, tone = '']) => html`<div data-key="${label}"><dt>${label}</dt><dd class="${tone}">${value}</dd></div>`)}</dl>`}`);
+  return {
+    main: [
+      { id: 'cpu', label: 'CPU', body: vital('CPU', num(s.cpuPct, '%'), s.cpuPct) },
+      { id: 'gpu', label: 'GPU', body: vital('GPU', isNum(temp) ? `${num(gpuPct, '%')} · ${num(temp, '°C')}` : num(gpuPct, '%'), gpuPct, temp >= 90 ? 'is-bad' : temp >= 83 ? 'is-warn' : '') },
+      { id: 'ram', label: 'RAM', body: vital('RAM', hasRam ? `${num(s.ramUsedGb, '', 1)} / ${num(s.ramTotalGb, ' GB', 1)}` : '–', hasRam ? s.ramUsedGb / s.ramTotalGb * 100 : null, pressureTone(m.memoryPressure)) },
+      { id: 'storage', label: 'Storage', body: storageVital(s.diskFreeGb, s.diskTotalGb) },
+    ],
+    more: [
+      { id: 'load', label: 'Load', fits: !pc, value: Array.isArray(m.loadAvg) && isNum(m.loadAvg[0]) && num(m.loadAvg[0], '', 2) },
+      { id: 'uptime', label: 'Uptime', fits: true, value: isNum(s.uptimeSec) && fmtUptime(s.uptimeSec) },
+      { id: 'battery', label: 'Battery', fits: !pc && !m.online, value: m.battery?.present && `${num(m.battery.pct, '%')}${m.battery.onAc ? ' · On power' : ''}`, tone: !m.battery || m.battery.onAc || m.battery.pct > 20 ? '' : m.battery.pct <= 10 ? 'is-bad' : 'is-warn' },
+      { id: 'thermal', label: 'Thermal', fits: !pc, value: m.thermal, tone: m.thermal === 'Nominal' ? '' : m.thermal === 'Throttled' ? 'is-bad' : 'is-warn' },
+      { id: 'gpu-power', label: 'GPU power', fits: pc, value: m.gpu?.powerW > 0 && num(m.gpu.powerW, ' W') },
+      { id: 'network', label: 'Network', fits: true, value: isNum(s.rxKBs) && isNum(s.txKBs) && `↓ ${rate(s.rxKBs)} · ↑ ${rate(s.txKBs)}` },
+    ].filter((it) => it.value || it.fits),
+  };
+}
+
+/** Live stats. Nothing here while the machine is offline. */
+function machineVitals(m, stats) {
+  if (!m.online) return '';
+  const main = arranged(machineSurface(m, 'stats'), stats.main);
+  const more = arranged(machineSurface(m, 'stats-more'), stats.more).filter((it) => it.value);
+  return main.length + more.length > 0 && group('vitals', 'System', html`
+    ${main.length > 0 && html`<div class="sys-vitals" data-key="main" style="--stats:${main.length}">${main.map((it) => it.body)}</div>`}
+    ${more.length > 0 && html`<dl class="sys-more" data-key="more">${more.map(({ label, value, tone = '' }) => html`<div data-key="${label}"><dt>${label}</dt><dd class="${tone}">${value}</dd></div>`)}</dl>`}`);
+}
+
+/** The tiles and the app strip, in their saved order. The strip splits them into rows. With a screen, the first
+    tile of a row is the big one and the rest stack beside it; without one they share the width. */
+function machineBench(m, tiles) {
+  const shown = arranged(machineSurface(m, 'bench'), tiles).filter((t) => t.body);
+  if (!shown.length) return '';
+  const wide = isScreenLink(m.remote?.url);
+  const rows = [[]];
+  for (const t of shown) if (t.id === 'apps') rows.push([t], []); else rows.at(-1).push(t);
+  let rails = 0;
+  return html`<div class="bench ${wide ? 'has-screen' : ''}" data-key="bench">${rows.filter((row) => row.length).map((row) => {
+    const [first, ...rest] = wide || row[0].id === 'apps' ? row : [null, ...row];
+    return html`${first?.body}${rest.length > 0 && html`<div class="bench-rail" data-key="rail${rails++}">${rest.map((t) => t.body)}</div>`}`;
+  })}</div>`;
 }
 
 function machinePage(m) {
@@ -4300,11 +4682,57 @@ function machinePage(m) {
     : wakePhaseOf(m) ? 'Waking…' : 'Offline';
   const alerts = notices(m);
   const [svcs, network] = splitServices(fleetServices().filter((svc) => svc.machineId === m.id));
-  const screen = screenTile(m);
-  const drop = machineDropBox(m);
-  const terminal = terminalTile(m);
-  const main = screen && (terminal || screen);
-  const side = main === terminal ? screen : terminal;
+  const page = machineSurface(m);
+  const own = (part) => machineSurface(m, part);
+  const svcRows = (part, list) => arranged(own(part), list).map((svc) => fleetServiceRow(svc, { here: true }));
+  // A machine's only service sits in the app strip, if there is one to sit in.
+  const inStrip = svcs.length === 1 && m.apps && isShown(page, 'bench') && isShown(own('bench'), 'apps');
+  const svcShown = svcRows('services', svcs);
+  const networkShown = svcRows('network', network);
+  const terminal = { id: 'terminal', label: 'Terminal', fits: m.terminal, body: terminalTile(m) };
+  const drop = { id: 'drop', label: 'Drop box', fits: state.drop && canDropTo(m), body: machineDropBox(m) };
+  const screen = { id: 'screen', label: 'Screen', fits: isScreenLink(m.remote?.url), body: screenTile(m) };
+  const apps = { id: 'apps', label: 'Apps', fits: m.apps, body: appStrip(m, inStrip && isShown(page, 'services') && svcShown) };
+  const tiles = (screen.fits ? [terminal, drop, screen, apps] : [drop, terminal, apps]).filter((t) => t.fits);
+  const stats = machineStats(m);
+  const controls = machineControls(m);
+  const controlsShown = m.online ? arranged(own('controls'), controls) : [];
+  const wsl = wslSections(m);
+  const hasWsl = isPc(m) && (!m.online || m.wsl);
+  const sections = [
+    { id: 'system', label: 'System stats', fits: true, body: machineVitals(m, stats) },
+    { id: 'bench', label: 'Tiles', sub: tiles.map((t) => t.label).join(', '), fits: tiles.length, body: machineBench(m, tiles) },
+    { id: 'services', label: 'Services', sub: inStrip && 'Beside the apps', fits: svcs.length, body: !inStrip && svcShown.length > 0 && group('services', 'Services', svcShown) },
+    { id: 'wsl', label: 'WSL', fits: hasWsl, body: wsl.main, alert: wsl.alert },
+    { id: 'wsl-servers', label: 'WSL servers', fits: hasWsl, body: wsl.servers },
+    { id: 'wsl-docker', label: 'Docker', fits: hasWsl, body: wsl.docker },
+    { id: 'wsl-images', label: 'Docker images', fits: hasWsl, body: wsl.images },
+    { id: 'drops', label: 'Recent drops', fits: showsDrops(m), body: machineRecentDrops(m) },
+    { id: 'network', label: 'Network', fits: network.length, body: networkShown.length > 0 && group('network', 'Network', networkShown) },
+    { id: 'controls', label: 'Controls', fits: controls.length, body: controlsShown.length > 0 && group('controls', 'Controls', controlsShown.map((it) => it.body())) },
+  ].filter((it) => it.fits);
+  const svcItems = (list) => list.map((svc) => ({ id: svc.id, label: svc.name, icon: serviceIconMarkup(svc) }));
+  // One thing on its own is already covered by its section, unless it was hidden here while there were more.
+  const several = ({ surface, items }) => items.length > 1 || layoutOf(surface).hidden.length > 0;
+  const editor = () => layoutEditor(page, [
+    { surface: page, title: 'Sections', items: sections },
+    { surface: own('bench'), title: 'Tiles', items: tiles },
+    { surface: own('stats'), title: 'System stats', items: stats.main },
+    { surface: own('stats-more'), title: 'More stats', items: stats.more },
+    ...[
+      { surface: own('services'), title: 'Services', items: svcItems(svcs) },
+      { surface: own('apps'), title: 'Apps', items: (m.apps || []).map((app) => ({ id: app.id, label: app.name, locked: true })) },
+      { surface: own('network'), title: 'Network', items: svcItems(network) },
+      { surface: own('controls'), title: 'Controls', items: controls },
+    ].filter(several),
+    ...(hasWsl ? [{ surface: own('wsl'), title: 'WSL', options: [
+      { key: 'local', label: 'Show servers only the PC can reach', value: true },
+      { key: 'stopped', label: 'Show stopped containers', value: true },
+    ] }] : []),
+    ...(showsDrops(m) ? [{ surface: own('drops'), title: 'Recent drops', options: [
+      { key: 'count', label: 'How many to show', value: RECENT_DROPS, choices: [3, 5, 10, 20].map((n) => ({ value: n, label: n })) },
+    ] }] : []),
+  ]);
   return html`
     <header class="head is-bench" data-key="head-${m.id}" data-hue="${machineHue(m)}">
       ${backButton('#/machines')}
@@ -4312,6 +4740,7 @@ function machinePage(m) {
         <div class="head-title"><span class="head-art ${m.online ? '' : 'is-offline'}" data-key="art">${machineArt(m, 52)}</span><div class="head-copy"><h1>${machineLabel(m)}</h1><span class="bench-status"><span class="dot ${m.online ? '' : 'is-off'}"></span>${status}</span></div></div>
         <div class="head-actions">
           <div class="action-capsule" data-key="head-cap">${filesButton(m)}${mobileRefreshButton()}</div>
+          ${customizeButton(page)}
           ${powerControl(m)}
         </div>
       </div>
@@ -4319,17 +4748,8 @@ function machinePage(m) {
       ${alerts.length > 0 && html`<ul class="notices">${alerts.map((n) => html`<li class="notice ${n.bad ? 'is-bad' : ''}">${icon('alert', 'icon-sm')}<span>${noticeText(m, n)}</span></li>`)}</ul>`}
     </header>
     <div class="stack is-bench" data-key="stack-${m.id}" data-hue="${machineHue(m)}">
-      ${machineVitals(m)}
-      <div class="bench ${screen ? 'has-screen' : ''}" data-key="bench">
-        ${main}
-        ${(drop || side) && html`<div class="bench-rail" data-key="rail">${drop}${side}</div>`}
-        ${appStrip(m, svcs.length === 1 ? svcs[0] : null)}
-      </div>
-      ${(svcs.length > 1 || (svcs.length > 0 && !m.apps)) && group('services', 'Services', svcs.map((svc) => fleetServiceRow(svc, { here: true })))}
-      ${wslSection(m)}
-      ${machineRecentDrops(m)}
-      ${network.length > 0 && group('network', 'Network', network.map((svc) => fleetServiceRow(svc, { here: true })))}
-      ${m.online && machineControls(m)}
+      ${editor()}
+      ${arranged(page, sections, { all: true }).map((it) => isShown(page, it.id) ? it.body : it.alert)}
     </div>`;
 }
 
@@ -4385,10 +4805,10 @@ function wslContainerRow(m, c) {
   });
 }
 
-/** The PC's Linux side. Nothing here for PCs without WSL, or with an agent that doesn't report it. */
-function wslSection(m) {
+/** The PC's Linux side, as the page's sections. Nothing here for PCs without WSL, or with an agent that doesn't report it. */
+function wslSections(m) {
   const w = m.online && m.wsl;
-  if (!w) return '';
+  if (!w) return {};
   const empty = (text) => html`<p class="svc-empty-note" data-key="empty">${text}</p>`;
   const status = !w.running ? 'Stopped' : ['Running', isNum(w.uptimeSec) && `up ${fmtUptime(w.uptimeSec)}`].filter(Boolean).join(' · ');
   const head = html`<div class="row is-tall" data-key="distro">
@@ -4396,48 +4816,58 @@ function wslSection(m) {
     <span class="row-value wsl-value ${w.running ? '' : 'dim'}"><span class="dot ${!w.running ? 'is-off' : w.error ? 'is-warn' : ''}"></span>${status}</span>
     ${!w.running && html`<div class="svc-actions" data-key="start">${button('wsl-start', m.id, 'Start WSL', { cls: 'btn-primary', busy: isBusy(m.id, 'wsl-start'), busyLabel: 'Starting…' })}</div>`}
   </div>`;
-  if (!w.running || w.error) return group('wsl', 'WSL', head);
-  const { docker, servers, failedUnits } = w;
-  const containers = docker ? [...docker.containers].sort((a, b) => (b.state === 'running') - (a.state === 'running') || a.name.localeCompare(b.name)) : [];
+  // `alert` shows in place of a hidden WSL section, because problems always stay in view.
+  if (!w.running || w.error) return { main: group('wsl', 'WSL', head), alert: w.error && group('wsl', 'WSL', head) };
+  const { docker, failedUnits } = w;
+  const surface = machineSurface(m, 'wsl');
+  const allServers = layoutOption(surface, 'local', true);
+  const allContainers = layoutOption(surface, 'stopped', true);
+  const servers = w.servers.filter((s) => allServers || !s.local);
+  const failed = failedUnits.map((unit) => html`<div class="row" data-key="failed-${unit}"><span class="row-main">${unit}</span><span class="row-value wsl-value is-bad"><span class="dot is-bad"></span>Failed</span></div>`);
+  const containers = docker ? docker.containers.filter((c) => allContainers || !['exited', 'created'].includes(c.state)).sort((a, b) => (b.state === 'running') - (a.state === 'running') || a.name.localeCompare(b.name)) : [];
   const imagesId = `wsl:${m.id}:images`;
   const imagesOpen = Boolean(state.openSections[imagesId]);
-  return html`
-    ${group('wsl', 'WSL', html`${head}
+  return {
+    main: group('wsl', 'WSL', html`${head}
       <div class="wsl-vitals" data-key="vitals">
         ${vital('CPU', num(w.cpuPct, '%'), w.cpuPct)}
         ${vital('RAM', `${num(w.ramUsedGb, '', 1)} / ${num(w.ramTotalGb, ' GB', 1)}`, w.ramTotalGb ? w.ramUsedGb / w.ramTotalGb * 100 : null)}
         ${vital('Disk used', num(w.diskUsedGb, ' GB', 1), null)}
       </div>
-      ${failedUnits.map((unit) => html`<div class="row" data-key="failed-${unit}"><span class="row-main">${unit}</span><span class="row-value wsl-value is-bad"><span class="dot is-bad"></span>Failed</span></div>`)}`)}
-    ${group('wsl-servers', 'WSL servers', servers.length ? servers.map((s) => wslServerRow(m, s)) : empty('No servers running.'))}
-    ${docker && group('wsl-docker', 'Docker', !docker.running ? empty('Docker is stopped.') : containers.length ? containers.map((c) => wslContainerRow(m, c)) : empty('No containers.'))}
-    ${docker?.images.length > 0 && html`<section data-key="wsl-images">
+      ${failed}`),
+    alert: failed.length > 0 && group('wsl', 'WSL', failed),
+    servers: group('wsl-servers', 'WSL servers', servers.length ? servers.map((s) => wslServerRow(m, s)) : empty(w.servers.length ? 'No servers other devices can reach.' : 'No servers running.')),
+    docker: docker && group('wsl-docker', 'Docker', !docker.running ? empty('Docker is stopped.') : containers.length ? containers.map((c) => wslContainerRow(m, c)) : empty(docker.containers.length ? 'No running containers.' : 'No containers.')),
+    images: docker?.images.length > 0 && html`<section data-key="wsl-images">
       <button type="button" class="section-toggle" data-key="toggle" data-act="toggle-section" data-id="${imagesId}" aria-expanded="${imagesOpen ? 'true' : 'false'}"><h2>Docker images</h2><span>${docker.images.length}</span>${icon('down', 'icon-sm')}</button>
       ${imagesOpen && html`<div class="card" data-key="card">${docker.images.map((i) => html`<div class="row" data-key="img-${i.name}"><span class="row-main">${i.name}</span><span class="row-value mono">${i.size}</span></div>`)}</div>`}
-    </section>`}`;
+    </section>`,
+  };
 }
 
+/** The controls this machine has. Those it can't report on while it's offline are listed too, for the editor. */
 function machineControls(m) {
   if (!isPc(m)) {
-    if ('error' in m || !('keepAwake' in m)) return '';
-    return group('controls', 'Controls', html`
-      <button type="button" class="row is-tall switch-row" role="switch" data-key="awake" data-act="keep-awake" data-id="${m.id}" aria-checked="${m.keepAwake ? 'true' : 'false'}" ${new Safe(isBusy(m.id, 'keep-awake') ? 'disabled' : '')}>
+    if (m.online && ('error' in m || !('keepAwake' in m))) return [];
+    return [
+      { id: 'awake', label: 'Keep awake', body: () => html`<button type="button" class="row is-tall switch-row" role="switch" data-key="awake" data-act="keep-awake" data-id="${m.id}" aria-checked="${m.keepAwake ? 'true' : 'false'}" ${new Safe(isBusy(m.id, 'keep-awake') ? 'disabled' : '')}>
         <span class="row-main">Keep awake</span><span class="switch"></span>
-      </button>
-      ${m.screenShare && html`<button type="button" class="row is-tall switch-row" role="switch" data-key="share" data-act="screen-share" data-id="${m.id}" aria-checked="${m.screenShare.on ? 'true' : 'false'}" ${new Safe(isBusy(m.id, 'screen-share') ? 'disabled' : '')}>
+      </button>` },
+      m.screenShare && { id: 'share', label: 'View on phone', body: () => html`<button type="button" class="row is-tall switch-row" role="switch" data-key="share" data-act="screen-share" data-id="${m.id}" aria-checked="${m.screenShare.on ? 'true' : 'false'}" ${new Safe(isBusy(m.id, 'screen-share') ? 'disabled' : '')}>
         <span class="row-main">View on phone<span class="row-sub">${!m.screenShare.ready ? 'Needs setup on the Mac: scripts/mac-screen.sh setup' : isBusy(m.id, 'screen-share') ? 'Switching…' : 'Private Relay is off on this Mac while this is on. Turns off after 2 minutes without a viewer.'}</span></span><span class="switch"></span>
-      </button>`}`);
+      </button>` },
+    ].filter(Boolean);
   }
-  const mode = MODES.find((x) => x.id === m.mode);
-  return group('controls', 'Controls', html`
-    <div class="control" data-key="mode">
-      <div class="control-line"><span>Energy mode</span><span>${pendingModeOf(m) ? 'Switching…' : mode?.about || m.mode}</span></div>
+  return [
+    { id: 'mode', label: 'Energy mode', body: () => html`<div class="control" data-key="mode">
+      <div class="control-line"><span>Energy mode</span><span>${pendingModeOf(m) ? 'Switching…' : MODES.find((x) => x.id === m.mode)?.about || m.mode}</span></div>
       ${modeSegments(m)}
-    </div>
-    <div class="control" data-key="timer">
+    </div>` },
+    { id: 'timer', label: 'Auto-shutdown', body: () => html`<div class="control" data-key="timer">
       <div class="control-line"><span>Auto-shutdown</span><span>${timerStatusText(m.autoShutdown)}</span></div>
       ${timerSegments(m)}
-    </div>`);
+    </div>` },
+  ];
 }
 
 /* ==================== App shortcuts ==================== */
@@ -4452,8 +4882,9 @@ document.addEventListener('error', (e) => {
   render();
 }, true);
 
+const machineApps = (m) => arranged(machineSurface(m, 'apps'), m.apps);
 /** Apps as buttons in one strip, with the machine's service at the end when it has just one. */
-function appStrip(m, svc) {
+function appStrip(m, service) {
   if (!m.apps) return '';
   const editing = state.appEdit?.id === m.id;
   const toggle = editing || !m.apps.length
@@ -4461,8 +4892,8 @@ function appStrip(m, svc) {
     : html`<button type="button" class="icon-btn" data-key="apps-edit" data-act="apps-edit" data-id="${m.id}" aria-label="Edit apps" title="Edit apps">${icon('edit', 'icon-sm')}</button>`;
   return html`<section class="app-strip card" data-key="apps" aria-label="Apps">
     <div class="strip-line" data-key="line">
-      <div class="app-chips" data-key="chips">${m.apps.map((app) => appChip(m, app))}${toggle}</div>
-      ${svc && html`<div class="strip-service" data-key="service">${fleetServiceRow(svc, { here: true })}</div>`}
+      <div class="app-chips" data-key="chips">${machineApps(m).map((app) => appChip(m, app))}${toggle}</div>
+      ${service?.length > 0 && html`<div class="strip-service" data-key="service">${service}</div>`}
     </div>
     ${editing && html`<div class="strip-editor" data-key="editor">${appEditor(m)}</div>`}
   </section>`;
@@ -4497,7 +4928,7 @@ function appEditor(m) {
       <button type="button" class="icon-btn" data-act="${act}" data-id="${m.id}" data-arg="${app.id}" aria-label="${label} ${app.name}" title="${label}" ${new Safe(busy ? 'disabled' : '')}>${busy ? spinner() : icon(name, 'icon-sm')}</button></div>`;
   };
   return html`
-    ${m.apps.map((app) => row(app, 'app-remove', 'close', 'Remove'))}
+    ${machineApps(m).map((app) => row(app, 'app-remove', 'close', 'Remove'))}
     <label class="app-find" data-key="find"><span class="sr">Find an app to add</span><input class="field" id="appQuery-${m.id}" data-app-query="${m.id}" type="text" maxlength="100" placeholder="Find an app to add" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search"></label>
     ${matches.map((app) => row(app, 'app-add', 'plus', 'Add'))}
     ${error ? html`<div class="row dim" data-key="error">${error}</div>`
@@ -4526,10 +4957,11 @@ function dropMachine() {
 
 function machineDropBox(m) {
   if (!state.drop || m.id === resolvedThisDeviceId() || !canDropTo(m)) return '';
-  const hasText = Boolean(state.machineText[m.id]);
+  const text = state.machineText[m.id] || '';
+  const hasText = text.trim() !== '';
   return html`<section class="bench-drop" data-key="drop" aria-label="Drop to ${m.name}">
     <div class="drop-box ${state.dropDrag ? 'is-dragover' : ''} ${hasText ? 'has-text' : ''}" data-key="box">
-      <textarea class="drop-area" id="machineText-${m.id}" data-machine-text="${m.id}" data-key="text" aria-label="Text or link to send to ${m.name}" placeholder="${isTouchDevice() ? 'Paste or type' : 'Drop, paste or type'}"></textarea>
+      <textarea class="drop-area" id="machineText-${m.id}" data-machine-text="${m.id}" data-key="text" aria-label="Text or link to send to ${m.name}" placeholder="${isTouchDevice() ? 'Paste or type' : 'Drop, paste or type'}">${text}</textarea>
       ${state.dropUpload && html`<div class="drop-upload-status" data-key="progress"><span>Uploading ${state.dropUpload.name} · ${state.dropUpload.pct}%</span>${meter(state.dropUpload.pct)}</div>`}
       <div class="drop-bar" data-key="bar">
         <div class="drop-bar-left">
@@ -4544,14 +4976,14 @@ function machineDropBox(m) {
   </section>`;
 }
 
+const showsDrops = (m) => Boolean(state.drop) && state.drop.authorized !== false && (m.id === resolvedThisDeviceId() || canDropTo(m));
 function machineRecentDrops(m) {
-  if (!state.drop || state.drop.authorized === false) return '';
+  if (!showsDrops(m)) return '';
   const mine = m.id === resolvedThisDeviceId();
-  if (!mine && !canDropTo(m)) return '';
   // Secrets sent here are revealed on the Drop page, which has the card for it.
   const recent = (mine ? sortedDropItems().filter((it) => it.kind !== 'secret') : sortedSentDropItems().filter((it) => it.target === m.id))
     .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, RECENT_DROPS);
+    .slice(0, layoutOption(machineSurface(m, 'drops'), 'count', RECENT_DROPS));
   if (!recent.length) return '';
   return html`<section data-key="recent-drops">
     <div class="group-head"><h2>${mine ? 'Recent drops' : 'Recently sent'}</h2><a class="group-link" href="#/drop">Open Drop</a></div>
@@ -4574,7 +5006,7 @@ async function sendMachineText(id) {
   // Keep the text if sending failed, or if it was edited meanwhile.
   if (data && input.value.trim() === text) {
     input.value = '';
-    state.machineText[id] = false;
+    state.machineText[id] = '';
     render();
   }
 }
@@ -4657,21 +5089,35 @@ function renderServiceRow(row, svc, m, idx, secId) {
   </div>`;
 }
 
-function renderServiceSection(sec, svc, m) {
+function renderServiceSection(sec, svc, m, startOpen = false) {
   const body = sec.rows && sec.rows.length > 0
     ? sec.rows.map((r, i) => renderServiceRow(r, svc, m, i, sec.id))
     : sec.emptyNote
       ? html`<p class="svc-empty-note">${sec.emptyNote}</p>`
       : '';
   if (sec.collapsed) {
-    const id = `${svc.id}:${sec.id}`;
-    const open = Boolean(state.openSections[id]);
+    // Toggled is kept apart for each default, so changing the default always shows right away.
+    const id = `${svc.id}:${sec.id}${startOpen ? ':open' : ''}`;
+    const open = Boolean(state.openSections[id]) !== startOpen;
     return html`<section data-key="${sec.id}">
       <button type="button" class="section-toggle" data-key="toggle" data-act="toggle-section" data-id="${id}" aria-expanded="${open ? 'true' : 'false'}"><h2>${sec.title}</h2><span>${sec.summary}</span>${icon('down', 'icon-sm')}</button>
       ${open && html`<div class="card" data-key="card">${body}</div>`}
     </section>`;
   }
   return group(sec.id || `sec-${sec.title}`, sec.title, body);
+}
+
+/* Ids in a service's layouts that no section or fact can have. */
+const FACTS_ID = ':facts';
+const STATUS_ID = ':status';
+/** [id, item] pairs. A second item with the same id gets one of its own. */
+function withUniqueIds(list, idOf) {
+  const seen = {};
+  return list.map((it) => {
+    const id = idOf(it);
+    seen[`:${id}`] = (seen[`:${id}`] || 0) + 1;
+    return [seen[`:${id}`] > 1 ? `${id}#${seen[`:${id}`]}` : id, it];
+  });
 }
 
 function servicePage(svc) {
@@ -4722,6 +5168,33 @@ function servicePage(svc) {
   const facts = svc.facts || [];
   const alert = !transition && svc.alert;
   const statusDot = alert ? toneClass(alert.tone) : dotClass;
+  const surface = `service:${svc.id}`;
+  const factSurface = `${surface}:facts`;
+  const hiddenWarning = (on, id, warn) => warn && !isShown(on, id) && 'Shown while there is a warning';
+  const factItems = facts.length > 0 ? [
+    { id: STATUS_ID, label: 'Status', locked: true, body: html`<div><dt>Status</dt><dd class="${alert ? toneClass(alert.tone) : ''}"><span class="dot ${statusDot}"></span>${(alert && alert.status) || statusLabel}</dd></div>` },
+    ...withUniqueIds(facts, (f) => f.label).map(([id, f]) => ({
+      id, label: f.label, warn: Boolean(toneClass(f.tone)), sub: hiddenWarning(factSurface, id, toneClass(f.tone)),
+      body: html`<div><dt>${f.label}</dt><dd class="${toneClass(f.tone)}">${f.at ? ago(f.at) : f.value}</dd></div>`,
+    })),
+  ] : [];
+  let shownFacts = arranged(factSurface, factItems, { all: true }).filter((f) => f.warn || (isShown(surface, FACTS_ID) && isShown(factSurface, f.id)));
+  if (shownFacts.every((f) => f.id === STATUS_ID)) shownFacts = []; // the header shows it, like on pages without facts
+  const statusInHead = !shownFacts.some((f) => f.id === STATUS_ID);
+  // Sections without an id are numbered by the Hub, which changes when one before them is gone. The title doesn't.
+  const sectionItems = withUniqueIds(sections, (s) => /^sec-\d+$/.test(s.id) ? s.title : s.id).map(([id, s]) => {
+    const openKey = s.collapsed && /^[\w-]{1,35}$/.test(id) && `open-${id}`;
+    return { id, label: s.title, locked: s.id === 'error', openKey, body: () => renderServiceSection({ ...s, id }, svc, m, Boolean(openKey && layoutOption(surface, openKey, false))) };
+  });
+  const blocks = [
+    facts.length > 0 && { id: FACTS_ID, label: 'Key facts', sub: hiddenWarning(surface, FACTS_ID, factItems.some((f) => f.warn)), body: () => html`<dl class="card svc-facts" data-key="svc-facts">${shownFacts.map((f) => f.body)}</dl>` },
+    ...sectionItems,
+  ].filter(Boolean);
+  const shownBlocks = arranged(surface, blocks, { all: true }).filter((b) => b.id === FACTS_ID ? shownFacts.length > 0 : b.locked || isShown(surface, b.id));
+  const openOptions = sectionItems.filter((s) => s.openKey).map((s) => ({ key: s.openKey, label: `Open ${s.label} by default`, value: false }));
+  // An id the Hub wouldn't accept in a layout name just can't be customized. A saved layout can always be reset.
+  const canCustomize = /^[a-z0-9:_-]{1,106}$/i.test(svc.id)
+    && (facts.length > 0 || sections.length > 1 || openOptions.length > 0 || [surface, factSurface].some((s) => layoutOf(s) !== NO_LAYOUT));
   const external = (link, key) => link && webUrl(link.url) && html`<a class="btn" data-key="${key}" href="${webUrl(link.url)}" target="_blank" rel="noopener">${link.label}</a>`;
 
   return html`
@@ -4733,7 +5206,7 @@ function servicePage(svc) {
           <div class="svc-title">
             <h1>${svc.name}</h1>
             <ul class="facts">
-              ${facts.length === 0 && html`<li><span class="dot ${statusDot}"></span>${statusLabel}</li>`}
+              ${statusInHead && html`<li><span class="dot ${statusDot}"></span>${statusLabel}</li>`}
               <li>${m ? html`<a class="fact-link" href="#/${encodeURIComponent(m.id)}">${machineLabel(m)}</a>` : svc.machineName}</li>
               ${url && html`<li><button type="button" class="fact-link" data-key="svc-copy" data-act="copy-text" data-arg="${url}" title="Copy address" aria-label="Copy address ${hostDisplay}">${hostDisplay}</button></li>`}
               ${svc.description && html`<li>${svc.description}</li>`}
@@ -4745,22 +5218,23 @@ function servicePage(svc) {
           ${state.confirm !== `remove:${svc.id}` && headControls}
           ${removeControl(svc)}
           ${pinButton(svc)}
+          ${canCustomize && customizeButton(surface)}
           ${mobileRefreshButton()}
         </div>
       </div>
       ${connectionNotice()}
     </header>
-    <div class="svc-body" data-key="body-svc-${svc.id}">
+    ${layoutEditor(surface, [
+      { surface, title: 'Sections', items: blocks, options: openOptions },
+      { surface: factSurface, title: 'Key facts', items: factItems },
+    ])}
+    ${(alert || shownBlocks.length > 0) && html`<div class="svc-body" data-key="body-svc-${svc.id}">
       ${alert && html`<div class="svc-alert ${toneClass(alert.tone)}" data-key="svc-alert" role="status">
         <div><strong>${alert.title}</strong>${alert.text && html`<p>${alert.text}</p>`}</div>
         ${external(alert.link, 'svc-alert-link')}
       </div>`}
-      ${facts.length > 0 && html`<dl class="card svc-facts" data-key="svc-facts">
-        <div><dt>Status</dt><dd class="${alert ? toneClass(alert.tone) : ''}"><span class="dot ${statusDot}"></span>${(alert && alert.status) || statusLabel}</dd></div>
-        ${facts.map((f) => html`<div><dt>${f.label}</dt><dd class="${toneClass(f.tone)}">${f.at ? ago(f.at) : f.value}</dd></div>`)}
-      </dl>`}
-      ${sections.map((s) => renderServiceSection(s, svc, m))}
-    </div>`;
+      ${shownBlocks.map((b) => b.body())}
+    </div>`}`;
 }
 
 /* ==================== Shell rendering ==================== */
@@ -4829,7 +5303,9 @@ function navMachineRow(m, active) {
     meta = html`${spinner()}<span class="nav-tag is-warn">${busyLabel}</span>`;
   } else if (m.online) {
     let tag = '';
-    if (timerText) {
+    if (!layoutOption('sidebar', 'status', true)) {
+      // Only the dot. Waking, stopping and alerts still show.
+    } else if (timerText) {
       tag = html`<span class="nav-tag is-warn mono">${timerText}</span>`;
     } else if (pendingMode) {
       tag = spinner();
@@ -4962,18 +5438,47 @@ function syncNativeGlass() {
   try { window.webkit.messageHandlers.fleetApp.postMessage({ type: 'glass', animated, ...layout }); } catch { /* not in Fleet.app */ }
 }
 
+const navLinks = [
+  { id: 'overview', label: 'Overview', glyph: 'home', href: '#/', locked: true },
+  { id: 'drop', label: 'Drop', glyph: 'inbox', href: '#/drop' },
+  { id: 'projects', label: 'Projects', glyph: 'layers', href: '#/projects' },
+  { id: 'machines', label: 'Machines', glyph: 'mac', href: '#/machines' },
+  { id: 'services', label: 'Services', glyph: 'grid', href: '#/services' },
+];
+/** The phone's tab bar. Projects is reached from Services there. */
+const tabItems = navLinks.filter((l) => l.id !== 'projects');
+/** What the sidebar can show, in default order. Machines, Services and Network are blocks that list their own rows. */
+function sidebarItems() {
+  const [services, network] = splitServices(fleetServices());
+  return [
+    ...navLinks.slice(0, 3),
+    { id: 'machines', label: 'Machines', glyph: 'mac', rows: machines() },
+    { id: 'services', label: 'Services', glyph: 'grid', rows: services },
+    { id: 'network', label: 'Network', glyph: 'globe', rows: network },
+  ].filter((it) => !it.rows || it.rows.length > 0);
+}
+/** The same, as arranged. A block with nothing left to show is dropped. */
+function shownSidebar() {
+  const hideOff = layoutOption('sidebar', 'hideOff', false);
+  const isOff = (svc) => !svc.running && !svc.degraded && !svc.busy && !serviceTransitionOf(svc, machineById(svc.machineId));
+  return arranged('sidebar', sidebarItems()).map((it) => !it.rows ? it
+    : { ...it, rows: arranged(`sidebar-${it.id}`, it.rows).filter((row) => it.id === 'machines' || !hideOff || !isOff(row)) })
+    .filter((it) => !it.rows || it.rows.length > 0);
+}
+
 // `tab` is the section the route belongs to, so a machine page keeps the Machines tab lit.
 function renderNav(current, tab, currentSvc) {
   const hubName = state.data?.hubName || 'Fleet';
   const list = machines();
-  const [ownServices, network] = splitServices(fleetServices());
-  const svcs = [...ownServices, ...network];
+  const svcs = fleetServices();
+  const items = shownSidebar();
+  const tabs = arranged('tabs', tabItems);
   const tabHref = tab === 'overview' ? '#/' : `#/${tab}`;
   const activeHref = currentSvc ? serviceHref(currentSvc) : current ? `#/${encodeURIComponent(current.id)}` : tabHref;
   const dropCount = state.drop?.stats?.count || 0;
   const footTime = state.data && !state.error ? clock(state.receivedAt) : '';
   const allWarnings = list.flatMap(notices);
-  const onlineCount = list.filter((m) => m.online).length;
+  const layoutSig = JSON.stringify([items.map((it) => [it.id, it.rows?.map((row) => row.id)]), tabs.map((t) => t.id), layoutOption('sidebar', 'status', true)]);
 
   const machineSig = list.map((m) => {
     const waking = wakePhaseOf(m) || '';
@@ -4990,10 +5495,13 @@ function renderNav(current, tab, currentSvc) {
     return `${svc.id}:${svc.name}:${svc.icon || ''}:${svc.category || ''}:${svc.running ? 1 : 0}:${svc.streaming ? 1 : 0}:${svc.degraded ? 1 : 0}:${tr || ''}:${svc.busy || startBusy ? 1 : 0}:${svc.startAction?.action || ''}:${svc.startAction?.label || ''}:${svc.statusText || ''}:${svc.choice?.value || ''}`;
   }).join(',');
   const warnSig = allWarnings.map((n) => `${n.id}:${n.bad ? 1 : 0}:${n.text}`).join('|');
-  const structKey = `${hubName}|d:${dropCount}|err:${state.error ? 1 : 0}|has:${state.data ? 1 : 0}|m:${machineSig}|s:${svcSig}|w:${warnSig}|u:${state.updateAllowed ? 1 : 0}${state.updating ? 1 : 0}`;
+  const structKey = `${hubName}|d:${dropCount}|err:${state.error ? 1 : 0}|has:${state.data ? 1 : 0}|m:${machineSig}|s:${svcSig}|w:${warnSig}|u:${state.updateAllowed ? 1 : 0}${state.updating ? 1 : 0}|l:${layoutSig}|c:${tab === 'customize' ? 1 : 0}`;
+  const pillKey = `${activeHref}|${layoutSig}|${allWarnings.length > 0 ? 1 : 0}|${glassLayoutQuery.matches ? 1 : 0}`;
 
   if (structKey !== lastNavStructKey) {
-    const navItem = (href, name, label, note, cls = '') => html`<button type="button" class="nav-item ${cls}" data-key="nav-${href}" data-href="${href}" ${new Safe(href === tabHref ? 'aria-current="page"' : '')}>${icon(name)}<span class="nav-label">${label}</span>${note && html`<span class="nav-note">${note}</span>`}</button>`;
+    const navItem = ({ href, glyph, label }, cls, note) => html`<button type="button" class="nav-item ${cls}" data-key="${cls}-${href}" data-href="${href}" ${new Safe(href === tabHref ? 'aria-current="page"' : '')}>${icon(glyph)}<span class="nav-label">${label}</span>${note && html`<span class="nav-note">${note}</span>`}</button>`;
+    const navBlock = ({ id, label, rows }) => html`<div class="nav-section" data-key="nav-sec-${id}"><span>${label}</span>${id === 'machines' && html`<span class="nav-section-count">${rows.filter((m) => m.online).length}/${rows.length}</span>`}</div>
+      ${rows.map((row) => id === 'machines' ? navMachineRow(row, row === current) : navServiceRow(row, row === currentSvc))}`;
     const anyBad = allWarnings.some((n) => n.bad);
     const alertIds = new Set(allWarnings.map((n) => n.id));
     const alertHref = alertIds.size === 1 ? `#/${encodeURIComponent([...alertIds][0])}` : '#/';
@@ -5010,25 +5518,16 @@ function renderNav(current, tab, currentSvc) {
 
     patch($nav, html`
       <div class="nav-brand" data-key="nav-brand">${inFleetApp ? appBrand : hubName}</div>
-      ${navItem('#/', 'home', 'Overview')}
-      ${navItem('#/drop', 'inbox', 'Drop', dropCount > 0 && String(dropCount))}
-      ${navItem('#/projects', 'layers', 'Projects', '', 'nav-wide')}
-      ${navItem('#/machines', 'mac', 'Machines', '', 'nav-tab')}
-      ${navItem('#/services', 'grid', 'Services', '', 'nav-tab')}
-      ${list.length > 0 && html`<div class="nav-section" data-key="nav-sec-machines"><span>Machines</span><span class="nav-section-count">${onlineCount}/${list.length}</span></div>`}
-      ${list.map((m) => navMachineRow(m, m === current))}
-      ${ownServices.length > 0 && html`<div class="nav-section" data-key="nav-sec-services"><span>Services</span></div>`}
-      ${ownServices.map((svc) => navServiceRow(svc, svc === currentSvc))}
-      ${network.length > 0 && html`<div class="nav-section" data-key="nav-sec-network"><span>Network</span></div>`}
-      ${network.map((svc) => navServiceRow(svc, svc === currentSvc))}
+      ${items.map((it) => it.rows ? navBlock(it) : navItem(it, 'nav-wide', it.id === 'drop' && dropCount > 0 && String(dropCount)))}
+      ${tabs.map((t) => navItem(t, 'nav-tab'))}
       <div class="nav-bottom" data-key="nav-bottom">
         ${allWarnings.length > 0 && html`<button type="button" class="nav-alert ${anyBad ? 'is-bad' : ''}" data-key="nav-alert" data-href="${alertHref}" title="${alertTitle}">${icon('alert', 'icon-sm')}<span class="nav-alert-text">${alertLabel}</span></button>`}
-        <div class="nav-foot" data-key="nav-foot">${footContent}${updateButton}</div>
+        <div class="nav-foot" data-key="nav-foot">${footContent}${updateButton}<a class="icon-btn ${tab === 'customize' ? 'is-open' : ''}" data-key="customize" href="#/customize" aria-label="Customize sidebar" title="Customize sidebar" ${new Safe(tab === 'customize' ? 'aria-current="page"' : '')}>${icon('sliders')}</a></div>
       </div>`);
     lastNavStructKey = structKey;
     lastNavHref = activeHref;
     lastNavFoot = footTime;
-    return `${activeHref}|${list.map((m) => m.id).join(',')}|${svcs.map((s) => s.id).join(',')}|${allWarnings.length > 0 ? 1 : 0}|${glassLayoutQuery.matches ? 1 : 0}`;
+    return pillKey;
   }
 
   if (activeHref !== lastNavHref) {
@@ -5043,12 +5542,41 @@ function renderNav(current, tab, currentSvc) {
     if (timeEl) timeEl.textContent = footTime;
     lastNavFoot = footTime;
   }
-  return `${activeHref}|${list.map((m) => m.id).join(',')}|${svcs.map((s) => s.id).join(',')}|${allWarnings.length > 0 ? 1 : 0}|${glassLayoutQuery.matches ? 1 : 0}`;
+  return pillKey;
+}
+
+/** Where the sidebar and the phone's tabs are edited. Its editors are always open and each has its own Reset. */
+function customizePage() {
+  const withIcon = ({ id, label, glyph, locked }) => ({ id, label, locked, icon: icon(glyph) });
+  const blocks = sidebarItems();
+  const rowItems = (id) => (blocks.find((it) => it.id === id)?.rows || []).map((row) => id === 'machines'
+    ? { id: row.id, label: machineLabel(row), icon: icon(isPc(row) ? 'windows' : 'mac') }
+    : { id: row.id, label: row.name, sub: serviceMachineLabel(row), icon: serviceIconMarkup(row) });
+  const editors = [
+    ['Sidebar', [
+      { surface: 'sidebar', title: 'Sections', items: blocks.map(withIcon), options: [
+        { key: 'status', label: 'Show machine status', sub: 'Mode, timer, Awake and battery', value: true },
+        { key: 'hideOff', label: 'Hide services that are off', value: false },
+      ] },
+      { surface: 'sidebar-machines', title: 'Machines', items: rowItems('machines') },
+      { surface: 'sidebar-services', title: 'Services', items: rowItems('services') },
+      { surface: 'sidebar-network', title: 'Network', items: rowItems('network') },
+    ]],
+    ['Phone tabs', [{ surface: 'tabs', items: tabItems.map(withIcon) }]],
+    ['Menu bar', menuBarLayoutGroups()],
+  ].map(([title, groups]) => [title, groups.filter((g) => g.items?.length || g.options?.length)]).filter(([, groups]) => groups.length > 0);
+  return listPage('Customize', html`
+    <p class="group-note" data-key="note">Changes show on all your devices. What you hide here stays on the other pages.</p>
+    ${editors.map(([title, groups]) => html`<section class="card layout-editor" data-key="edit-${title}" aria-label="${title}">
+      <div class="layout-head" data-key="head"><h2>${title}</h2>${button('layout-reset', groups.map((g) => g.surface).join(' '), 'Reset', { cls: 'btn-ghost', disabled: groups.every((g) => layoutOf(g.surface) === NO_LAYOUT) })}</div>
+      <div class="layout-groups" data-key="groups">${groups.map(layoutGroup)}</div>
+    </section>`)}`, { back: '#/' });
 }
 const LIST_PAGES = {
   machines: { title: 'Machines', page: machinesPage },
   services: { title: 'Services', page: servicesPage },
   projects: { title: 'Projects', page: projectsPage },
+  customize: { title: 'Customize', page: customizePage },
 };
 function render() {
   if (renderRaf) {
@@ -5415,7 +5943,9 @@ async function run(id, action, body, { key = action, timeoutMs, onStart, onDone,
   onStart?.();
   render();
   try {
-    onDone?.(await request(`/api/machines/${encodeURIComponent(id)}/action`, { body: { action, ...body }, timeoutMs }));
+    // Sent on its own line: inside `onDone?.(…)` it would be skipped whenever there is no onDone.
+    const res = await request(`/api/machines/${encodeURIComponent(id)}/action`, { body: { action, ...body }, timeoutMs });
+    onDone?.(res);
   } catch (err) {
     onError?.();
     toast(err.message, 'bad');
@@ -5494,6 +6024,29 @@ const actions = {
     }
     state.quickBusy = false;
     render();
+  },
+  'layout-edit': (page) => { state.layoutEdit = state.layoutEdit === page ? null : page; render(); },
+  'layout-done': () => { state.layoutEdit = null; render(); },
+  'layout-toggle': (surface, id) => {
+    const { hidden } = layoutOf(surface);
+    setLayoutDraft(surface, { hidden: hidden.includes(id) ? hidden.filter((x) => x !== id) : [...hidden, id] });
+    render();
+    void saveLayout(surface);
+  },
+  'layout-option': (surface, arg) => {
+    const [key, value] = JSON.parse(arg);
+    setLayoutDraft(surface, { options: { ...layoutOf(surface).options, [key]: value } });
+    render();
+    void saveLayout(surface);
+  },
+  'layout-reset': (list) => {
+    const before = list.split(' ').map((surface) => [surface, layoutOf(surface)]).filter(([, layout]) => layout !== NO_LAYOUT);
+    const apply = (layouts) => {
+      for (const [surface, layout] of layouts) { state.layoutDrafts[surface] = layout; void saveLayout(surface); }
+      render();
+    };
+    apply(before.map(([surface]) => [surface, NO_LAYOUT]));
+    toast('Back to the default.', 'ok', () => apply(before));
   },
   'accounts-toggle': () => { state.accountsAll = !state.accountsAll; render(); },
   'account-new': () => openAccountEditor('new'),
@@ -5637,6 +6190,7 @@ const actions = {
     state.dropTarget = deviceId;
     if (isShrinking()) state.shrinkTarget = deviceId;
     writeStoredTarget(deviceId);
+    state.dropBoxOpen = !isShown('drop', 'send');
     navigateToHash('#/drop');
   },
   'copy-text': (_id, text) => { if (text) void copyText(text); },
@@ -5691,6 +6245,7 @@ const actions = {
     render();
   },
   'drop-expand': (id) => { state.dropExpandedId = state.dropExpandedId === id ? null : id; render(); },
+  'drop-all': (id) => { state.dropAll[id] = !state.dropAll[id]; render(); },
   'drop-pick': () => { document.getElementById('dropFileInput')?.click(); },
   'drop-secret-toggle': () => {
     if (state.dropStaged.length > 0) return;
@@ -6372,6 +6927,7 @@ async function sendDropText() {
   if (data && (isSecret ? input.value === rawText : input.value.trim() === text)) {
     input.value = '';
     state.dropHasText = false;
+    state.dropBoxOpen = false;
     if (isSecret) state.dropSecret = false;
     render();
   }
@@ -6867,6 +7423,7 @@ function stageDropFiles(fileList) {
     });
   }
   render();
+  showDropBox();
 }
 
 function removeStagedDrop(id) {
@@ -6967,8 +7524,9 @@ const $toast = document.getElementById('toast');
 
 function onRouteChange() {
   clearAllRevealedSecrets();
-  Object.assign(state, { confirm: null, timerOpen: null, modeOpen: null, appEdit: null, accountEdit: null, dropDrag: false, dropPreviewId: null, dropPreviewZoom: false, dropPreviewStatus: 'idle', dropMenuId: null, dropDeviceOpen: false });
+  Object.assign(state, { confirm: null, timerOpen: null, modeOpen: null, appEdit: null, accountEdit: null, layoutEdit: null, layoutDrag: null, dropDrag: false, dropPreviewId: null, dropPreviewZoom: false, dropPreviewStatus: 'idle', dropMenuId: null, dropDeviceOpen: false });
   if (routeId() === 'drop') clearAppBadgeSafe();
+  else state.dropBoxOpen = false;
   render();
   maybeFetchAccounts();
 }
@@ -7060,8 +7618,9 @@ document.addEventListener('input', (e) => {
   if (e.target.dataset.appQuery && state.appEdit) { state.appEdit.query = e.target.value; scheduleRender(); }
   if (e.target.dataset.machineText) {
     const id = e.target.dataset.machineText;
-    const hasText = e.target.value.trim() !== '';
-    if (hasText !== Boolean(state.machineText[id])) { state.machineText[id] = hasText; scheduleRender(); }
+    const hadText = Boolean(state.machineText[id]?.trim());
+    state.machineText[id] = e.target.value;
+    if (hadText !== (e.target.value.trim() !== '')) scheduleRender();
   }
   if (e.target.id === 'deviceNameInput') state.dropDeviceName = e.target.value;
   if (e.target.id === 'dropText') {
@@ -7142,8 +7701,9 @@ document.addEventListener('drop', (e) => {
   if (!text?.trim()) return;
   if (!machine) { setDropText(text); return; }
   const input = document.getElementById(`machineText-${machine.id}`);
+  if (!input) return toast('The drop box is hidden on this page.', 'bad');
   input.value = text;
-  state.machineText[machine.id] = true;
+  state.machineText[machine.id] = text;
   render();
   input.focus({ preventScroll: true });
 });
@@ -7170,6 +7730,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape' && (state.confirm || state.timerOpen || state.modeOpen)) actions.cancel();
   else if (e.key === 'Escape' && state.appEdit) actions['apps-done']();
+  else if (e.key === 'Escape' && state.layoutEdit) actions['layout-done']();
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && routeId() === 'drop' && state.dropStaged.length > 0 && !state.dropUpload) {
     e.preventDefault();
     void sendStagedDrop();
@@ -7221,7 +7782,7 @@ function setupSwipeBack() {
   };
   $pane.addEventListener('touchstart', (e) => {
     release();
-    if (e.touches.length !== 1 || e.target.closest('input, textarea, select') || scrollsSideways(e.target)) return;
+    if (e.touches.length !== 1 || e.target.closest('input, textarea, select, .layout-grip') || scrollsSideways(e.target)) return;
     const view = $page.querySelector('.route-view:not([hidden])');
     const button = view?.querySelector('.back-btn');
     if (!button?.offsetParent) return;

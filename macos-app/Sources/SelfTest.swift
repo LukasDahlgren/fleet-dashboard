@@ -20,6 +20,7 @@ enum SelfTest {
         do {
             try online()
             hues()
+            try menuBarLayout()
             try offline()
             try transitions()
             try dropIdentity()
@@ -87,6 +88,68 @@ enum SelfTest {
         let services = [("pc:lumex-browser", "lumex"), ("railway-shop", "railway"), ("railway-api", "railway"), ("cloudflare-site", "cloudflare")]
         check("colors: services match the web UI",
               services.map { Hue.service(FleetService(id: $0.0, icon: $0.1)) } == [.pink, .pink, .blue, .sky])
+    }
+
+    private static func menuBarLayout() throws {
+        func fleet(_ menuBar: String?) throws -> FleetSnapshot {
+            let layout = menuBar.map { #","menuBar":\#($0)"# } ?? ""
+            let json = #"{"machines":[{"id":"air"},{"id":"pc"},{"id":"m1pro"}],"fleetServices":[{"id":"a"},{"id":"vpn","category":"network"},{"id":"b"},{"id":"dns","category":"network"}]\#(layout)}"#
+            return try JSONDecoder().decode(FleetSnapshot.self, from: Data(json.utf8))
+        }
+        func shown(_ fleet: FleetSnapshot) -> [String] {
+            fleet.popoverBlocks.map { block in
+                switch block {
+                case .warnings(let machines): "warnings " + machines.map(\.id).joined(separator: " ")
+                case .machine(let machine): machine.id
+                case .services(let list): "services " + list.map(\.id).joined(separator: " ")
+                case .network(let list): "network " + list.map(\.id).joined(separator: " ")
+                }
+            }
+        }
+        let standard = ["air", "pc", "m1pro", "services a b", "network vpn dns"]
+        let plain = try fleet(nil)
+        check("menu bar: everything is shown when nothing is saved", plain.menuBar == nil && shown(plain) == standard)
+
+        let custom = try fleet(#"{"sections":{"order":["network","machines","services"],"hidden":[]},"machines":{"order":["m1pro","gone","air","pc"],"hidden":["pc"]},"services":{"order":["b","a"],"hidden":[]},"network":{"order":[],"hidden":["dns"]}}"#)
+        check("menu bar: layout decoded", custom.menuBar == MenuBarLayout(
+            sections: .init(order: ["network", "machines", "services"]),
+            machines: .init(order: ["m1pro", "gone", "air", "pc"], hidden: ["pc"]),
+            services: .init(order: ["b", "a"]), network: .init(hidden: ["dns"])))
+        check("menu bar: saved order, without the hidden ones", shown(custom) == ["network vpn", "m1pro", "air", "services b a"])
+        check("menu bar: the app still knows every machine and service in the usual order",
+              custom.machines == plain.machines && custom.services == plain.services)
+        check("menu bar: layout is kept in the cache",
+              try JSONDecoder().decode(FleetSnapshot.self, from: JSONEncoder().encode(custom)) == custom)
+
+        // The same cases as "layout order" in `tests/layouts.test.mjs`.
+        let arrange = MenuBarLayout.List.arrange
+        check("menu bar: something new shows up where it is by default",
+              arrange(["a", "b", "c"], []) == ["a", "b", "c"]
+                  && arrange(["a", "b", "c"], ["c", "a", "b"]) == ["c", "a", "b"]
+                  && arrange(["a", "b", "c"], ["c", "gone", "a"]) == ["c", "a", "b"]
+                  && arrange(["new", "a", "b"], ["b", "a"]) == ["new", "b", "a"]
+                  && arrange(["a", "new", "newer", "b"], ["b", "a"]) == ["b", "a", "new", "newer"]
+                  && arrange([], ["a"]) == [])
+
+        check("menu bar: hidden sections are left out",
+              shown(try fleet(#"{"sections":{"order":[],"hidden":["machines","network"]}}"#)) == ["services a b"])
+        check("menu bar: a section with everything hidden is left out",
+              shown(try fleet(#"{"services":{"hidden":["a","b"]}}"#)) == ["air", "pc", "m1pro", "network vpn dns"])
+        check("menu bar: everything can be hidden",
+              try fleet(#"{"sections":{"hidden":["machines","services","network"]}}"#).popoverBlocks.isEmpty)
+        for malformed in ["null", "7", #""x""#, "[]", "{}", #"{"sections":[],"machines":null,"services":{"order":"b","hidden":7},"network":{"hidden":[1]}}"#] {
+            check("menu bar: malformed layout is ignored: \(malformed)", shown(try fleet(malformed)) == standard)
+        }
+        check("menu bar: one malformed list leaves the others",
+              shown(try fleet(#"{"machines":{"order":5,"hidden":["air"]},"services":"x"}"#)) == ["pc", "m1pro", "services a b", "network vpn dns"])
+
+        var full = try Fixture.load("fleet-online")
+        full.machines[1].sys?.diskFreeGb = 40
+        let id = full.machines[1].id
+        let visible = shown(full)
+        full.menuBar = MenuBarLayout(machines: .init(hidden: [id]))
+        check("menu bar: a hidden machine's warning stays",
+              !visible.contains("warnings \(id)") && shown(full).first == "warnings \(id)" && !shown(full).contains(id))
     }
 
     private static func offline() throws {
@@ -802,6 +865,17 @@ enum Render {
             var streaming = on
             streaming.services[0].statusText = "Streaming"
             var results = [draw("online", folder) { $0.apply(.success(on)) }]
+            results.append(draw("menu-bar-arranged", folder) {
+                var arranged = on
+                arranged.machines[0].diskFreeGb = 10
+                arranged.menuBar = MenuBarLayout(sections: .init(order: ["services", "machines"]), machines: .init(hidden: [on.machines[0].id]))
+                $0.apply(.success(arranged))
+            })
+            results.append(draw("menu-bar-hidden", folder) {
+                var hidden = on
+                hidden.menuBar = MenuBarLayout(sections: .init(hidden: ["machines", "services", "network"]))
+                $0.apply(.success(hidden))
+            })
             results.append(draw("switching-closing", folder) {
                 $0.apply(.success(on))
                 $0.markForTesting(modeSwitching: "pc", to: .high, at: Date())

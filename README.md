@@ -15,7 +15,8 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - `hub/shrink.mjs` — Shrinks photos and videos sent through Drop, with `ffmpeg`, `sips` and `cwebp`
   - `hub/accounts.mjs` — Accounts: the services you use and pay for, with costs, renewal dates and reminders
   - `hub/logos.mjs` — Finds and saves the logos shown in Accounts
-  - `hub/prefs.mjs` — App shortcuts and pinned processes per machine, saved to the gitignored `prefs.json` so every browser shares them
+  - `hub/layouts.mjs` — What each page, the sidebar and the menu bar show, and in what order
+  - `hub/prefs.mjs` — Layouts, app shortcuts and pinned processes per machine, saved to the gitignored `prefs.json` so every browser shares them
   - `hub/services/` — Guardrailed service registry, declarative probe/control drivers (`http`, `tcp`, `process`, `launchd`, `docker`, `file`), and pluggable adapters (`adapters/lumex.mjs`, and `adapters/tailscale.mjs` for the Hub Mac's connection and the devices on your tailnet)
   - `hub/cloud/` — Railway and Cloudflare apps and Google Drive storage shown as services, with alerts
   - `hub/public/` — The PWA in one static file, styled after Lumex (`design.md` in the Lumex repo): Overview plus a page per machine and per service. Each machine and service has its own color, picked automatically; green, yellow and red only show status
@@ -66,6 +67,17 @@ To build, install and restart in one go, run `build-fleet` from any folder. Flee
 2. Copy `config.example.json` → `config.json` (set `mac.name` to `"M1 Pro"`, verify PC `agentUrl` and `macAddress`).
 3. Run `./scripts/install-mac-launchd.sh --install`.
 4. *(Optional)* Expose clean HTTPS over your tailnet only: `tailscale serve --bg http://127.0.0.1:8788`.
+
+## Customize
+
+Press the sliders button on a page to choose what it shows. Drag a row by its handle to move it, or select the handle and use the arrow keys. Changes are saved on the Hub, so all your devices match. **Reset** goes back to the default.
+
+- **Sidebar, phone tabs and menu bar**: the sliders button at the bottom of the sidebar, or **Sidebar and menu bar** in the Overview's panel.
+- **Overview, Machines, Services, Projects and Drop**: sections, items and options such as picture size or hiding services that are off.
+- **Machine pages**: sections, tiles, stats, services, apps, controls and options. Each machine has its own.
+- **Service pages**: sections and key facts. Each service has its own.
+
+Hiding something only changes that page. Warnings and alerts always show, and new machines and services show up by themselves.
 
 ## Files
 

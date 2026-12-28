@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { processKey } from './processes.mjs';
 import { MAX_APPS } from './apps.mjs';
+import { MAX_LAYOUTS, readLayouts, validateLayout } from './layouts.mjs';
 
 export const MAX_PINS = 20;
 export const MAX_NAME_LENGTH = 100;
@@ -53,12 +54,12 @@ const readQuickAccess = (stored) => (Array.isArray(stored) ? [...new Set(stored.
 
 /** Preferences kept in memory and mirrored to a JSON file on the Hub. */
 export function createPrefsStore(filePath, machineIds) {
-  let prefs = { pinnedProcesses: {}, apps: {}, quickAccess: [] };
+  let prefs = { pinnedProcesses: {}, apps: {}, quickAccess: [], layouts: {} };
   try {
     const stored = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     // Skip machines that have since left config.json instead of rejecting the whole file.
     const known = Object.entries(stored?.pinnedProcesses || {}).filter(([id]) => machineIds.includes(id));
-    prefs = { ...validatePrefs({ pinnedProcesses: Object.fromEntries(known) }, machineIds), apps: readApps(stored?.apps, machineIds), quickAccess: readQuickAccess(stored?.quickAccess) };
+    prefs = { ...validatePrefs({ pinnedProcesses: Object.fromEntries(known) }, machineIds), apps: readApps(stored?.apps, machineIds), quickAccess: readQuickAccess(stored?.quickAccess), layouts: readLayouts(stored?.layouts) };
   } catch (err) {
     if (err?.code !== 'ENOENT') console.error(`[fleet-dashboard] Ignoring unreadable ${filePath}: ${err.message}`);
   }
@@ -91,6 +92,14 @@ export function createPrefsStore(filePath, machineIds) {
       if (pinned === (others.length < prefs.quickAccess.length)) return prefs;
       if (pinned && others.length >= MAX_QUICK_ACCESS) throw new Error(`Quick access has room for ${MAX_QUICK_ACCESS}. Unpin something first.`);
       return save({ ...prefs, quickAccess: pinned ? [...others, id] : others });
+    },
+    /** Replaces one part of the UI's layout. An empty one goes back to the default. */
+    setLayout(input) {
+      const { surface, layout } = validateLayout(input);
+      const { [surface]: previous, ...others } = prefs.layouts;
+      if (!layout && !previous) return prefs;
+      if (layout && Object.keys(others).length >= MAX_LAYOUTS) throw new Error('Too many saved layouts. Reset one first.');
+      return save({ ...prefs, layouts: layout ? { ...others, [surface]: layout } : others });
     },
     removeApp(machineId, appId) {
       const list = prefs.apps[machineId] || [];

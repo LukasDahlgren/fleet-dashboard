@@ -455,19 +455,19 @@ test('validatePrefs trims, removes duplicates and rejects bad input', () => {
 test('prefs store persists, merges per machine and survives a damaged file', (t) => {
   const file = path.join(tempDir(t), 'prefs.json');
   const store = createPrefsStore(file, ['mac', 'pc']);
-  assert.deepEqual(store.get(), { pinnedProcesses: {}, apps: {}, quickAccess: [] });
+  assert.deepEqual(store.get(), { pinnedProcesses: {}, apps: {}, quickAccess: [], layouts: {} });
   store.update({ pinnedProcesses: { mac: ['Lumex'] } });
   store.update({ pinnedProcesses: { pc: ['caddy'] } });
-  const expected = { pinnedProcesses: { mac: ['Lumex'], pc: ['caddy'] }, apps: {}, quickAccess: [] };
+  const expected = { pinnedProcesses: { mac: ['Lumex'], pc: ['caddy'] }, apps: {}, quickAccess: [], layouts: {} };
   assert.deepEqual(createPrefsStore(file, ['mac', 'pc']).get(), expected);
   assert.throws(() => store.update({ pinnedProcesses: { mac: [''] } }));
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), expected);
   // A machine removed from config.json doesn't take the other pins with it.
-  assert.deepEqual(createPrefsStore(file, ['pc']).get(), { pinnedProcesses: { pc: ['caddy'] }, apps: {}, quickAccess: [] });
+  assert.deepEqual(createPrefsStore(file, ['pc']).get(), { pinnedProcesses: { pc: ['caddy'] }, apps: {}, quickAccess: [], layouts: {} });
 
   t.mock.method(console, 'error', () => {});
   fs.writeFileSync(file, '{ not json');
-  assert.deepEqual(createPrefsStore(file, ['mac']).get(), { pinnedProcesses: {}, apps: {}, quickAccess: [] });
+  assert.deepEqual(createPrefsStore(file, ['mac']).get(), { pinnedProcesses: {}, apps: {}, quickAccess: [], layouts: {} });
 });
 
 test('Hub API resolves pins for a Windows agent and guards POST /api/prefs', async (t) => {
@@ -498,17 +498,17 @@ test('Hub API resolves pins for a Windows agent and guards POST /api/prefs', asy
     fetch(`${base}/api/prefs`, { method: 'POST', headers, body: JSON.stringify(body) });
   const pins = { pinnedProcesses: { pc: ['steam', 'lumex'] } };
 
-  assert.deepEqual((await fleet()).prefs, { pinnedProcesses: {}, apps: {}, quickAccess: [] });
+  assert.deepEqual((await fleet()).prefs, { pinnedProcesses: {}, apps: {}, quickAccess: [], layouts: {} });
   assert.equal((await post(pins, {})).status, 403);
   assert.equal((await post(pins, { 'X-Fleet-Action': '1', Origin: 'https://evil.example' })).status, 403);
   assert.equal((await post({ pinnedProcesses: { nope: [] } })).status, 400);
   assert.equal(fs.existsSync(prefsPath), false);
 
-  assert.deepEqual(await (await post(pins)).json(), { ok: true, prefs: { ...pins, apps: {}, quickAccess: [] } });
-  assert.deepEqual(JSON.parse(fs.readFileSync(prefsPath, 'utf8')), { ...pins, apps: {}, quickAccess: [] });
+  assert.deepEqual(await (await post(pins)).json(), { ok: true, prefs: { ...pins, apps: {}, quickAccess: [], layouts: {} } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(prefsPath, 'utf8')), { ...pins, apps: {}, quickAccess: [], layouts: {} });
 
   const data = await fleet();
-  assert.deepEqual(data.prefs, { ...pins, apps: {}, quickAccess: [] });
+  assert.deepEqual(data.prefs, { ...pins, apps: {}, quickAccess: [], layouts: {} });
   assert.deepEqual(data.machines[0].pinnedProcs, [
     { name: 'steam', running: false, pct: null },
     { name: 'lumex', running: true, pct: 0 },

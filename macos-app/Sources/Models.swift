@@ -6,15 +6,18 @@ struct FleetSnapshot: Codable, Equatable, Sendable {
     var hubName: String?
     var machines: [Machine]
     var services: [FleetService]
+    /// Left out by the Hub until the menu bar has been customized.
+    var menuBar: MenuBarLayout?
 
     private enum CodingKeys: String, CodingKey {
-        case hubName, machines, fleetServices
+        case hubName, machines, fleetServices, menuBar
     }
 
-    init(hubName: String? = nil, machines: [Machine], services: [FleetService] = []) {
+    init(hubName: String? = nil, machines: [Machine], services: [FleetService] = [], menuBar: MenuBarLayout? = nil) {
         self.hubName = hubName
         self.machines = machines
         self.services = services
+        self.menuBar = menuBar
     }
 
     init(from decoder: Decoder) throws {
@@ -22,6 +25,7 @@ struct FleetSnapshot: Codable, Equatable, Sendable {
         hubName = try c.decodeIfPresent(String.self, forKey: .hubName)
         machines = try c.decode(LossyArray<Machine>.self, forKey: .machines).elements
         services = try c.decodeIfPresent(LossyArray<FleetService>.self, forKey: .fleetServices)?.elements ?? []
+        menuBar = try? c.decode(MenuBarLayout.self, forKey: .menuBar)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -29,6 +33,106 @@ struct FleetSnapshot: Codable, Equatable, Sendable {
         try c.encodeIfPresent(hubName, forKey: .hubName)
         try c.encode(machines, forKey: .machines)
         try c.encode(services, forKey: .fleetServices)
+        try c.encodeIfPresent(menuBar, forKey: .menuBar)
+    }
+}
+
+/// The order and hidden ids of each list in the popover, set on the Hub's Customize page. Anything missing
+/// or malformed counts as the default.
+struct MenuBarLayout: Codable, Equatable, Sendable {
+    struct List: Codable, Equatable, Sendable {
+        var order: [String] = []
+        var hidden: [String] = []
+
+        init(order: [String] = [], hidden: [String] = []) {
+            self.order = order
+            self.hidden = hidden
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            order = (try? c.decode([String].self, forKey: .order)) ?? []
+            hidden = (try? c.decode([String].self, forKey: .hidden)) ?? []
+        }
+
+        /// `items` in the saved order, without the hidden ones.
+        func arranged<Item: Identifiable>(_ items: [Item]) -> [Item] where Item.ID == String {
+            Self.arrange(items.map(\.id), order: order)
+                .filter { !hidden.contains($0) }
+                .compactMap { id in items.first { $0.id == id } }
+        }
+
+        /// The same as `arrangeIds` in the web UI: an id the layout doesn't know yet goes after the one it follows by default.
+        static func arrange(_ ids: [String], order: [String] = []) -> [String] {
+            var out = order.filter(ids.contains)
+            for (i, id) in ids.enumerated() where !out.contains(id) {
+                out.insert(id, at: i == 0 ? 0 : (out.firstIndex(of: ids[i - 1]) ?? -1) + 1)
+            }
+            return out
+        }
+    }
+
+    var sections = List()
+    var machines = List()
+    var services = List()
+    var network = List()
+
+    init(sections: List = List(), machines: List = List(), services: List = List(), network: List = List()) {
+        self.sections = sections
+        self.machines = machines
+        self.services = services
+        self.network = network
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sections = (try? c.decode(List.self, forKey: .sections)) ?? List()
+        machines = (try? c.decode(List.self, forKey: .machines)) ?? List()
+        services = (try? c.decode(List.self, forKey: .services)) ?? List()
+        network = (try? c.decode(List.self, forKey: .network)) ?? List()
+    }
+}
+
+/// One part of the popover's list, with a separator above it.
+enum PopoverBlock: Equatable, Identifiable {
+    /// Machines that aren't shown but have a warning, which always is.
+    case warnings([Machine])
+    case machine(Machine)
+    case services([FleetService])
+    case network([FleetService])
+
+    var id: String {
+        switch self {
+        case .warnings: "warnings"
+        case .machine(let machine): "machine:\(machine.id)"
+        case .services: "services"
+        case .network: "network"
+        }
+    }
+}
+
+extension FleetSnapshot {
+    /// What the popover lists. Everything else goes by `machines` and `services`, which stay complete.
+    var popoverBlocks: [PopoverBlock] {
+        let layout = menuBar ?? MenuBarLayout()
+        let blocks = MenuBarLayout.List.arrange(["machines", "services", "network"], order: layout.sections.order)
+            .filter { !layout.sections.hidden.contains($0) }
+            .flatMap { section -> [PopoverBlock] in
+                switch section {
+                case "machines":
+                    return layout.machines.arranged(machines).map(PopoverBlock.machine)
+                case "services":
+                    let shown = layout.services.arranged(services.filter { !$0.isNetwork })
+                    return shown.isEmpty ? [] : [.services(shown)]
+                default:
+                    let shown = layout.network.arranged(services.filter(\.isNetwork))
+                    return shown.isEmpty ? [] : [.network(shown)]
+                }
+            }
+        let warnings = machines.filter { machine in
+            machine.diskWarning != nil && !blocks.contains { $0.id == PopoverBlock.machine(machine).id }
+        }
+        return warnings.isEmpty ? blocks : [.warnings(warnings)] + blocks
     }
 }
 

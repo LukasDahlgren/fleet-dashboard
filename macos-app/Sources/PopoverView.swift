@@ -13,20 +13,28 @@ struct PopoverView: View {
                     if store.activeTab == .drop {
                         DropPopoverView(store: store)
                     } else if let snapshot = store.snapshot {
+                        let blocks = snapshot.popoverBlocks
                         Group {
-                            ForEach(snapshot.machines) { machine in
+                            ForEach(blocks) { block in
                                 Separator()
-                                MachineView(store: store, machine: machine, hue: Hue.machine(machine, in: snapshot.machines).color)
+                                switch block {
+                                case .warnings(let machines):
+                                    WarningsView(store: store, machines: machines)
+                                case .machine(let machine):
+                                    MachineView(store: store, machine: machine, hue: Hue.machine(machine, in: snapshot.machines).color)
+                                case .services(let services):
+                                    ServicesView(store: store, title: "Services", services: services)
+                                case .network(let services):
+                                    ServicesView(store: store, title: "Network", services: services)
+                                }
                             }
-                            let services = snapshot.services.filter { !$0.isNetwork }
-                            let network = snapshot.services.filter(\.isNetwork)
-                            if !services.isEmpty {
+                            if blocks.isEmpty && !(snapshot.machines.isEmpty && snapshot.services.isEmpty) {
                                 Separator()
-                                ServicesView(store: store, title: "Services", services: services)
-                            }
-                            if !network.isEmpty {
-                                Separator()
-                                ServicesView(store: store, title: "Network", services: network)
+                                Text("Everything here is hidden.")
+                                    .font(Theme.body)
+                                    .foregroundStyle(Theme.text2)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 12)
                             }
                         }
                         .disabled(!store.isConnected)
@@ -288,11 +296,7 @@ private struct MachineView: View {
 
             if machine.isOnline {
                 metrics
-                if let warning = machine.diskWarning {
-                    Label(warning.text, systemImage: "exclamationmark.triangle")
-                        .font(Theme.body)
-                        .foregroundStyle(warning.critical ? Theme.red : Theme.yellow)
-                }
+                if let warning = machine.diskWarning { DiskWarningLabel(warning: warning) }
                 if machine.isPC {
                     let switching = store.pendingMode(for: machine)
                     let locked = isBusy || isStopping || isRestarting || switching != nil || machine.modeBusy == true
@@ -345,6 +349,35 @@ private struct MachineView: View {
                 .tint(Theme.green)
                 .disabled(isBusy)
         }
+    }
+}
+
+private struct DiskWarningLabel: View {
+    let warning: DiskWarning
+    var machineName: String?
+
+    var body: some View {
+        Label([machineName, warning.text].compactMap { $0 }.joined(separator: ": "), systemImage: "exclamationmark.triangle")
+            .font(Theme.body)
+            .foregroundStyle(warning.critical ? Theme.red : Theme.yellow)
+    }
+}
+
+/// Warnings from machines that are hidden in the popover.
+private struct WarningsView: View {
+    let store: FleetStore
+    let machines: [Machine]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ForEach(machines) { machine in
+                if let warning = machine.diskWarning {
+                    DiskWarningLabel(warning: warning, machineName: store.machineLabel(machine))
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
     }
 }
 
