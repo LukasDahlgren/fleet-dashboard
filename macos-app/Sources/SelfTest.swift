@@ -19,6 +19,7 @@ enum SelfTest {
     static func run(hub: URL) async -> Bool {
         do {
             try online()
+            hues()
             try offline()
             try transitions()
             try dropIdentity()
@@ -74,6 +75,18 @@ enum SelfTest {
         check("unreachable: badge + last state kept", store.connectionBadge == "Offline" && store.snapshot == fleet)
         store.apply(.success(fleet))
         check("recovers", store.connectionBadge == nil)
+    }
+
+    /// The same cases as "each machine and service gets its own steady color" in `tests/fleet.test.mjs`.
+    private static func hues() {
+        func machine(_ id: String, _ kind: String) -> Machine? {
+            try? JSONDecoder().decode(Machine.self, from: Data(#"{"id":"\#(id)","kind":"\#(kind)"}"#.utf8))
+        }
+        let list = [machine("air", "mac"), machine("pc", "windows"), machine("m1pro", "mac")].compactMap { $0 }
+        check("colors: one per machine", list.map { Hue.machine($0, in: list) } == [.sky, .violet, .pink])
+        let services = [("pc:lumex-browser", "lumex"), ("railway-shop", "railway"), ("railway-api", "railway"), ("cloudflare-site", "cloudflare")]
+        check("colors: services match the web UI",
+              services.map { Hue.service(FleetService(id: $0.0, icon: $0.1)) } == [.pink, .pink, .blue, .sky])
     }
 
     private static func offline() throws {

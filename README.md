@@ -18,7 +18,7 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - `hub/prefs.mjs` — App shortcuts and pinned processes per machine, saved to the gitignored `prefs.json` so every browser shares them
   - `hub/services/` — Guardrailed service registry, declarative probe/control drivers (`http`, `tcp`, `process`, `launchd`, `docker`, `file`), and pluggable adapters (`adapters/lumex.mjs`, and `adapters/tailscale.mjs` for the Hub Mac's connection and the devices on your tailnet)
   - `hub/cloud/` — Railway and Cloudflare apps and Google Drive storage shown as services, with alerts
-  - `hub/public/` — The PWA in one static file, styled after Lumex (`design.md` in the Lumex repo): Overview plus a page per machine and per service
+  - `hub/public/` — The PWA in one static file, styled after Lumex (`design.md` in the Lumex repo): Overview plus a page per machine and per service. Each machine and service has its own color, picked automatically; green, yellow and red only show status
 - `services/` & `docs/SERVICE_ONBOARDING.md` — Baseline service templates, onboarding guide, and `scripts/validate-service.mjs` guardrail validator
 - `agent-win/` — Drop-in upgraded Windows PC agent (`C:\Users\lukas\Scripts\pc-dashboard`) supporting:
   - `Remote -Low`, `Remote -High`, and `Normal` modes (`energy-mode.ps1`)

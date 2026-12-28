@@ -31,6 +31,48 @@ enum Theme {
     static let body = Font.system(size: 12)
 }
 
+/// One color for each machine and service, the same as in the web UI (`machineHue` and `serviceHue` in
+/// `hub/public/index.html`). Change both together. Green, yellow and red only ever mean status.
+enum Hue: CaseIterable {
+    case sky, violet, pink, blue, orchid
+
+    var color: Color {
+        switch self {
+        case .sky: Color(hex: 0x5cc8ff)
+        case .violet: Color(hex: 0xab8dff)
+        case .pink: Color(hex: 0xf58ac4)
+        case .blue: Color(hex: 0x7f9dff)
+        case .orchid: Color(hex: 0xd98cf0)
+        }
+    }
+
+    /// Macs start at sky and PCs at violet; a machine whose color is taken by one before it gets the next free one.
+    static func machine(_ machine: Machine, in list: [Machine]) -> Hue {
+        var taken: Set<Hue> = []
+        for other in list {
+            let first = other.isPC ? 1 : 0
+            let order = Array(allCases[first...] + allCases[..<first])
+            let hue = order.first { !taken.contains($0) } ?? order[0]
+            if other.id == machine.id { return hue }
+            taken.insert(hue)
+        }
+        return .sky
+    }
+
+    /// Comes from the service alone, so it stays the same when others are added or removed.
+    static func service(_ service: FleetService) -> Hue {
+        switch service.icon {
+        case "lumex": return .pink
+        case "postgres", "database", "gdrive", "bitwarden": return .blue
+        case "tailscale": return .orchid
+        default: break
+        }
+        var n: UInt32 = 0x811c9dc5 // FNV-1a
+        for c in service.id.unicodeScalars { n = (n ^ c.value) &* 0x01000193 }
+        return allCases[Int((n ^ (n >> 15)) % UInt32(allCases.count))]
+    }
+}
+
 private extension Color {
     init(hex: UInt32) {
         self.init(

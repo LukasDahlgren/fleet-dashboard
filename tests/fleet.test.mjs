@@ -1408,6 +1408,26 @@ test('web Drop UI script parses cleanly and stages dropped, pasted, and picked f
   assert.match(htmlText, /\.device-panel\s*\{[\s\S]*?position:\s*absolute;/);
 });
 
+test('each machine and service gets its own steady color', () => {
+  const page = fs.readFileSync(fileURLToPath(new URL('../hub/public/index.html', import.meta.url)), 'utf8');
+  const code = page.match(/const HUES = [\s\S]*?(?=\nfunction serviceLogo)/)[0];
+  const { HUES, machineHue, serviceHue } = new Function('isPc', 'machines', `${code}\nreturn { HUES, machineHue, serviceHue };`)((m) => m.kind === 'windows', () => []);
+  for (const hue of HUES) assert.ok(page.includes(`[data-hue="${hue}"] { --hue:`), `${hue} is in the stylesheet`);
+
+  const list = [{ id: 'air', kind: 'mac' }, { id: 'pc', kind: 'windows' }, { id: 'm1pro', kind: 'mac' }];
+  assert.deepEqual(list.map((m) => machineHue(m, list)), ['sky', 'violet', 'pink']);
+  assert.equal(machineHue(list[1], [list[1]]), 'violet');
+  const many = Array.from({ length: 7 }, (_, i) => ({ id: `m${i}`, kind: 'mac' }));
+  assert.equal(new Set(many.slice(0, HUES.length).map((m) => machineHue(m, many))).size, HUES.length);
+  assert.ok(HUES.includes(machineHue(many[6], many)));
+
+  // Fleet.app's self-test has the same ones, so the two stay alike.
+  const services = [['pc:lumex-browser', 'lumex'], ['railway-shop', 'railway'], ['railway-api', 'railway'], ['cloudflare-site', 'cloudflare']];
+  assert.deepEqual(services.map(([id, icon]) => serviceHue({ id, icon })), ['pink', 'pink', 'blue', 'sky']);
+  const spread = new Set(Array.from({ length: 40 }, (_, i) => serviceHue({ id: `railway-app-${i}`, icon: 'railway' })));
+  assert.deepEqual([...spread].sort(), [...HUES].sort());
+});
+
 function listAllFilesRecursive(dir) {
   if (!fs.existsSync(dir)) return [];
   const out = [];

@@ -16,7 +16,7 @@ struct PopoverView: View {
                         Group {
                             ForEach(snapshot.machines) { machine in
                                 Separator()
-                                MachineView(store: store, machine: machine)
+                                MachineView(store: store, machine: machine, hue: Hue.machine(machine, in: snapshot.machines).color)
                             }
                             let services = snapshot.services.filter { !$0.isNetwork }
                             let network = snapshot.services.filter(\.isNetwork)
@@ -205,6 +205,7 @@ private struct SettingsView: View {
 private struct MachineView: View {
     let store: FleetStore
     let machine: Machine
+    let hue: Color
 
     private var wakePhase: FleetStore.WakePhase? { store.wakePhase(for: machine) }
     private var isRestarting: Bool {
@@ -219,6 +220,11 @@ private struct MachineView: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
                 StatusDot(color: machine.isOnline ? Theme.green : Theme.muted)
+                Image(systemName: machine.isPC ? "desktopcomputer" : "laptopcomputer")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(hue)
+                    .opacity(machine.isOnline ? 1 : 0.5)
+                    .accessibilityHidden(true)
                 Text(store.machineLabel(machine))
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
@@ -307,6 +313,13 @@ private struct MachineView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
+        .background {
+            // Only while it's on, so a machine that's off looks off.
+            if machine.isOnline {
+                LinearGradient(colors: [hue.opacity(0.14), hue.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private var metrics: some View {
@@ -591,6 +604,7 @@ private struct TailscaleLogo: View {
 
 private struct ServiceIcon: View {
     var iconKey: String?
+    var hue: Color
 
     private static let lumexImage: NSImage? = {
         Bundle.main.url(forResource: "lumex-icon", withExtension: "png")
@@ -609,13 +623,13 @@ private struct ServiceIcon: View {
             } else {
                 Image(systemName: symbolName)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Theme.text2)
+                    .foregroundStyle(hue)
             }
         }
         .frame(width: 24, height: 24)
-        .background(Theme.control)
+        .background(hue.opacity(0.18))
         .clipShape(.rect(cornerRadius: 6))
-        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.border) }
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(hue.opacity(0.3)) }
         .accessibilityHidden(true)
     }
 
@@ -659,7 +673,7 @@ private struct ServiceRow: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            ServiceIcon(iconKey: service.icon)
+            ServiceIcon(iconKey: service.icon, hue: Hue.service(service).color)
             VStack(alignment: .leading, spacing: 2) {
                 Text(service.displayName)
                     .font(.system(size: 12, weight: .medium))

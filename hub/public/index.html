@@ -62,6 +62,13 @@
   --gutter: 28px;
 }
 
+/* One color for each machine and service (see machineHue and serviceHue). Green, yellow and red only ever mean status. */
+[data-hue="sky"] { --hue: #5cc8ff; }
+[data-hue="violet"] { --hue: #ab8dff; }
+[data-hue="pink"] { --hue: #f58ac4; }
+[data-hue="blue"] { --hue: #7f9dff; }
+[data-hue="orchid"] { --hue: #d98cf0; }
+
 *, *::before, *::after { box-sizing: border-box; }
 * { scrollbar-width: none; }
 ::-webkit-scrollbar { display: none; }
@@ -189,6 +196,7 @@ a.nav-item { cursor: pointer; }
 .nav-item.is-offline .icon { opacity: 0.5; }
 .nav-item.is-busy { color: var(--text-2); }
 .nav-item.is-busy .icon { opacity: 0.78; }
+.nav-item[data-hue] > .icon { color: var(--hue); }
 .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-note { color: var(--muted); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .nav-meta {
@@ -262,6 +270,11 @@ a.nav-item { cursor: pointer; }
 }
 .nav-svc-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .nav-svc-icon .icon { width: 12px; height: 12px; opacity: 1; }
+:is(.nav-svc-icon, .svc-icon)[data-hue] {
+  background: color-mix(in srgb, var(--hue) 18%, transparent);
+  border-color: color-mix(in srgb, var(--hue) 30%, transparent);
+  color: var(--hue);
+}
 .nav-item.is-offline .nav-svc-icon { opacity: 0.52; }
 .nav-item[aria-current="page"] .nav-svc-icon { opacity: 1; }
 .nav-quick-btn {
@@ -623,6 +636,12 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
   contain: layout style;
   transition: background-color 0.18s ease, border-color 0.18s ease;
 }
+/* Only while it's on, so a machine that's off looks off. */
+.machine[data-hue]:not(.is-offline) {
+  background: radial-gradient(90% 75% at 50% 0, color-mix(in srgb, var(--hue) 22%, transparent), transparent 74%), var(--card);
+  border-color: color-mix(in srgb, var(--hue) 16%, var(--border));
+}
+.machine[data-hue]:not(.is-offline) .machine-art .icon { color: var(--hue); }
 .machine.is-pop-open { z-index: 30; }
 .machine-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
 .machine-top .dot { width: 8px; height: 8px; }
@@ -846,7 +865,7 @@ body.keyboard-nav .section-toggle:focus-visible { color: var(--text); }
 .vital-line > :first-child { color: var(--text-2); flex: none; }
 .vital-line > :last-child { text-align: right; white-space: nowrap; }
 .meter { height: 2px; margin-top: 7px; border-radius: 1px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
-.meter i { display: block; height: 100%; border-radius: 1px; background: rgba(255, 255, 255, 0.6); transition: width 0.4s var(--ease); }
+.meter i { display: block; height: 100%; border-radius: 1px; background: var(--hue, rgba(255, 255, 255, 0.6)); transition: width 0.4s var(--ease); }
 .meter.is-warn i { background: var(--yellow); }
 .meter.is-bad i { background: var(--red); }
 
@@ -867,9 +886,21 @@ body.keyboard-nav .section-toggle:focus-visible { color: var(--text); }
 .head-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .head-copy { display: flex; align-items: baseline; gap: 11px; min-width: 0; }
 .head-copy h1 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A soft light of the machine's or service's color behind the top of its page. */
+.head[data-hue]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -36px 0 auto;
+  height: 240px;
+  background: radial-gradient(50% 100% at 50% 0, color-mix(in srgb, var(--hue) 15%, transparent), transparent);
+  pointer-events: none;
+}
+.head[data-hue]:has(.head-art.is-offline)::before { display: none; }
 .head-art { flex: none; display: grid; place-items: center; width: 52px; height: 52px; margin: -8px 0; }
 .head-art img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.35)); transition: opacity 0.24s ease, filter 0.24s ease; }
 .head-art .icon { width: 30px; height: 30px; color: var(--text-2); }
+.head[data-hue] .head-art:not(.is-offline) .icon { color: var(--hue); }
 .head-art.is-offline :is(img, .icon) { opacity: 0.45; filter: grayscale(0.75); }
 .group-head { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin: 0 0 8px 2px; }
 .group-head h2 { font-size: 13px; font-weight: 600; color: var(--text-2); }
@@ -2130,8 +2161,32 @@ function serviceIconMarkup(svc) {
   return icon(name);
 }
 
+/* ==================== Colors ====================
+   Names of the [data-hue] colors in the stylesheet. `Hue` in macos-app/Sources/Theme.swift does the same; change both together. */
+const HUES = ['sky', 'violet', 'pink', 'blue', 'orchid'];
+/** Macs start at sky and PCs at violet; a machine whose color is taken by one before it gets the next free one. */
+function machineHue(m, list = machines()) {
+  const taken = new Set();
+  for (const x of list) {
+    const first = HUES.indexOf(isPc(x) ? 'violet' : 'sky');
+    const order = [...HUES.slice(first), ...HUES.slice(0, first)];
+    const hue = order.find((h) => !taken.has(h)) || order[0];
+    if (x.id === m.id) return hue;
+    taken.add(hue);
+  }
+  return HUES[0];
+}
+const SERVICE_HUES = { lumex: 'pink', postgres: 'blue', database: 'blue', gdrive: 'blue', bitwarden: 'blue', tailscale: 'orchid' };
+/** Comes from the service alone, so it stays the same when others are added or removed. */
+function serviceHue(svc) {
+  if (Object.hasOwn(SERVICE_HUES, svc.icon)) return SERVICE_HUES[svc.icon];
+  let n = 0x811c9dc5; // FNV-1a
+  for (const c of String(svc.id)) n = Math.imul(n ^ c.codePointAt(0), 0x01000193);
+  return HUES[((n ^ (n >>> 15)) >>> 0) % HUES.length];
+}
+
 function serviceLogo(svc) {
-  return html`<span class="svc-icon">${serviceIconMarkup(svc)}</span>`;
+  return html`<span class="svc-icon" data-hue="${serviceHue(svc)}">${serviceIconMarkup(svc)}</span>`;
 }
 
 /* ==================== Formatting ==================== */
@@ -3181,7 +3236,7 @@ function machineCard(m) {
   const modeOpen = isPc(m) && m.online && state.modeOpen === m.id && !confirmingPower && !timerOpen;
   const popOpen = confirmingPower || timerOpen || modeOpen;
   const { tone, text } = machineStatus(m);
-  return html`<article class="machine ${m.online ? '' : 'is-offline'} ${popOpen ? 'is-pop-open' : ''}" data-key="m-${m.id}">
+  return html`<article class="machine ${m.online ? '' : 'is-offline'} ${popOpen ? 'is-pop-open' : ''}" data-key="m-${m.id}" data-hue="${machineHue(m)}">
     <div class="machine-top" data-key="top">
       <span class="dot ${tone}" data-key="dot" title="${text}"></span>
       <div class="machine-top-right" data-key="controls">
@@ -4251,7 +4306,7 @@ function machinePage(m) {
   const main = screen && (terminal || screen);
   const side = main === terminal ? screen : terminal;
   return html`
-    <header class="head is-bench" data-key="head-${m.id}">
+    <header class="head is-bench" data-key="head-${m.id}" data-hue="${machineHue(m)}">
       ${backButton('#/machines')}
       <div class="head-bar">
         <div class="head-title"><span class="head-art ${m.online ? '' : 'is-offline'}" data-key="art">${machineArt(m, 52)}</span><div class="head-copy"><h1>${machineLabel(m)}</h1><span class="bench-status"><span class="dot ${m.online ? '' : 'is-off'}"></span>${status}</span></div></div>
@@ -4263,7 +4318,7 @@ function machinePage(m) {
       ${connectionNotice()}
       ${alerts.length > 0 && html`<ul class="notices">${alerts.map((n) => html`<li class="notice ${n.bad ? 'is-bad' : ''}">${icon('alert', 'icon-sm')}<span>${noticeText(m, n)}</span></li>`)}</ul>`}
     </header>
-    <div class="stack is-bench" data-key="stack-${m.id}">
+    <div class="stack is-bench" data-key="stack-${m.id}" data-hue="${machineHue(m)}">
       ${machineVitals(m)}
       <div class="bench ${screen ? 'has-screen' : ''}" data-key="bench">
         ${main}
@@ -4526,7 +4581,7 @@ async function sendMachineText(id) {
 
 /* ==================== Service pages ==================== */
 function serviceLogoLarge(svc) {
-  return html`<span class="svc-icon is-lg">${serviceIconMarkup(svc)}</span>`;
+  return html`<span class="svc-icon is-lg" data-hue="${serviceHue(svc)}">${serviceIconMarkup(svc)}</span>`;
 }
 
 const toneClass = (tone) => tone === 'warn' ? 'is-warn' : tone === 'bad' ? 'is-bad' : '';
@@ -4670,7 +4725,7 @@ function servicePage(svc) {
   const external = (link, key) => link && webUrl(link.url) && html`<a class="btn" data-key="${key}" href="${webUrl(link.url)}" target="_blank" rel="noopener">${link.label}</a>`;
 
   return html`
-    <header class="head svc-head" data-key="head-svc-${svc.id}">
+    <header class="head svc-head" data-key="head-svc-${svc.id}" data-hue="${serviceHue(svc)}">
       ${backButton('#/services')}
       <div class="head-bar">
         <div class="head-title">
@@ -4800,7 +4855,7 @@ function navMachineRow(m, active) {
   ].filter(Boolean);
 
   return html`<div class="nav-row ${canWake ? 'has-quick' : ''}" data-key="nav-m-${m.id}">
-    <button type="button" class="nav-item ${stateClass}" data-key="nav-${href}" data-href="${href}" title="${tipParts.join(' · ')}" ${new Safe(active ? 'aria-current="page"' : '')}>
+    <button type="button" class="nav-item ${stateClass}" data-key="nav-${href}" data-href="${href}" data-hue="${machineHue(m)}" title="${tipParts.join(' · ')}" ${new Safe(active ? 'aria-current="page"' : '')}>
       ${icon(isPc(m) ? 'windows' : 'mac')}
       <span class="nav-label">${machineLabel(m)}</span>
       <span class="nav-meta">${meta}</span>
@@ -4835,7 +4890,7 @@ function navServiceRow(svc, active) {
   const chosen = !busy && svc.running && chosenOption(svc);
   if (chosen) meta = html`<span class="nav-choice" aria-hidden="true">${serviceIconMarkup({ icon: chosen.icon })}</span>${meta}`;
 
-  const svcGlyph = html`<span class="nav-svc-icon">${serviceIconMarkup(svc)}</span>`;
+  const svcGlyph = html`<span class="nav-svc-icon" data-hue="${serviceHue(svc)}">${serviceIconMarkup(svc)}</span>`;
   const tip = [svc.name, svc.statusText, chosen?.label, serviceMachineLabel(svc)].filter(Boolean).join(' · ');
   const href = serviceHref(svc);
 
