@@ -178,7 +178,7 @@ test('files: lists the folders that exist, then folders before files in natural 
   assert.deepEqual({ ...entry('zoo'), mtimeMs: 0 }, { name: 'zoo', kind: 'dir', size: null, mtimeMs: 0, ext: '', previewable: false, preview: null });
   assert.ok(entry('zoo').mtimeMs > 0);
   assert.equal(entry('photo.png').preview, 'image');
-  assert.equal(entry('big.txt').previewable, false);
+  assert.deepEqual([entry('big.txt').previewable, entry('big.txt').preview], [true, 'text-part']);
 
   const inner = (await ask(port, `${base}?${at('zoo/inner')}`)).json;
   assert.deepEqual([inner.path, inner.parent, inner.entries.map((e) => e.name)], ['zoo/inner', 'zoo', ['deep.js']]);
@@ -285,6 +285,38 @@ test('files: shows text and images, and sends everything else as a download', as
   assert.equal(agentFiles.previewKind('a.png', 15 * MB + 1), null);
   assert.equal(agentFiles.previewKind('Dockerfile', 10), 'text');
   assert.equal(agentFiles.previewKind('a.exe', 10), null);
+  for (const [name, kind, type] of [['a.pdf', 'pdf', 'application/pdf'], ['a.MP4', 'video', 'video/mp4'], ['a.mp3', 'audio', 'audio/mpeg'], ['a.heic', 'image', 'image/heic']]) {
+    assert.equal(agentFiles.previewKind(name, MB), kind);
+    assert.equal(agentFiles.contentHeaders(name, MB)['Content-Type'], type);
+    assert.equal(agentFiles.contentHeaders(name, MB, true)['Content-Type'], 'application/octet-stream');
+  }
+  // `sandbox` would turn off the browser's own PDF viewer. Everything else keeps it.
+  assert.doesNotMatch(agentFiles.contentHeaders('a.pdf', 10)['Content-Security-Policy'], /sandbox/);
+  assert.match(agentFiles.contentHeaders('a.mp4', 10)['Content-Security-Policy'], /sandbox/);
+});
+
+test('files: sends a part of a file when asked, from the Mac and through the PC agent', async (t) => {
+  const { dir, home, docs } = makeHome(t);
+  fs.writeFileSync(path.join(docs, 'film.mp4'), '0123456789');
+  const settingsFile = path.join(dir, 'none.json');
+  const agentPort = await serve(t, agentFiles.createAgentFiles({ home, settingsFile }));
+  const { port } = await startHub(t, { home, machines: [{ id: 'mac', type: 'local-mac' }, { id: 'pc', type: 'remote-win', agentUrl: `http://127.0.0.1:${agentPort}` }] });
+  for (const id of ['mac', 'pc']) {
+    const get = (range, rel = 'film.mp4', headers = {}) => ask(port, `/api/machines/${id}/files/content?${at(rel)}`, { headers: { ...(range && { Range: range }), ...headers } });
+    const whole = await get();
+    assert.deepEqual([whole.status, whole.text, whole.headers['accept-ranges'], whole.headers['content-range']], [200, '0123456789', 'bytes', undefined], id);
+    for (const [range, text, sent] of [['bytes=0-3', '0123', '0-3'], ['bytes=4-', '456789', '4-9'], ['bytes=-3', '789', '7-9'], ['bytes=8-99', '89', '8-9'], ['bytes=-99', '0123456789', '0-9']]) {
+      const part = await get(range);
+      assert.deepEqual([part.status, part.text, part.headers['content-range'], part.headers['content-length'], part.headers['content-type']],
+        [206, text, `bytes ${sent}/10`, String(text.length), 'video/mp4'], `${id} ${range}`);
+    }
+    for (const range of ['bytes=10-', 'bytes=-0']) assert.equal((await get(range)).status, 416, `${id} ${range}`);
+    for (const range of ['bytes=5-2', 'bytes=0-1,4-5', 'lines=1-2', 'bytes=-']) assert.equal((await get(range)).status, 200, `${id} ${range}`);
+    // A part of a closed or missing file is as closed as the whole.
+    assert.equal((await get('bytes=0-1', '.env')).status, 403);
+    assert.equal((await get('bytes=0-1', 'gone.txt')).status, 404);
+    assert.equal((await get('bytes=0-1', 'film.mp4', { 'x-forwarded-for': '100.64.0.9' })).status, 403);
+  }
 });
 
 /* ---------- Uploading ---------- */

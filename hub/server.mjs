@@ -1481,8 +1481,8 @@ function createServer() {
     if (req.method === 'GET' && urlPath === '/lumex-icon.png') return serveStatic(req, res, 'lumex-icon.png');
     if (req.method === 'GET' && urlPath === '/terminal-enhancements.js') return serveStatic(req, res, 'terminal-enhancements.js');
     if (req.method === 'GET' && urlPath === '/terminal-enhancements.css') return serveStatic(req, res, 'terminal-enhancements.css');
-    if (req.method === 'GET' && urlPath === '/files-ui.js') return serveStatic(req, res, 'files-ui.js');
-    if (req.method === 'GET' && urlPath === '/files-ui.css') return serveStatic(req, res, 'files-ui.css');
+    // Checked for changes every time, so these never run with an older copy of each other.
+    if (req.method === 'GET' && /^\/files-(?:ui\.js|ui\.css|parts\.js|preview\.js|formats\.js)$/.test(urlPath)) return serveStatic(req, res, urlPath, { 'Cache-Control': 'no-cache' });
     const iconMatch = urlPath.match(/^\/icons\/([a-z0-9][a-z0-9_-]{0,47}\.(?:png|svg))$/i);
     if (req.method === 'GET' && iconMatch) {
       const full = path.join(PUBLIC_DIR, 'icons', path.basename(iconMatch[1]));

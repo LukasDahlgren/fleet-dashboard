@@ -67,6 +67,19 @@ To build, install and restart in one go, run `build-fleet` from any folder. Flee
 3. Run `./scripts/install-mac-launchd.sh --install`.
 4. *(Optional)* Expose clean HTTPS over your tailnet only: `tailscale serve --bg http://127.0.0.1:8788`.
 
+## Files
+
+The folder button on a machine opens its shared folders. Which devices may use it, and which folders they see, is the `files` block in `config.json`; on the PC it is `files.json` next to the agent. Files that usually hold keys or passwords stay closed.
+
+- **Markdown** is shown as a page with contents, colored code, tables, tasks and callouts. Links to other files in the folder open inside Fleet. Pictures from other sites load only when you press **Web images**, since those sites would see it.
+- **Code and logs** have colors, line numbers and line wrapping. Files over 512 KB show their start or end; logs open at the end.
+- **CSV** is a table that sorts when you press a column, and **JSON** a tree that folds. **ZIP** lists what is inside without downloading it.
+- **Pictures** zoom with a pinch, double tap or `ctrl`-scroll. **Video and sound** play and seek right away. **PDF** opens in the browser's own viewer, on phones in a new tab.
+- **HTML** is shown without scripts or anything from the web. Markdown, CSV, JSON, SVG and HTML also have **Source**.
+- `←` and `→` go to the previous and next file. On a phone, swipe a picture.
+
+PDF, video, sound and ZIP from the PC need the current `agent-win/files.js` there. With an older one they can be downloaded.
+
 ## Accounts
 
 The Overview lists the services you use and pay for, with a link to each, its billing page, cost and next renewal. **Import** takes a JSON list and skips names you already have.

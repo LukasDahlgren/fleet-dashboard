@@ -22,6 +22,7 @@ const TCC_OK_TTL_MS = 5 * 60_000;
 const TCC_FAIL_TTL_MS = 15_000;
 const tccProbeCache = new Map(); // dir -> { at, ok, error }
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const STREAM_IDLE_MS = 10 * 60_000; // a paused video stops reading for a while
 const MAX_AGENT_JSON_BYTES = 8 * 1024 * 1024;
 const ROUTE_RE = /^\/api\/machines\/([a-zA-Z0-9_-]+)\/files(?:\/(content|upload))?$/;
 
@@ -117,11 +118,15 @@ function askAgent(machine, action, req, res, params, timeoutMs) {
     headers['Content-Type'] = 'application/octet-stream';
     if (req.headers['content-length'] !== undefined) headers['Content-Length'] = req.headers['content-length'];
   }
+  if (action === 'content' && req.headers.range) headers.Range = req.headers.range;
   return new Promise((resolve, reject) => {
     const out = (target.protocol === 'https:' ? https : http).request(target, { method: req.method, headers, timeout: timeoutMs });
     out.on('timeout', () => out.destroy(new Error('Timed out')));
     out.on('error', () => reject(agentError(`${machine.name || machine.id} isn't answering.`)));
-    out.once('response', resolve);
+    out.once('response', (reply) => {
+      if (action === 'content' && [200, 206].includes(reply.statusCode)) out.setTimeout(STREAM_IDLE_MS);
+      resolve(reply);
+    });
     res.once('close', () => out.destroy()); // done, or the phone went away
     if (action === 'upload') req.pipe(out);
     else out.end();
@@ -157,9 +162,16 @@ async function answerFromAgent(machine, action, req, res, params, { timeoutMs, m
       reply.resume();
       return sendJson(res, 501, { supported: false, error: 'Update PC agent to browse Windows files.' });
     }
-    if (action !== 'content' || reply.statusCode !== 200) return sendJson(res, reply.statusCode, await readAgentJson(reply));
-    const size = reply.headers['content-length'] === undefined ? NaN : Number(reply.headers['content-length']);
-    res.writeHead(200, contentHeaders(parts[parts.length - 1], size, params.get('download') === '1'));
+    if (action !== 'content' || ![200, 206].includes(reply.statusCode)) return sendJson(res, reply.statusCode, await readAgentJson(reply));
+    let part = null;
+    let size = reply.headers['content-length'] === undefined ? NaN : Number(reply.headers['content-length']);
+    if (reply.statusCode === 206) {
+      const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(reply.headers['content-range'] || '');
+      if (!range) throw agentError('The PC agent sent an answer Fleet could not read.');
+      part = { start: Number(range[1]), end: Number(range[2]) };
+      size = Number(range[3]);
+    }
+    res.writeHead(part ? 206 : 200, contentHeaders(parts[parts.length - 1], size, params.get('download') === '1', part));
     await pipeline(reply, res);
   } catch (err) {
     if (res.headersSent) return res.destroy();

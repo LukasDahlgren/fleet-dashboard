@@ -90,7 +90,16 @@ const IMAGE_TYPES = {
   gif: 'image/gif',
   avif: 'image/avif',
   bmp: 'image/bmp',
+  ico: 'image/x-icon',
+  heic: 'image/heic', // only Safari shows these two
+  heif: 'image/heif',
 };
+// Played while they load, so any size is fine.
+const VIDEO_TYPES = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+const AUDIO_TYPES = {
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg',
+};
+const TYPES = { ...IMAGE_TYPES, ...VIDEO_TYPES, ...AUDIO_TYPES, pdf: 'application/pdf' };
 // Always sent as plain text, so HTML and SVG are shown as source and never run.
 const TEXT_EXTS = new Set(`txt md markdown log csv tsv json jsonc json5 jsonl ndjson yaml yml toml ini cfg conf properties xml svg html htm
   css scss sass less js mjs cjs jsx ts mts cts tsx vue svelte astro py rb php pl lua r jl go rs java kt kts scala groovy gradle swift m mm c h cc cpp
@@ -102,27 +111,50 @@ const TEXT_NAMES = new Set(`dockerfile makefile license licence readme changelog
 
 const extOf = (name) => path.extname(name).slice(1).toLowerCase();
 
-/** 'text', 'image', or null when the file can only be downloaded. */
+/**
+ * 'text', 'image', 'video', 'audio' or 'pdf', or null when the file can only be downloaded.
+ * 'text-part' is text too long to show whole: the browser asks for the start or the end of it.
+ */
 function previewKind(name, size) {
   const ext = extOf(name);
   if (Object.hasOwn(IMAGE_TYPES, ext)) return size <= MAX_IMAGE_BYTES ? 'image' : null;
-  if (TEXT_EXTS.has(ext) || TEXT_NAMES.has(name.toLowerCase())) return size <= MAX_TEXT_BYTES ? 'text' : null;
+  if (Object.hasOwn(VIDEO_TYPES, ext)) return 'video';
+  if (Object.hasOwn(AUDIO_TYPES, ext)) return 'audio';
+  if (ext === 'pdf') return 'pdf';
+  if (TEXT_EXTS.has(ext) || TEXT_NAMES.has(name.toLowerCase())) return size <= MAX_TEXT_BYTES ? 'text' : 'text-part';
   return null;
 }
 
-/** What a file is sent with. Decided by its name and size only, never by what it says it is. */
-function contentHeaders(name, size, download = false) {
-  const kind = download ? null : previewKind(name, size);
+/** The { start, end } a Range header asks for, or null for the whole file. Several ranges at once count as none. */
+function parseRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(header ?? '').trim());
+  if (!match || (!match[1] && !match[2])) return null;
+  const [first, last] = match.slice(1).map((n) => (n ? Number(n) : null));
+  const start = first ?? Math.max(0, size - last);
+  const end = first === null || last === null ? size - 1 : Math.min(last, size - 1);
+  if (first !== null && last !== null && last < first) return null;
+  if (start >= size || (first === null && last === 0)) fail(416, 'That part of the file does not exist.');
+  return { start, end };
+}
+
+/** What a file, or `part` of it, is sent with. Decided by its name and size only, never by what it says it is. */
+function contentHeaders(name, size, download = false, part = null) {
+  const found = download ? null : previewKind(name, size);
+  const kind = found === 'text-part' ? null : found;
+  const length = part ? part.end - part.start + 1 : size;
   const ascii = name.normalize('NFKD').replace(/[^\x20-\x7e]|["\\%]/g, '_');
   const encoded = encodeURIComponent(name.toWellFormed()).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   return {
-    'Content-Type': kind === 'text' ? 'text/plain; charset=utf-8' : kind === 'image' ? IMAGE_TYPES[extOf(name)] : 'application/octet-stream',
+    'Content-Type': kind === 'text' ? 'text/plain; charset=utf-8' : kind ? TYPES[extOf(name)] : 'application/octet-stream',
     'Content-Disposition': `${kind ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encoded}`,
     'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    // Browsers show a PDF in a viewer of their own, which `sandbox` turns off.
+    'Content-Security-Policy': kind === 'pdf' ? "frame-ancestors 'self'" : "default-src 'none'; style-src 'unsafe-inline'; sandbox",
     'Cross-Origin-Resource-Policy': 'same-origin',
     'Cache-Control': 'private, no-store',
-    ...(Number.isSafeInteger(size) && { 'Content-Length': String(size) }),
+    'Accept-Ranges': 'bytes',
+    ...(part && { 'Content-Range': `bytes ${part.start}-${part.end}/${size}` }),
+    ...(Number.isSafeInteger(length) && { 'Content-Length': String(length) }),
   };
 }
 
@@ -332,8 +364,10 @@ async function answerFiles(store, action, req, res, params) {
     }
     const { handle, name, size } = await store.open(root, rel);
     try {
-      res.writeHead(200, contentHeaders(name, size, params.get('download') === '1'));
-      if (size > 0) await pipeline(handle.createReadStream({ end: size - 1, autoClose: false }), res);
+      const part = parseRange(req.headers.range, size);
+      const { start, end } = part || { start: 0, end: size - 1 };
+      res.writeHead(part ? 206 : 200, contentHeaders(name, size, params.get('download') === '1', part));
+      if (size > 0) await pipeline(handle.createReadStream({ start, end, autoClose: false }), res);
       else res.end();
     } finally {
       await handle.close();
