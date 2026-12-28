@@ -29,6 +29,7 @@ When the user says one of these names (with or without the `@`), they mean that 
 - `hub/machine-icons.mjs`: resolves each machine's hardware type (auto-detecting Macs via `hw.model` and rendering Apple icons from `CoreTypes.bundle` on macOS, with built-in SVGs for PC/fallbacks).
 - `hub/files.mjs`: allowlist-guarded remote file browser and upload/download handler (shares root-jail logic with `agent-win/files.js`). The window is `hub/public/files-ui.*`, the preview pages are `files-preview.js`, and `files-formats.js` parses Markdown, code, CSV and ZIP without touching the page. Files are untrusted: add their content as text, never as markup.
 - `hub/terminal-live.mjs`: the terminal inside Fleet, typed into and read over an open connection to the Rex server (`hub/rex-connection.mjs`), or the Rex CLI for this Mac and when connecting fails. It gives a shell, so `terminalRefusal()` must guard every route that reaches it.
+- `hub/t3.mjs`: the `t3code://new` link behind each machine's chat button. `Fleet.app` opens only that shape (`T3Link.swift`), so change both together.
 - `services/`: baseline service manifest (`TEMPLATE.service.json`) and adapter (`ADAPTER_TEMPLATE.mjs`) templates.
 - `macos-app/`: `Fleet.app`, Swift 6 built with `swiftc` (no Xcode project). It talks to the Hub over HTTP.
 - `agent-win/`: the PC agent, port 8787. It runs from `C:\Users\lukas\Scripts\pc-dashboard` on the PC, so edits here do nothing until copied there with `scripts/deploy-agent.sh`. It answers only the PC itself and the devices in its `files.json`.

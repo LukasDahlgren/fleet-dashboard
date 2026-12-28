@@ -2170,6 +2170,7 @@ const PATHS = {
   eye: html`<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.5"/>`,
   eyeOff: html`<path d="M3 3l18 18"/><path d="M10.6 10.6a2.5 2.5 0 0 0 3.4 3.4"/><path d="M9.9 6.2A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a16.8 16.8 0 0 1-3.3 3.9"/><path d="M6.4 6.5C4.1 8.1 2.5 12 2.5 12s3.5 6 9.5 6c1.5 0 2.9-.3 4.1-.9"/>`,
   globe: html`<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.5 3.8 5.4 3.8 8.5s-1.2 6-3.8 8.5c-2.6-2.5-3.8-5.4-3.8-8.5s1.2-6 3.8-8.5z"/>`,
+  chat: html`<path d="M6 4.500h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6.500L7 20v-3.500H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z"/><path d="M8.500 9h7M8.500 12h4.500"/>`,
   terminal: html`<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m7.5 10 3 2.5-3 2.5M12.5 15h4"/>`,
   database: html`<ellipse cx="12" cy="6.5" rx="7.5" ry="3"/><path d="M4.5 6.5v11c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-11"/><path d="M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/>`,
   screen: html`<rect x="3.5" y="5" width="17" height="11.5" rx="2"/><path d="M12 16.500V20M8.500 20h7"/>`,
@@ -3443,6 +3444,13 @@ function screenButton(m) {
   return html`<button type="button" class="power-btn" data-key="scr-${m.id}" data-act="${m.screenShare?.on === false ? 'screen-on' : 'screen-open'}" data-id="${m.id}" aria-label="${label}" title="${label}" ${new Safe(busy ? 'disabled' : '')}>${busy ? spinner() : icon('screen')}</button>`;
 }
 
+/** Starts a draft about this machine in the T3 Code app. Also there while it's asleep, as T3 Code can run elsewhere. */
+function chatButton(m) {
+  if (!/^t3code:\/\/new\?/.test(m.t3Url || '')) return '';
+  const label = `Ask about ${m.name} in T3 Code`;
+  return html`<a class="power-btn" data-key="chat-link-${m.id}" href="${m.t3Url}" aria-label="${label}" title="${label}">${icon('chat')}</a>`;
+}
+
 function filesButton(m) {
   if (!m.online || !state.filesAllowed) return '';
   const label = `Browse files on ${m.name}`;
@@ -3475,6 +3483,7 @@ function machineCard(m, { art = true, shows = () => true } = {}) {
       <div class="machine-actions" data-key="actions">
         ${shows('screen') && screenButton(m)}
         ${shows('terminal') && terminalButton(m)}
+        ${shows('chat') && chatButton(m)}
         ${shows('files') && html`<div class="machine-files" data-key="files"><span data-orbit-files-slot="${m.id}">${filesButton(m)}</span></div>`}
       </div>
     </div>
@@ -3615,6 +3624,7 @@ const CARD_CONTROLS = [
   { id: 'power', label: 'Power' },
   { id: 'screen', label: 'Screen' },
   { id: 'terminal', label: 'Terminal' },
+  { id: 'chat', label: 'Ask in T3 Code' },
   { id: 'files', label: 'Files' },
 ];
 
@@ -4739,7 +4749,7 @@ function machinePage(m) {
       <div class="head-bar">
         <div class="head-title"><span class="head-art ${m.online ? '' : 'is-offline'}" data-key="art">${machineArt(m, 52)}</span><div class="head-copy"><h1>${machineLabel(m)}</h1><span class="bench-status"><span class="dot ${m.online ? '' : 'is-off'}"></span>${status}</span></div></div>
         <div class="head-actions">
-          <div class="action-capsule" data-key="head-cap">${filesButton(m)}${mobileRefreshButton()}</div>
+          <div class="action-capsule" data-key="head-cap">${chatButton(m)}${filesButton(m)}${mobileRefreshButton()}</div>
           ${customizeButton(page)}
           ${powerControl(m)}
         </div>

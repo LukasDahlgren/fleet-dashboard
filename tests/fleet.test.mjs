@@ -48,6 +48,7 @@ import railway, { railwayApps, railwayState } from '../hub/cloud/railway.mjs';
 import cloudflare from '../hub/cloud/cloudflare.mjs';
 import gdrive from '../hub/cloud/gdrive.mjs';
 import { allRemoteLinks, remoteLinks } from '../hub/remote.mjs';
+import { t3Link, t3Repo } from '../hub/t3.mjs';
 import { createScreenFirewall, createScreenShare, portIsOpen } from '../hub/screen-firewall.mjs';
 import wsl from '../agent-win/wsl.js';
 import lumexAccess from '../agent-win/lumex-access.js';
@@ -100,6 +101,16 @@ test('remote screen links are checked, and a wrong one is left out', (t) => {
   }
   t.mock.method(console, 'error', () => {});
   assert.deepEqual([...allRemoteLinks([pc({ url: 'nope' }), { id: 'mac', remote: { url: 'https://mac.ts.net' } }]).keys()], ['mac']);
+});
+
+test('the T3 Code link starts a draft about the machine, and a wrong repository turns it off', (t) => {
+  const url = new URL(t3Link(t3Repo({ repo: 'owner/root' }), { id: 'pc', name: 'Bed & PC' }));
+  assert.equal(url.protocol + url.host, 't3code:new');
+  assert.deepEqual([...url.searchParams], [['repo', 'owner/root'], ['prompt', 'About Bed & PC: ']]);
+  assert.equal(t3Link(t3Repo(undefined), { id: 'pc' }), undefined);
+  const logged = t.mock.method(console, 'error', () => {});
+  for (const repo of [undefined, 'root', 'owner/root&x=y', 'https://github.com/owner/root']) assert.equal(t3Repo({ repo }), null);
+  assert.equal(logged.mock.callCount(), 4);
 });
 
 test('a machine is not offered its own screen', async (t) => {

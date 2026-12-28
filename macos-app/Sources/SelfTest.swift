@@ -728,6 +728,13 @@ enum SelfTest {
                   && MainWindowPolicy.screenMachine(for: URL(string: "https://pc.example.ts.net:7443/api/status")!, in: screens) == nil
                   && MainWindowPolicy.screenMachine(for: URL(string: "https://pc.example.ts.net")!, in: screens) == nil
                   && MainWindowPolicy.screenMachine(for: URL(string: "http://bad.example")!, in: screens) == nil)
+        let draft = "t3code://new?repo=owner%2Froot&prompt=About%20Windows%20PC%3A%20"
+        check("link: Hub's T3 Code draft opens the app",
+              MainWindowPolicy.classify(url: URL(string: draft)!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .openExternal)
+        check("link: other T3 Code links and frames cancelled",
+              T3Link.parse(draft + "&model=x") == nil
+                  && MainWindowPolicy.classify(url: URL(string: "t3code://pair?pairingUrl=x")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .cancel
+                  && MainWindowPolicy.classify(url: URL(string: draft)!, hubURL: hub, isMainFrame: false, targetFrameIsNil: false) == .cancel)
         check("link: bare Bitwarden link opens the app",
               MainWindowPolicy.classify(url: URL(string: "bitwarden://")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .openExternal)
         check("link: other Bitwarden links and frames cancelled",

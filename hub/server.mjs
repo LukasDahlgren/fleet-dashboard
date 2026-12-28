@@ -38,6 +38,7 @@ import { createTerminals } from './terminals.mjs';
 import { createLiveTerminals, terminalAccess, terminalRefusal } from './terminal-live.mjs';
 import { createCloud } from './cloud/index.mjs';
 import { allRemoteLinks } from './remote.mjs';
+import { t3Link, t3Repo } from './t3.mjs';
 import { startScreenProxies } from './screen-proxy.mjs';
 import { createScreenFirewall, createScreenShare } from './screen-firewall.mjs';
 import { createUpdater } from './update.mjs';
@@ -138,6 +139,7 @@ const allowedFiles = (() => {
 })();
 const handleFiles = createFilesHandler({ access: allowedFiles, hosts: hubHosts, machines: config.machines });
 const remoteLinks = allRemoteLinks(config.machines);
+const chatRepo = t3Repo(config.t3);
 const machineIcons = createMachineIcons();
 // Only the Hub's own Mac is shown through Direct Network.
 const screenMac = config.machines.find((m) => m.type === 'local-mac' && m.remote?.phone);
@@ -605,6 +607,7 @@ async function collectFleet(forceFresh = false) {
     ...results.map(async (m, i) => {
       m.terminal = await terminals.view(config.machines[i], { online: m.online, fresh: forceFresh });
       m.remote = remoteLinks.get(m.id);
+      m.t3Url = t3Link(chatRepo, config.machines[i]);
       Object.assign(m, await machineIcons.view(config.machines[i], m));
       if (m.id === screenMac?.id) {
         m.screenWarning = screenFirewall.warning();
@@ -829,6 +832,7 @@ function compactMachine(m) {
   };
   if (m.terminal !== undefined) out.terminal = m.terminal;
   if (m.remote !== undefined) out.remote = m.remote;
+  if (m.t3Url !== undefined) out.t3Url = m.t3Url;
   if (m.hardware !== undefined) out.hardware = m.hardware;
   if (m.artworkUrl !== undefined) out.artworkUrl = m.artworkUrl;
   if (m.kind === 'windows') {

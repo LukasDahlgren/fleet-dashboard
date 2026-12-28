@@ -51,6 +51,7 @@ enum MainWindowPolicy {
         guard let scheme = url.scheme?.lowercased() else { return .cancel }
         if isMainFrame, RexLink.parse(url.absoluteString) != nil { return .openExternal }
         if isMainFrame, RemoteLink.parse(url.absoluteString) != nil { return .openExternal }
+        if isMainFrame, T3Link.parse(url.absoluteString) != nil { return .openExternal }
         // Only the bare link, which just opens the Bitwarden app.
         if isMainFrame, url.absoluteString == "bitwarden://" { return .openExternal }
         guard scheme == "http" || scheme == "https" else {

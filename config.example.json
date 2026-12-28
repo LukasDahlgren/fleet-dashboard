@@ -33,6 +33,7 @@
     }
   ],
   "terminal": { "devices": ["100.64.0.2"] },
+  "t3": { "repo": "owner/root" },
   "files": { "devices": ["100.64.0.2"] },
   "drop": {
     "secretTtlMs": 600000,

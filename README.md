@@ -12,6 +12,7 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - `hub/terminals.mjs` — Terminal button: lists each machine's [Rex](https://www.superlogical.com/rex) sessions and creates the `fleet` one
   - `hub/terminal-live.mjs` — the terminal inside Fleet: who may use it, the live screen and typing
   - `hub/rex-connection.mjs` — the open connection it uses to another machine's Rex server, which keeps typing fast
+  - `hub/t3.mjs` — the link that asks about a machine in the T3 Code app
   - `hub/shrink.mjs` — Shrinks photos and videos sent through Drop, with `ffmpeg`, `sips` and `cwebp`
   - `hub/accounts.mjs` — Accounts: the services you use and pay for, with costs, renewal dates and reminders
   - `hub/logos.mjs` — Finds and saves the logos shown in Accounts
@@ -176,6 +177,13 @@ Each machine has a **Terminal** button that opens a session named `fleet` in the
 - It is the same session as in Rex, so you can switch between them. While it is open in the Rex app, Rex decides its size.
 - Fleet shows the last 600 to 1,200 lines and has no mouse support. Use Rex for full-screen programs.
 - The Hub finds `rex` inside `Rex.app` or Homebrew. Set `rexPath` in `config.json` if it is somewhere else.
+
+## Ask in T3 Code
+
+Each machine has a chat button that opens the T3 Code app on the device you are using, with a new draft that starts with "About" and the machine's name. Nothing runs until you press Send.
+
+- Set `"t3": { "repo": "owner/root" }` in `config.json` to the GitHub repository of the T3 Code project the drafts belong to, and restart the Hub. Leave it out to hide the button.
+- The device needs the T3 Code app with that project. T3 Code decides which machine the chat runs on, so check it before you send.
 
 ## Drop Shrink
 
