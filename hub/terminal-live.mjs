@@ -35,7 +35,7 @@ export function terminalAccess(block) {
 
 const OWN_ADDR_TTL_MS = 30_000;
 let ownAddrCache = { at: 0, addrs: [] };
-function ownAddresses() {
+export function ownAddresses() {
   const now = Date.now();
   if (ownAddrCache.at > 0 && now - ownAddrCache.at < OWN_ADDR_TTL_MS) return ownAddrCache.addrs;
   const addrs = Object.values(os.networkInterfaces()).flat().map((i) => normalizeIp(i.address));

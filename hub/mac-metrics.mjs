@@ -290,11 +290,12 @@ export function isKeepAwakeActive() {
 export function setKeepAwake(enabled) {
   if (enabled) {
     if (!isKeepAwakeActive()) {
-      caffeinateChild = spawn('caffeinate', ['-i'], { stdio: 'ignore' });
-      caffeinateChild.unref();
-      caffeinateChild.on('exit', () => {
-        caffeinateChild = null;
-      });
+      const child = spawn('caffeinate', ['-i'], { stdio: 'ignore' });
+      const stopped = () => { if (caffeinateChild === child) caffeinateChild = null; };
+      child.on('exit', stopped);
+      child.on('error', stopped); // without this, a missing caffeinate would crash the Hub
+      child.unref();
+      caffeinateChild = child;
     }
   } else if (caffeinateChild) {
     try {

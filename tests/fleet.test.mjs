@@ -434,7 +434,7 @@ test('topUnpinned skips pinned and idle processes', () => {
   assert.equal(topUnpinned(processes, [], 1).length, 1);
 });
 
-test('collectMacStatus lists all running processes, including idle ones', async () => {
+test('collectMacStatus lists all running processes, including idle ones', { skip: process.platform !== 'darwin' }, async () => {
   const { processes, topProcs } = await collectMacStatus({ id: 'mac' });
   assert.ok(processes.length > topProcs.length);
   assert.ok(processes.some((p) => p.pct === 0));
@@ -3889,7 +3889,7 @@ test('HTTP service probe cancels unread response body when extract is empty', as
   assert.equal(cancelled, true);
 });
 
-test('local-mac sleep action disables keep-awake and succeeds in dry-run mode', async (t) => {
+test('local-mac sleep action disables keep-awake and succeeds in dry-run mode', { skip: process.platform !== 'darwin' }, async (t) => {
   const dir = tempDir(t);
   const cfgPath = path.join(dir, 'config.json');
   const port = await freePort();

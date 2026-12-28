@@ -30,6 +30,7 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - Every running process with its CPU share (agent v3), so pinned processes resolve to running or stopped
   - WSL (agent v5): the default distro's CPU, memory and disk, listening servers, Docker containers and images, and failed systemd units (`wsl.js`, `wsl-status.sh`). Can start, stop and restart containers, and start WSL, which then stays on until it's shut down. Checking on it never starts it. Servers that listen on more than localhost open over Tailscale
   - Background status cache so `/api/status` responds immediately
+  - Answers only the PC itself and the devices in `files.json` next to it (agent v7), so the Hub's Tailscale address must be there: `{ "devices": ["100.64.0.1"] }`. Update it with `./scripts/deploy-agent.sh`, run in WSL on the PC; `--check` only shows what differs
 - `macos-app/` — `Fleet.app`, the unified native macOS desktop app (Lumex-style main window + menu bar popover + `⌘Ö` Drop)
 - `scripts/install-mac-launchd.sh` — Install/uninstall the hub as a macOS `LaunchAgent` on the M1 Pro
 - `scripts/install-fleet-launchd.sh` — Install/uninstall `Fleet.app` as a macOS login item (starts in menu bar on login)
@@ -63,10 +64,18 @@ To build, install and restart in one go, run `build-fleet` from any folder. Flee
 
 ## Move to the M1 Pro later
 
-1. Copy/clone this repo to `~/code/fleet-dashboard` on the M1 Pro.
-2. Copy `config.example.json` → `config.json` (set `mac.name` to `"M1 Pro"`, verify PC `agentUrl` and `macAddress`).
-3. Run `./scripts/install-mac-launchd.sh --install`.
-4. *(Optional)* Expose clean HTTPS over your tailnet only: `tailscale serve --bg http://127.0.0.1:8788`.
+1. Clone this repo to `~/code/fleet-dashboard` on the M1 Pro.
+2. Stop the Hub on the old Mac with `./scripts/install-mac-launchd.sh --uninstall`, so reminders and alerts aren't sent twice.
+3. Copy `config.json`, `prefs.json` and `data/` from the old Mac. They aren't in Git. `data/` holds Accounts, logos, notification keys and biometric unlock.
+4. In `config.json`, change the Hub Mac's `name`, `tailscaleIp` and `dnsName`, and every `remote` address that names the old Mac. Check the PC's `macAddress`.
+5. On the PC, add the M1 Pro's Tailscale address to `devices` in `C:\Users\lukas\Scripts\pc-dashboard\files.json`. The agent refuses the new Hub until then.
+6. Set up again what isn't in those files: the Keychain tokens (*Cloud apps*), `gh auth login`, `rclone config`, `brew install ffmpeg webp`, Rex, and TailRemote with its `tailscale serve` ports (*Screen*).
+7. Run `./scripts/install-mac-launchd.sh --install`, then `tailscale serve --bg --https=8443 http://127.0.0.1:8788` for HTTPS on your tailnet.
+8. On each phone and browser, open Fleet at its new address, add it to the Home Screen, and turn on notifications and biometric unlock again. Browsers tie both to the address.
+
+The Hub and Tailscale start when you log in. With FileVault on, a Mac without a screen waits at the login window after every restart, so nothing on it is reachable over Tailscale until someone unlocks it. Try a restart before you rely on it.
+
+The Hub answers only to `localhost`, its own addresses, the `dnsName` in `config.json`, `.ts.net` names, and names without a dot such as `m1pro`. This stops websites from reaching it through your browser.
 
 ## Customize
 

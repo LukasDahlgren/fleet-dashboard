@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PC Status" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <title>PC Status</title>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --card: #131922;
+      --border: #202a38;
+      --text: #e9eef5;
+      --muted: #8b9bb0;
+      --green: #22c55e;
+      --blue: #3b82f6;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+      padding: calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 20px);
+      max-width: 520px;
+      margin-inline: auto;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .title { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+    .subtitle { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .badge {
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      border: 1px solid transparent;
+    }
+    .badge.Remote { background: rgba(34,197,94,.14); color: var(--green); border-color: rgba(34,197,94,.35); }
+    .badge.Normal { background: rgba(59,130,246,.14); color: var(--blue); border-color: rgba(59,130,246,.35); }
+    .badge.Mixed  { background: rgba(245,158,11,.14); color: var(--amber); border-color: rgba(245,158,11,.35); }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px 16px;
+      margin-bottom: 12px;
+    }
+    .card-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .hero-watts {
+      font-size: 40px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.05;
+    }
+    .hero-sub { font-size: 13px; color: var(--muted); margin-top: 5px; }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+    button {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: #1a2230;
+      color: var(--text);
+      border-radius: 12px;
+      padding: 12px;
+      font-size: 14px;
+      font-weight: 650;
+      cursor: pointer;
+      transition: transform .08s ease, background .15s ease, border-color .15s ease;
+    }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.active-remote { background: rgba(34,197,94,.16); border-color: rgba(34,197,94,.5); color: #86efac; }
+    button.active-normal { background: rgba(59,130,246,.16); border-color: rgba(59,130,246,.5); color: #93c5fd; }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .stat { background: rgba(255,255,255,.025); border-radius: 10px; padding: 9px 11px; }
+    .stat-k { font-size: 11px; color: var(--muted); }
+    .stat-v { font-size: 16px; font-weight: 700; margin-top: 2px; }
+    .bar-wrap { margin-top: 10px; }
+    .bar-label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .bar { height: 6px; border-radius: 99px; background: #202a38; overflow: hidden; }
+    .bar > div { height: 100%; border-radius: 99px; background: var(--blue); transition: width .35s ease; }
+    .bar.green > div { background: var(--green); }
+    .bar.amber > div { background: var(--amber); }
+
+    .svc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .svc {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      padding: 6px 8px;
+      background: rgba(255,255,255,.025);
+      border-radius: 9px;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .dot.on { background: var(--green); box-shadow: 0 0 8px rgba(34,197,94,.6); }
+    .dot.off { background: var(--red); }
+
+    .proc-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      padding: 5px 0;
+      border-bottom: 1px solid rgba(255,255,255,.04);
+    }
+    .proc-row:last-child { border-bottom: 0; }
+    .mono { font-variant-numeric: tabular-nums; color: var(--muted); }
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(env(safe-area-inset-bottom) + 18px);
+      transform: translateX(-50%);
+      background: #1f2937;
+      border: 1px solid #374151;
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .2s ease;
+    }
+    #toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="title" id="host">PC Status</div>
+      <div class="subtitle" id="sub">Connecting…</div>
+    </div>
+    <div class="badge Mixed" id="modeBadge">…</div>
+  </header>
+
+  <section class="card">
+    <div class="card-label">
+      <span>Estimated Wall Power</span>
+      <span id="lockTag">—</span>
+    </div>
+    <div class="hero-watts" id="wallW">— W</div>
+    <div class="hero-sub" id="wallSub">PC — W · Monitor — W (est.)</div>
+    <div class="btn-row">
+      <button id="btnRemote" onclick="setMode('Remote')">Remote Mode</button>
+      <button id="btnNormal" onclick="setMode('Normal')">Normal Mode</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-label">
+      <span>RTX 3070</span>
+      <span id="gpuMeta">—</span>
+    </div>
+    <div class="grid-2">
+      <div class="stat"><div class="stat-k">Power (measured)</div><div class="stat-v" id="gpuW">—</div></div>
+      <div class="stat"><div class="stat-k">Clocks</div><div class="stat-v" id="gpuClk">—</div></div>
+      <div class="stat"><div class="stat-k">Temp / Fan</div><div class="stat-v" id="gpuTemp">—</div></div>
+      <div class="stat"><div class="stat-k">GPU / VRAM Util</div><div class="stat-v" id="gpuUtil">—</div></div>
+    </div>
+    <div class="bar-wrap">
+      <div class="bar-label"><span>NVENC Encoder</span><span class="mono" id="encPct">0%</span></div>
+      <div class="bar amber"><div id="encBar" style="width:0%"></div></div>
+    </div>
+    <div class="bar-wrap">
+      <div class="bar-label"><span>NVDEC Decoder</span><span class="mono" id="decPct">0%</span></div>
+      <div class="bar green"><div id="decBar" style="width:0%"></div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-label">
+      <span>System</span>
+      <span id="uptime">—</span>
+    </div>
+    <div class="grid-2">
+      <div class="stat"><div class="stat-k">CPU Load</div><div class="stat-v" id="cpu">—</div></div>
+      <div class="stat"><div class="stat-k">RAM</div><div class="stat-v" id="ram">—</div></div>
+      <div class="stat"><div class="stat-k">Disk C: Free</div><div class="stat-v" id="disk">—</div></div>
+      <div class="stat"><div class="stat-k">Display</div><div class="stat-v" id="hz">—</div></div>
+      <div class="stat"><div class="stat-k">Net In / Out</div><div class="stat-v" id="net">—</div></div>
+      <div class="stat"><div class="stat-k">Bloat Services</div><div class="stat-v" id="bloat">—</div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-label"><span>Services</span><span id="plan">—</span></div>
+    <div class="svc-grid" id="svcGrid"></div>
+  </section>
+
+  <section class="card" id="lumexCard" style="display:none">
+    <div class="card-label"><span>Latest Lumex Stream</span><span id="lumexAge">—</span></div>
+    <div id="lumexText" style="font-size:14px;font-weight:600"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-label"><span>Top CPU</span><span>live</span></div>
+    <div id="procs"></div>
+  </section>
+
+  <div id="toast"></div>
+
+  <script>
+    let timer = null;
+    let switching = false;
+
+    function fmtUptime(s) {
+      if (!s) return '—';
+      const d = Math.floor(s / 86400);
+      const h = Math.floor((s % 86400) / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      return d > 0 ? `${d}d ${h}h` : `${h}h ${m}m`;
+    }
+
+    function fmtRate(kbs) {
+      if (kbs >= 1024) return `${(kbs / 1024).toFixed(1)} MB/s`;
+      return `${kbs} KB/s`;
+    }
+
+    function fmtAgo(iso) {
+      if (!iso) return '—';
+      const sec = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+      if (sec < 60) return `${sec}s ago`;
+      if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+      if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+      return `${Math.floor(sec / 86400)}d ago`;
+    }
+
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    function render(d) {
+      document.getElementById('host').textContent = d.hostname || 'PC Status';
+      document.getElementById('sub').textContent = `Updated ${new Date(d.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+      const badge = document.getElementById('modeBadge');
+      badge.textContent = d.mode;
+      badge.className = `badge ${d.mode}`;
+
+      const br = document.getElementById('btnRemote');
+      const bn = document.getElementById('btnNormal');
+      br.className = d.mode === 'Remote' ? 'active-remote' : '';
+      bn.className = d.mode === 'Normal' ? 'active-normal' : '';
+      br.disabled = switching || d.modeBusy;
+      bn.disabled = switching || d.modeBusy;
+
+      document.getElementById('wallW').textContent = `~${d.est.totalWallW} W`;
+      document.getElementById('wallSub').textContent = `PC ~${d.est.pcWallW} W · Monitor ~${d.est.monitorW} W (PSU ~${d.est.effPct}% eff., est.)`;
+      document.getElementById('lockTag').textContent = d.sys ? (d.sys.locked ? '🔒 Locked' : '🖥 Unlocked') : '—';
+
+      if (d.gpu) {
+        const g = d.gpu;
+        document.getElementById('gpuMeta').textContent = `${g.pstate} · cap ${g.limitW} W`;
+        document.getElementById('gpuW').textContent = `${g.powerW} W`;
+        document.getElementById('gpuClk').textContent = `${g.coreMHz} / ${g.memMHz}`;
+        document.getElementById('gpuTemp').textContent = `${g.tempC} °C · ${g.fanPct}%`;
+        document.getElementById('gpuUtil').textContent = `${g.utilPct}% / ${g.memUtilPct}%`;
+        document.getElementById('encPct').textContent = `${g.encPct}%`;
+        document.getElementById('decPct').textContent = `${g.decPct}%`;
+        document.getElementById('encBar').style.width = `${g.encPct}%`;
+        document.getElementById('decBar').style.width = `${g.decPct}%`;
+      }
+
+      if (d.sys) {
+        const s = d.sys;
+        document.getElementById('uptime').textContent = `up ${fmtUptime(s.uptimeSec)}`;
+        document.getElementById('cpu').textContent = `${s.cpuPct}%`;
+        document.getElementById('ram').textContent = `${s.ramUsedGb} / ${s.ramTotalGb} GB`;
+        document.getElementById('disk').textContent = `${s.diskFreeGb} GB`;
+        document.getElementById('hz').textContent = s.hz ? `${s.hz} Hz` : '—';
+        document.getElementById('net').textContent = `${fmtRate(s.rxKBs)} / ${fmtRate(s.txKBs)}`;
+        document.getElementById('bloat').textContent = `${(s.bloatRunning || []).length} / ${s.bloatTotal}`;
+        document.getElementById('plan').textContent = s.planName;
+
+        const labels = {
+          'Lumex': 'Lumex',
+          'caddy': 'Caddy',
+          'cloudflared': 'cloudflared',
+          'T3 Code (Beta)': 'T3 Code',
+          'sshd': 'SSH',
+          'tailscaled': 'Tailscale',
+        };
+        document.getElementById('svcGrid').innerHTML = Object.entries(labels).map(([k, label]) => {
+          const on = s.services && s.services[k];
+          return `<div class="svc"><span class="dot ${on ? 'on' : 'off'}"></span><span>${label}</span></div>`;
+        }).join('');
+
+        const procs = s.topProcs || [];
+        document.getElementById('procs').innerHTML = procs.length
+          ? procs.map(p => `<div class="proc-row"><span>${p.name}</span><span class="mono">${p.pct}%</span></div>`).join('')
+          : '<div class="proc-row"><span class="mono">Quiet</span></div>';
+      }
+
+      const lc = document.getElementById('lumexCard');
+      if (d.lumex) {
+        lc.style.display = 'block';
+        document.getElementById('lumexAge').textContent = fmtAgo(d.lumex.at);
+        document.getElementById('lumexText').textContent = `${d.lumex.mode}${d.lumex.variant ? ' · ' + d.lumex.variant : ''}`;
+      } else {
+        lc.style.display = 'none';
+      }
+    }
+
+    async function refresh() {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const res = await fetch('/api/status', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        render(await res.json());
+      } catch (err) {
+        document.getElementById('sub').textContent = 'Offline / unreachable';
+      }
+    }
+
+    async function setMode(mode) {
+      switching = true;
+      document.getElementById('btnRemote').disabled = true;
+      document.getElementById('btnNormal').disabled = true;
+      toast(`Switching to ${mode} Mode…`);
+      try {
+        const res = await fetch('/api/mode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        toast(`${mode} Mode active`);
+        await refresh();
+      } catch (err) {
+        toast(`Failed: ${err.message}`);
+      } finally {
+        switching = false;
+        refresh();
+      }
+    }
+
+    function scheduleNext() {
+      if (timer) clearTimeout(timer);
+      if (document.visibilityState === 'visible') {
+        timer = setTimeout(pollLoop, 4000);
+      }
+    }
+
+    async function pollLoop() {
+      await refresh();
+      scheduleNext();
+    }
+
+    function startPolling() {
+      if (timer) clearTimeout(timer);
+      pollLoop();
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        startPolling();
+      } else if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    });
+
+    startPolling();
+  </script>
+</body>
+</html>

@@ -5,9 +5,9 @@
 // The Hub uses the same code for the Mac's own files (hub/files.mjs), so there is one place that decides what is
 // inside a folder and which names are off limits. This file must keep working when copied to the PC on its own.
 //
-// The agent has no login, so createAgentFiles() answers only the addresses in files.json, next to this file:
+// The agent has no login, so all of it answers only this PC and the addresses in files.json, next to this file:
 //   { "devices": ["<the Hub's Tailscale address>"] }
-// Without that file every request is refused.
+// Without that file every other device is refused.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -384,31 +384,53 @@ async function answerFiles(store, action, req, res, params) {
 const cleanIp = (ip) => String(ip || '').trim().toLowerCase().replace(/^::ffff:/, '');
 const ownAddresses = () => Object.values(os.networkInterfaces()).flat().map((i) => cleanIp(i.address));
 
-/** Why a request to the agent is refused, or null. */
-function agentRefusal(req, devices, own = ownAddresses()) {
+/** Why a request to any part of the agent is refused, or null. */
+function callerRefusal(req, devices, own = ownAddresses()) {
   const ip = cleanIp(req.socket?.remoteAddress);
   if (!own.includes(ip) && !devices.map(cleanIp).includes(ip)) {
     return 'Allow the Hub on this PC first: add its Tailscale address to "devices" in files.json, next to the PC agent.';
   }
-  // A web page open on the Hub's own computer comes from the right address, but can't send this header
-  // without asking first, and can't reach the agent by a name of its own.
-  if (req.headers['x-fleet-action'] !== '1') return 'Missing X-Fleet-Action header.';
+  // A website can point its own name here (DNS rebinding), so it can't reach the agent by one.
   let host;
-  try { host = new URL(`http://${req.headers.host}`).hostname.replace(/^\[|\]$/g, ''); } catch { return 'Wrong address.'; }
+  try { host = new URL(`http://${req.headers.host || ''}`).hostname.replace(/^\[|\]$/g, ''); } catch { return 'Wrong address.'; }
   return own.includes(host) || !/[.:]/.test(host) || host.endsWith('.ts.net') ? null : 'Wrong address.';
+}
+
+/** The same for files, which also need a header that a web page open on the Hub's computer can't send. */
+function agentRefusal(req, devices, own) {
+  const refused = callerRefusal(req, devices, own);
+  if (refused) return refused;
+  return req.headers['x-fleet-action'] === '1' ? null : 'Missing X-Fleet-Action header.';
+}
+
+function readSettings(settingsFile) {
+  let raw;
+  try {
+    raw = fs.readFileSync(settingsFile, 'utf8');
+  } catch {
+    return { devices: [] };
+  }
+  const { devices = [], roots } = JSON.parse(raw.replace(/^\uFEFF/, ''));
+  if (!Array.isArray(devices)) throw new Error('devices must be a list.');
+  return { devices, roots };
+}
+
+/** Checks every request to the agent against files.json. Returns why it is refused, or null. */
+function createAgentGuard({ settingsFile = path.join(__dirname, 'files.json'), own } = {}) {
+  return (req) => {
+    try {
+      return callerRefusal(req, readSettings(settingsFile).devices, own);
+    } catch (err) {
+      console.error('[pc-dashboard] files.json is wrong:', err.message);
+      return 'files.json on the PC has a mistake in it.';
+    }
+  };
 }
 
 /** The agent's /files, /files/content and /files/upload. Resolves to false for any other request. */
 function createAgentFiles({ settingsFile = path.join(__dirname, 'files.json'), home = os.homedir(), own, maxUploadBytes } = {}) {
   function settings() {
-    let raw;
-    try {
-      raw = fs.readFileSync(settingsFile, 'utf8');
-    } catch {
-      return { devices: [], roots: homeRoots(WINDOWS_FOLDERS, home) };
-    }
-    const { devices = [], roots } = JSON.parse(raw.replace(/^\uFEFF/, ''));
-    if (!Array.isArray(devices)) throw new Error('devices must be a list.');
+    const { devices, roots } = readSettings(settingsFile);
     return { devices, roots: roots === undefined ? homeRoots(WINDOWS_FOLDERS, home) : checkRoots(roots, home) };
   }
 
@@ -440,6 +462,7 @@ module.exports = {
   checkUploadSize,
   contentHeaders,
   createAgentFiles,
+  createAgentGuard,
   createFileStore,
   explain,
   homeRoots,

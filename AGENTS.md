@@ -18,6 +18,7 @@ When the user says one of these names (with or without the `@`), they mean that 
 ## Parts
 
 - `hub/`: the Hub, port 8788, run by launchd as `com.lukasdahlgren.fleet-dashboard`. The web UI is `hub/public/index.html`.
+- `hub/address.mjs`: which hostnames the Hub answers to, checked before every route, and the retry until Tailscale is up.
 - `hub/services/`: generic service schema, probe/control drivers, registry, and adapters (see `docs/SERVICE_ONBOARDING.md`).
 - `hub/cloud/`: Railway and Cloudflare apps shown as services. Read-only except Launch (wake or deploy) and Take offline (remove the deployment); tokens live in Keychain.
 - `hub/remote.mjs`: links to each machine's live screen, streamed by TailRemote on that machine. See *Screen* in the README.
@@ -30,7 +31,7 @@ When the user says one of these names (with or without the `@`), they mean that 
 - `hub/terminal-live.mjs`: the terminal inside Fleet, typed into and read over an open connection to the Rex server (`hub/rex-connection.mjs`), or the Rex CLI for this Mac and when connecting fails. It gives a shell, so `terminalRefusal()` must guard every route that reaches it.
 - `services/`: baseline service manifest (`TEMPLATE.service.json`) and adapter (`ADAPTER_TEMPLATE.mjs`) templates.
 - `macos-app/`: `Fleet.app`, Swift 6 built with `swiftc` (no Xcode project). It talks to the Hub over HTTP.
-- `agent-win/`: the PC agent, port 8787. It runs from `C:\Users\lukas\Scripts\pc-dashboard` on the PC, so edits here do nothing until copied there.
+- `agent-win/`: the PC agent, port 8787. It runs from `C:\Users\lukas\Scripts\pc-dashboard` on the PC, so edits here do nothing until copied there with `scripts/deploy-agent.sh`. It answers only the PC itself and the devices in its `files.json`.
 - `tests/`: Hub tests. They start their own Hub on a free port.
 
 ## Commands
@@ -47,6 +48,7 @@ node scripts/validate-service.mjs --probe
 | `macos-app/` | `build-fleet` |
 | `hub/*.mjs` or `config.json` | `build-fleet --hub` |
 | `hub/public/` | Reload the page |
+| `agent-win/` | `scripts/deploy-agent.sh`, in WSL on the PC |
 
 `build-fleet` replaces and restarts the running app, so agents should only run it when asked. To check a Swift change without touching the installed app:
 

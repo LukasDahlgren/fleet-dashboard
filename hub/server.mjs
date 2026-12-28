@@ -43,6 +43,7 @@ import { createScreenFirewall, createScreenShare } from './screen-firewall.mjs';
 import { createUpdater } from './update.mjs';
 import { createMachineIcons } from './machine-icons.mjs';
 import { createFilesHandler, filesAccess } from './files.mjs';
+import { addressRefusal, listenOnTailscale } from './address.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -1481,6 +1482,12 @@ function createServer() {
   return http.createServer(async (req, res) => {
     const urlPath = (req.url || '/').split('?')[0];
 
+    const wrongAddress = addressRefusal(req, { hosts: hubHosts });
+    if (wrongAddress) {
+      req.resume();
+      return sendJson(res, 403, { error: wrongAddress });
+    }
+
     if (req.method === 'GET' && urlPath === '/') return serveStatic(req, res, 'index.html', { 'Content-Security-Policy': "frame-ancestors 'self'" });
     // Opening it starts the app, so no other site may show it in a frame.
     if (req.method === 'GET' && urlPath === '/launch') return serveStatic(req, res, 'launch.html', { 'Content-Security-Policy': "frame-ancestors 'none'" });
@@ -2550,24 +2557,18 @@ function createServer() {
 }
 
 async function start() {
-  const bindHosts = ['127.0.0.1'];
-  if (!LOCAL_ONLY) {
-    const tsIp = await getTailscaleIp();
-    if (tsIp && !bindHosts.includes(tsIp)) bindHosts.push(tsIp);
-  }
-
   const servers = [];
-  for (const host of bindHosts) {
+  const listen = (host) => new Promise((resolve, reject) => {
     const srv = createServer();
-    await new Promise((resolve, reject) => {
-      srv.once('error', reject);
-      srv.listen(PORT, host, () => {
-        console.log(`[fleet-dashboard] Listening on http://${host}:${PORT}`);
-        resolve();
-      });
+    srv.once('error', reject);
+    srv.listen(PORT, host, () => {
+      console.log(`[fleet-dashboard] Listening on http://${host}:${PORT}`);
+      servers.push(srv);
+      resolve();
     });
-    servers.push(srv);
-  }
+  });
+  await listen('127.0.0.1');
+  const tailscaleListener = LOCAL_ONLY ? null : await listenOnTailscale({ getIp: getTailscaleIp, listen });
 
   servers.push(...(await startScreenProxies(config.machines)).values());
 
@@ -2607,6 +2608,7 @@ async function start() {
       bgTimer = null;
     }
     clearInterval(dropSweepTimer);
+    tailscaleListener?.stop();
     for (const client of [...fleetSseClients]) {
       clearInterval(client.hb);
       if (!client.res.writableEnded) client.res.end();

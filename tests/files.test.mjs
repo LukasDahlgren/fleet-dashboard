@@ -401,6 +401,25 @@ test('files: the PC agent answers only the Hub, and nobody until it is set up', 
   assert.equal((await ask(port, '/api/status')).text, 'Not found');
 });
 
+test('the PC agent answers status and controls only for this PC and the Hub', (t) => {
+  const { dir } = makeHome(t);
+  const settingsFile = path.join(dir, 'files.json');
+  const guard = agentFiles.createAgentGuard({ settingsFile, own: ['127.0.0.1', '100.64.0.5'] });
+  const from = (remoteAddress, host = '100.64.0.5:8787') => guard({ socket: { remoteAddress }, headers: { host } });
+  // Before files.json exists
+  assert.equal(from('100.64.0.5'), null);
+  assert.match(from('100.64.0.1'), /files\.json/);
+  fs.writeFileSync(settingsFile, '{ "devices": ["100.64.0.1"] }');
+  assert.equal(from('100.64.0.1'), null);
+  assert.equal(from('100.64.0.1', 'pc.x.ts.net:8787'), null);
+  assert.match(from('100.64.0.9'), /files\.json/);
+  assert.match(from('100.64.0.1', 'evil.example:8787'), /Wrong address/);
+  assert.match(from('127.0.0.1', 'evil.example:8787'), /Wrong address/);
+  t.mock.method(console, 'error', () => {});
+  fs.writeFileSync(settingsFile, '{ nope');
+  assert.match(from('100.64.0.1'), /mistake/);
+});
+
 test('files: Windows names that mean something else are refused', () => {
   for (const name of ['note.txt:hidden', '.env::$DATA', 'C:', 'NUL', 'com1.txt', 'name.', 'name ', 'a*b', 'a?b', '.env.']) {
     assert.throws(() => agentFiles.checkName(name, true), undefined, name);

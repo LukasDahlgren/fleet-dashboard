@@ -8,9 +8,9 @@ const os = require('node:os');
 const { execFile, spawn } = require('node:child_process');
 const { createWslMonitor } = require('./wsl.js');
 const { readAccessMode, setAccessMode } = require('./lumex-access.js');
-const { createAgentFiles } = require('./files.js');
+const { createAgentFiles, createAgentGuard } = require('./files.js');
 
-const AGENT_VERSION = 6;
+const AGENT_VERSION = 7;
 const PORT = Number(process.env.PC_DASH_PORT || 8787);
 const LOCAL_ONLY = process.argv.includes('--local');
 const STATIC_DIR = __dirname;
@@ -26,6 +26,7 @@ const LUMEX_BROWSER_PORT = 47102;
 
 const wsl = createWslMonitor();
 const handleFiles = createAgentFiles();
+const refuse = createAgentGuard();
 
 const CACHE_TTL_MS = 2500;
 const APPS_CACHE_TTL_MS = 60_000;
@@ -575,6 +576,14 @@ async function start() {
   const server = http.createServer(async (req, res) => {
     const urlPath = (req.url || '/').split('?')[0];
 
+    // First, because it makes the same checks and tells the Hub that a refusal is about files.
+    if (await handleFiles(req, res)) return;
+    const refused = refuse(req);
+    if (refused) {
+      req.resume();
+      return sendJson(res, 403, { error: refused });
+    }
+
     if (req.method === 'GET' && urlPath === '/') return serveStatic(res, 'index.html');
     if (req.method === 'GET' && urlPath === '/manifest.json') return serveStatic(res, 'manifest.json');
     if (req.method === 'GET' && urlPath === '/icon.svg') return serveStatic(res, 'icon.svg');
@@ -741,8 +750,6 @@ async function start() {
       child.unref();
       return sendJson(res, 200, { ok: true, message: isRestart ? 'PC restarting in 5 s...' : 'PC shutting down in 5 s...' });
     }
-
-    if (await handleFiles(req, res)) return;
 
     res.writeHead(404);
     res.end('Not found');
