@@ -149,6 +149,12 @@ final class FleetStore {
     private(set) var serviceWakingMachineIDs: Set<String> = []
     private(set) var machinesByID: [String: Machine] = [:]
     private(set) var dropTargetNamesByID: [String: String] = [:]
+    private(set) var machineArtwork: [String: NSImage] = [:]
+    /// Pending local layout edits per surface, preserved until saved so SSE updates don't snap them back.
+    private var layoutDrafts: [MenuBarLayout.Surface: MenuBarLayout.List] = [:]
+    @ObservationIgnored private var savingLayoutSurfaces: Set<MenuBarLayout.Surface> = []
+    @ObservationIgnored private let artworkCache: MachineArtworkCache
+    @ObservationIgnored private let allowArtworkNetwork: Bool
     /// Goes up each time the popover opens, so the Drop field can take focus again.
     private(set) var openCount = 0
     @ObservationIgnored var isDropFieldFocused = false
@@ -204,6 +210,7 @@ final class FleetStore {
     @ObservationIgnored private var lastApplied = 0
     @ObservationIgnored var onRequestClose: (() -> Void)?
     @ObservationIgnored var onPinChanged: ((Bool) -> Void)?
+    @ObservationIgnored var onActivatePopover: (() -> Void)?
     @ObservationIgnored var onOpenMainWindow: ((String?) -> Void)?
     @ObservationIgnored var onOpenScreen: ((Machine) -> Void)?
     @ObservationIgnored var onHubURLChanged: (() -> Void)?
@@ -219,6 +226,8 @@ final class FleetStore {
     ) {
         self.defaults = defaults
         self.cacheURL = defaults != nil ? SnapshotDiskCache.defaultURL : nil
+        self.artworkCache = MachineArtworkCache(cacheDir: defaults != nil ? MachineArtworkCache.defaultDirectory : nil)
+        self.allowArtworkNetwork = defaults != nil
         self.authenticator = authenticator
         self.concealedPasteboard = concealedPasteboard
         let stdURL = defaults?.string(forKey: Self.hubURLKey)
@@ -241,6 +250,7 @@ final class FleetStore {
             if let fleet = cached.fleet {
                 snapshot = fleet
                 rebuildFleetDerived()
+                syncMachineArtwork(for: fleet.machines)
             }
             if let drop = cached.drop {
                 dropSnapshot = drop
@@ -1340,11 +1350,20 @@ final class FleetStore {
         case .success(let new):
             let wasConnected = connection == .connected
             isShowingCachedData = false
-            if snapshot != new {
-                snapshot = new
+            var merged = new
+            if !layoutDrafts.isEmpty {
+                var layout = merged.menuBar ?? MenuBarLayout()
+                for (surface, draft) in layoutDrafts {
+                    layout[surface] = draft
+                }
+                merged.menuBar = layout.isDefault ? nil : layout
+            }
+            if snapshot != merged {
+                snapshot = merged
                 rebuildFleetDerived()
                 scheduleCacheSave()
             }
+            syncMachineArtwork(for: merged.machines)
             if !wasConnected {
                 connection = .connected
                 onConnectionChanged?(connection)
@@ -1471,7 +1490,8 @@ final class FleetStore {
 
     /// Opens the machine's Fleet session in the Rex app, asking the Hub to create it first if needed.
     func openTerminal(on machine: Machine) {
-        if let url = machine.terminalURL {
+        if !isShowingCachedData, let url = machine.terminalURL {
+            onRequestClose?()
             openRex(url)
             return
         }
@@ -1482,7 +1502,10 @@ final class FleetStore {
         Task {
             do {
                 let url = try await HubClient(baseURL: hub).openTerminal(machineId: machine.id)
-                if hub == hubURL { openRex(url) }
+                if hub == hubURL {
+                    onRequestClose?()
+                    openRex(url)
+                }
             } catch let error as HubError {
                 if hub == hubURL { show(error.message, isError: true) }
             } catch {}
@@ -1500,6 +1523,120 @@ final class FleetStore {
         }
         screenWake[machine.id] = Date()
         if wakePhase(for: machine) == nil { run(.wake, on: machine) }
+    }
+
+    func openT3Chat(on machine: Machine) {
+        guard let url = machine.t3ChatURL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    // MARK: Machine artwork
+
+    func artwork(for machine: Machine) -> NSImage? {
+        machineArtwork[machine.id]
+    }
+
+    private func syncMachineArtwork(for machines: [Machine]) {
+        guard allowArtworkNetwork, !machines.isEmpty else { return }
+        artworkCache.sync(machines: machines, hubURL: hubURL) { [weak self] id, image in
+            self?.machineArtwork[id] = image
+        }
+    }
+
+    // MARK: Menu bar layout customization
+
+    var menuBarLayout: MenuBarLayout {
+        snapshot?.menuBar ?? MenuBarLayout()
+    }
+
+    var activeServiceTransitionIDs: Set<String> {
+        Set(serviceTransitions.keys)
+    }
+
+    func toggleMenuBarItem(_ id: String, in surface: MenuBarLayout.Surface) {
+        var list = menuBarLayout[surface]
+        if let idx = list.hidden.firstIndex(of: id) {
+            list.hidden.remove(at: idx)
+        } else {
+            list.hidden.append(id)
+        }
+        updateMenuBarSurface(surface, to: list)
+    }
+
+    func moveMenuBarItem(_ id: String, in surface: MenuBarLayout.Surface, defaultOrder: [String], delta: Int) {
+        var list = menuBarLayout[surface]
+        var ids = MenuBarLayout.List.arrange(defaultOrder, order: list.order)
+        guard let from = ids.firstIndex(of: id) else { return }
+        let target = max(0, min(ids.count - 1, from + delta))
+        guard target != from else { return }
+        let moved = ids.remove(at: from)
+        ids.insert(moved, at: target)
+        let merged = MenuBarLayout.List.mergeOrder(ids, previous: list.order)
+        // Clear `order` if it matches the default sequence so Reset stays accurate.
+        list.order = merged == defaultOrder ? [] : merged
+        updateMenuBarSurface(surface, to: list)
+    }
+
+    func setMenuBarOption(_ key: String, value: LayoutOptionValue?, in surface: MenuBarLayout.Surface) {
+        var list = menuBarLayout[surface]
+        if let value {
+            list.options[key] = value
+        } else {
+            list.options.removeValue(forKey: key)
+        }
+        updateMenuBarSurface(surface, to: list)
+    }
+
+    func resetMenuBarLayout() {
+        for surface in MenuBarLayout.Surface.allCases {
+            if !menuBarLayout[surface].isDefault || layoutDrafts[surface] != nil {
+                updateMenuBarSurface(surface, to: MenuBarLayout.List())
+            }
+        }
+    }
+
+    private func updateMenuBarSurface(_ surface: MenuBarLayout.Surface, to list: MenuBarLayout.List) {
+        var layout = menuBarLayout
+        layout[surface] = list
+        if var snap = snapshot {
+            snap.menuBar = layout.isDefault ? nil : layout
+            snapshot = snap
+            scheduleCacheSave()
+        }
+        guard defaults != nil else { return }
+        layoutDrafts[surface] = list
+        flushLayoutDraft(for: surface)
+    }
+
+    private func flushLayoutDraft(for surface: MenuBarLayout.Surface) {
+        guard !savingLayoutSurfaces.contains(surface) else { return }
+        savingLayoutSurfaces.insert(surface)
+        let url = hubURL
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.savingLayoutSurfaces.remove(surface) }
+            while let draft = self.layoutDrafts[surface] {
+                guard self.hubURL == url else {
+                    self.layoutDrafts.removeValue(forKey: surface)
+                    return
+                }
+                do {
+                    try await HubClient(baseURL: url).saveLayout(surface: surface.rawValue, list: draft)
+                } catch let error as HubError {
+                    if self.hubURL == url {
+                        self.layoutDrafts.removeValue(forKey: surface)
+                        self.show("Couldn't save layout: \(error.message)", isError: true)
+                    }
+                    return
+                } catch {
+                    self.layoutDrafts.removeValue(forKey: surface)
+                    return
+                }
+                if self.layoutDrafts[surface] == draft {
+                    self.layoutDrafts.removeValue(forKey: surface)
+                }
+            }
+        }
     }
 
     func run(_ action: FleetService.Action, on service: FleetService) {
@@ -1566,6 +1703,9 @@ final class FleetStore {
         stagingGeneration += 1
         snapshot = nil
         dropSnapshot = nil
+        machineArtwork = [:]
+        layoutDrafts = [:]
+        artworkCache.reset(for: url)
         rebuildFleetDerived()
         rebuildDropDerived()
         connection = .connecting
@@ -1631,5 +1771,9 @@ extension FleetStore {
         dropSnapshot = snap
         rebuildDropDerived()
         normalizeSelectedDropTarget()
+    }
+    func setArtworkForTesting(_ image: NSImage, for machineId: String) {
+        artworkCache.setForTesting(image, for: machineId)
+        machineArtwork[machineId] = image
     }
 }

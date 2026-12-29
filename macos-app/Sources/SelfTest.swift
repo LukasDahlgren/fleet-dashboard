@@ -34,7 +34,8 @@ enum SelfTest {
             mainWindowAndRouting()
             screenWebKitTuning()
             await screenShortcuts()
-        await screenTitleBar()
+            await screenTitleBar()
+            await artworkRasterization()
             try await live(hub)
         } catch {
             check("\(error)", false)
@@ -150,6 +151,48 @@ enum SelfTest {
         full.menuBar = MenuBarLayout(machines: .init(hidden: [id]))
         check("menu bar: a hidden machine's warning stays",
               !visible.contains("warnings \(id)") && shown(full).first == "warnings \(id)" && !shown(full).contains(id))
+
+        let withOptions = try fleet(#"{"sections":{"order":[],"hidden":[],"options":{"hideOff":true}},"cards":{"options":{"picture":"large","metrics":false,"chat":true,"bad":{"nested":1}}}}"#)
+        check("menu bar: card and section options decoded lossily",
+              withOptions.menuBar?.hideOffServices == true
+                  && withOptions.menuBar?.pictureStyle == .large
+                  && withOptions.menuBar?.showsMetrics == false
+                  && withOptions.menuBar?.showsChat == true
+                  && withOptions.menuBar?.showsPower == true)
+
+        var offServices = try fleet(#"{"sections":{"options":{"hideOff":true}}}"#)
+        offServices.services[0].running = true
+        offServices.services[1].running = false
+        offServices.services[2].running = false
+        offServices.services[2].degraded = true
+        offServices.services[3].running = false
+        check("menu bar: hideOff keeps running, degraded and transitioning services",
+              offServices.popoverBlocks(activeTransitions: ["dns"]).map { block in
+                  switch block {
+                  case .services(let list): "services " + list.map(\.id).joined(separator: " ")
+                  case .network(let list): "network " + list.map(\.id).joined(separator: " ")
+                  default: block.id
+                  }
+              }.filter { $0.hasPrefix("services") || $0.hasPrefix("network") } == ["services a b", "network dns"])
+
+        let editStore = FleetStore(defaults: nil)
+        editStore.apply(.success(plain))
+        editStore.moveMenuBarItem("m1pro", in: .machines, defaultOrder: ["air", "pc", "m1pro"], delta: -1)
+        editStore.toggleMenuBarItem("pc", in: .machines)
+        editStore.setMenuBarOption("picture", value: .string("large"), in: .cards)
+        check("menu bar: store edits update layout optimistically",
+              editStore.menuBarLayout.machines.order == ["air", "m1pro", "pc"]
+                  && editStore.menuBarLayout.machines.hidden == ["pc"]
+                  && editStore.menuBarLayout.pictureStyle == .large
+                  && !editStore.menuBarLayout.isDefault)
+        editStore.resetMenuBarLayout()
+        check("menu bar: reset restores default layout", editStore.menuBarLayout.isDefault && editStore.snapshot?.menuBar == nil)
+
+        let hubBase = URL(string: "http://127.0.0.1:8788")!
+        check("artwork: resolves Hub-relative artwork paths only",
+              MachineArtworkCache.resolveURL(path: "/api/machines/pc/artwork", relativeTo: hubBase)?.absoluteString == "http://127.0.0.1:8788/api/machines/pc/artwork"
+                  && MachineArtworkCache.resolveURL(path: "https://evil.example/a.png", relativeTo: hubBase) == nil
+                  && MachineArtworkCache.resolveURL(path: "/api/../secret", relativeTo: hubBase) == nil)
     }
 
     private static func offline() throws {
@@ -619,6 +662,18 @@ enum SelfTest {
         let evReq = client.dropEventsRequest()
         check("drop events request", evReq.url?.absoluteString == "http://m1pro:8788/api/drop/events"
             && evReq.value(forHTTPHeaderField: "Accept") == "text/event-stream")
+        let layoutReq = try client.layoutRequest(
+            surface: "menubar-cards",
+            list: MenuBarLayout.List(options: ["picture": .string("large"), "metrics": .bool(false)])
+        )
+        let layoutBody = try JSONSerialization.jsonObject(with: layoutReq.httpBody ?? Data()) as? NSDictionary
+        let layoutOpts = layoutBody?["options"] as? NSDictionary
+        check("layout save request", layoutReq.httpMethod == "POST"
+            && layoutReq.url?.absoluteString == "http://m1pro:8788/api/layout"
+            && layoutReq.value(forHTTPHeaderField: "X-Fleet-Action") == "1"
+            && layoutBody?["surface"] as? String == "menubar-cards"
+            && layoutOpts?["picture"] as? String == "large"
+            && layoutOpts?["metrics"] as? Bool == false)
     }
 
     private static func cachingAndThumbnails() throws {
@@ -697,6 +752,21 @@ enum SelfTest {
               GlassLayout(message: ["viewport": 0], viewWidth: 1200) == nil
                   && GlassLayout(message: ["viewport": 800, "pane": ["x": 1], "pill": NSNull()], viewWidth: 1200)
                       .map { $0.pane == nil && $0.pill == nil } == true)
+        if #available(macOS 26.0, *), let glass {
+            let underlay = GlassUnderlay(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+            underlay.apply(glass)
+            check("glass: shows native glass when window is active",
+                  underlay.debugLayerVisibility == (true, false, true, false))
+            underlay.setWindowActive(false)
+            check("glass: swaps to dark fallback when window is unfocused",
+                  underlay.debugLayerVisibility == (false, true, false, true))
+            underlay.setWindowActive(true)
+            check("glass: restores native glass when window regains focus",
+                  underlay.debugLayerVisibility == (true, false, true, false))
+            underlay.reset()
+            check("glass: reset hides both glass and fallback layers",
+                  underlay.debugLayerVisibility == (false, false, false, false))
+        }
         check("route: overview", MainWindowPolicy.targetURL(base: hub, route: "/").absoluteString == "http://127.0.0.1:8788")
         check("route: drop", MainWindowPolicy.targetURL(base: hub, route: "/drop").absoluteString == "http://127.0.0.1:8788#/drop")
         check("route: machine", MainWindowPolicy.targetURL(base: hub, route: "machine/pc").absoluteString == "http://127.0.0.1:8788#/machine/pc")
@@ -748,6 +818,20 @@ enum SelfTest {
         check("url scheme: fleet://machine/pc opens PC in window", AppURLRouter.parse(URL(string: "fleet://machine/pc")!) == .window(route: "/machine/pc"))
         check("url scheme: fleet://popover/drop opens Drop popover", AppURLRouter.parse(URL(string: "fleet://popover/drop")!) == .popover(tab: .drop, pinned: true))
         check("url scheme: fleetbar://drop stays compatible", AppURLRouter.parse(URL(string: "fleetbar://drop")!) == .popover(tab: .drop, pinned: true))
+
+        let win = FleetWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 200, height: 120),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        check("window: accepts key by default", win.canBecomeKey)
+        win.suppressActivationRaise = true
+        win.orderFront(nil)
+        check("window: refuses main/key/front while popover activates",
+              !win.canBecomeMain && !win.canBecomeKey && !win.isVisible)
+        win.suppressActivationRaise = false
+        check("window: accepts key again once cleared", win.canBecomeKey)
     }
 
     private static func screenWebKitTuning() {
@@ -845,6 +929,13 @@ enum SelfTest {
         if allowed != "allowed" || plain != "refused" { print("     tuned: \(allowed ?? "-"), plain: \(plain ?? "-")") }
     }
 
+    private static func artworkRasterization() async {
+        let sampleSVG = Data(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="#5a8cff"/></svg>"##.utf8)
+        let decoded = await MachineArtworkCache.decodeArtwork(data: sampleSVG, contentType: "image/svg+xml")
+        check("artwork: SVG rasterizes to PNG",
+              decoded != nil && (decoded?.pngData.prefix(8) == Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
+    }
+
     private static func live(_ hub: URL) async throws {
         do {
             let fleet = try await HubClient(baseURL: hub).fetchFleet()
@@ -853,6 +944,12 @@ enum SelfTest {
             check("live \(hub.absoluteString): \(store.title)", !fleet.machines.isEmpty)
             for m in fleet.machines {
                 print("     \(m.displayName): online=\(m.isOnline), CPU \(m.cpuText), GPU \(m.gpuText), RAM \(m.ramText)")
+                if let artURL = MachineArtworkCache.resolveURL(path: m.artworkUrl, relativeTo: hub) {
+                    let (data, resp) = try await URLSession.shared.data(from: artURL)
+                    let ct = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
+                    let decoded = await MachineArtworkCache.decodeArtwork(data: data, contentType: ct)
+                    check("live artwork \(m.id) (\(ct))", decoded != nil)
+                }
             }
             for s in fleet.services { print("     \(s.displayName) [\(s.icon ?? "-")]: \(s.statusText ?? "")") }
         } catch let error as HubError {
@@ -894,6 +991,14 @@ enum Render {
             })
             results.append(draw("settings-overlay", folder, settings: true) {
                 $0.apply(.success(on))
+            })
+            results.append(draw("customize-panel", folder, customize: true) {
+                $0.apply(.success(on))
+            })
+            results.append(draw("large-logos", folder) {
+                var large = on
+                large.menuBar = MenuBarLayout(cards: .init(options: ["picture": .string("large")]))
+                $0.apply(.success(large))
             })
             results.append(draw("timer-active", folder) {
                 var withTimer = on
@@ -1001,11 +1106,11 @@ enum Render {
     }
 
     private static func draw(
-        _ name: String, _ folder: String, settings: Bool = false, setUp: (FleetStore) -> Void
+        _ name: String, _ folder: String, settings: Bool = false, customize: Bool = false, setUp: (FleetStore) -> Void
     ) -> Bool {
         let store = FleetStore(defaults: nil)
         setUp(store)
-        let view = NSHostingView(rootView: PopoverView(store: store, showsSettings: settings)
+        let view = NSHostingView(rootView: PopoverView(store: store, showsSettings: settings, showsCustomize: customize)
             // Native glass is drawn by the window server and never reaches these PNGs, so stand in a dark one.
             .background(Color(white: 0.16)))
         let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)

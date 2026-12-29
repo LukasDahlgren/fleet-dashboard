@@ -1,89 +1,225 @@
 import SwiftUI
 import AppKit
 
+private struct PopoverHeaderHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct PopoverBodyHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct PopoverFooterHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct MeasureHeight<Key: PreferenceKey>: View where Key.Value == CGFloat {
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear.preference(key: Key.self, value: proxy.size.height)
+        }
+    }
+}
+
 struct PopoverView: View {
+    static let width: CGFloat = 320
+
+    private enum ActivePane: Equatable {
+        case fleet
+        case customize
+        case drop
+    }
+
     let store: FleetStore
     @ViewState var showsSettings = false
+    @ViewState var showsCustomize = false
+    var onPreferredHeightChange: ((CGFloat) -> Void)? = nil
+
+    @ViewState private var headerHeight: CGFloat = 0
+    @ViewState private var bodyHeight: CGFloat = 0
+    @ViewState private var footerHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var activePane: ActivePane {
+        if store.activeTab == .drop { return .drop }
+        if showsCustomize, store.snapshot != nil { return .customize }
+        return .fleet
+    }
+
+    private var isLiveContainer: Bool { onPreferredHeightChange != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HeaderView(store: store, showsSettings: $showsSettings)
+            HeaderView(store: store, showsSettings: $showsSettings, showsCustomize: $showsCustomize)
+                .background(MeasureHeight<PopoverHeaderHeightKey>())
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+
             ZStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if store.activeTab == .drop {
-                        DropPopoverView(store: store)
-                    } else if let snapshot = store.snapshot {
-                        let blocks = snapshot.popoverBlocks
-                        Group {
-                            ForEach(blocks) { block in
-                                Separator()
-                                switch block {
-                                case .warnings(let machines):
-                                    WarningsView(store: store, machines: machines)
-                                case .machine(let machine):
-                                    MachineView(store: store, machine: machine, hue: Hue.machine(machine, in: snapshot.machines).color)
-                                case .services(let services):
-                                    ServicesView(store: store, title: "Services", services: services)
-                                case .network(let services):
-                                    ServicesView(store: store, title: "Network", services: services)
-                                }
-                            }
-                            if blocks.isEmpty && !(snapshot.machines.isEmpty && snapshot.services.isEmpty) {
-                                Separator()
-                                Text("Everything here is hidden.")
-                                    .font(Theme.body)
-                                    .foregroundStyle(Theme.text2)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 12)
-                            }
-                        }
-                        .disabled(!store.isConnected)
-                        .opacity(store.isConnected ? 1 : 0.45)
-                    } else if case .unreachable = store.connection {
-                        Separator()
-                        Text("Hub unreachable at \(store.hubURL.absoluteString)")
-                            .font(Theme.body)
-                            .foregroundStyle(Theme.text2)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                    }
-                    Separator()
-                    FooterView(store: store)
-                }
+                paneContent
+                    .frame(width: Self.width, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(MeasureHeight<PopoverBodyHeightKey>())
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: isLiveContainer ? 0 : nil,
+                        maxHeight: isLiveContainer ? .infinity : nil,
+                        alignment: .top
+                    )
+                    .clipped()
 
                 if showsSettings {
                     Color.black.opacity(0.5)
                         .contentShape(.rect)
-                        .onTapGesture { showsSettings = false }
+                        .onTapGesture {
+                            withAnimation(.tabSwitch(reduceMotion: reduceMotion)) { showsSettings = false }
+                        }
+                        .transition(.opacity)
                     SettingsView(store: store, isShown: $showsSettings)
                         // Glass alone lets the text underneath show through.
-                        .background(Theme.background.opacity(0.85), in: .rect(cornerRadius: 16))
+                        .background(Theme.background.opacity(0.88), in: .rect(cornerRadius: 16))
                         .glassSurface(in: .rect(cornerRadius: 16), fallback: Theme.background)
                         .padding(.horizontal, 8)
+                        .padding(.top, 2)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
             }
+            .animation(.tabSwitch(reduceMotion: reduceMotion), value: activePane)
+            .animation(.tabSwitch(reduceMotion: reduceMotion), value: showsSettings)
+
+            VStack(alignment: .leading, spacing: 0) {
+                Separator()
+                FooterView(store: store)
+            }
+            .background(MeasureHeight<PopoverFooterHeightKey>())
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(1)
         }
-        .frame(width: 320)
+        .frame(width: Self.width)
+        .frame(maxHeight: isLiveContainer ? .infinity : nil, alignment: .top)
         .popoverSurface()
         .foregroundStyle(Theme.text)
         .focusEffectDisabled()
         .environment(\.colorScheme, .dark)
+        .onChange(of: store.activeTab) { _, tab in
+            if tab == .drop {
+                showsCustomize = false
+                showsSettings = false
+            }
+        }
+        .onPreferenceChange(PopoverHeaderHeightKey.self) { h in
+            if abs(h - headerHeight) >= 0.5 { headerHeight = h; reportPreferredHeight() }
+        }
+        .onPreferenceChange(PopoverBodyHeightKey.self) { h in
+            if abs(h - bodyHeight) >= 0.5 { bodyHeight = h; reportPreferredHeight() }
+        }
+        .onPreferenceChange(PopoverFooterHeightKey.self) { h in
+            if abs(h - footerHeight) >= 0.5 { footerHeight = h; reportPreferredHeight() }
+        }
+        .onChange(of: showsSettings) { reportPreferredHeight() }
+    }
+
+    private func reportPreferredHeight() {
+        guard let onPreferredHeightChange, headerHeight > 0, footerHeight > 0 else { return }
+        let minBody: CGFloat = showsSettings ? 128 : 0
+        onPreferredHeightChange(headerHeight + max(bodyHeight, minBody) + footerHeight)
+    }
+
+    @ViewBuilder
+    private var paneContent: some View {
+        switch activePane {
+        case .drop:
+            DropPopoverView(store: store)
+                .transition(reduceMotion ? .identity : .asymmetric(
+                    insertion: .opacity.combined(with: .offset(x: 14)),
+                    removal: .opacity.combined(with: .offset(x: 14))
+                ))
+        case .customize:
+            if let snapshot = store.snapshot {
+                CustomizeView(store: store, snapshot: snapshot, isShown: $showsCustomize)
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+            }
+        case .fleet:
+            fleetBody
+                .transition(reduceMotion ? .identity : .asymmetric(
+                    insertion: .opacity.combined(with: .offset(x: -14)),
+                    removal: .opacity.combined(with: .offset(x: -14))
+                ))
+        }
+    }
+
+    @ViewBuilder
+    private var fleetBody: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let snapshot = store.snapshot {
+                let blocks = snapshot.popoverBlocks(activeTransitions: store.activeServiceTransitionIDs)
+                let layout = store.menuBarLayout
+                Group {
+                    ForEach(blocks) { block in
+                        Separator()
+                        switch block {
+                        case .warnings(let machines):
+                            WarningsView(store: store, machines: machines)
+                        case .machine(let machine):
+                            MachineView(
+                                store: store,
+                                machine: machine,
+                                hue: Hue.machine(machine, in: snapshot.machines).color,
+                                layout: layout
+                            )
+                        case .services(let services):
+                            ServicesView(store: store, title: "Services", services: services)
+                        case .network(let services):
+                            ServicesView(store: store, title: "Network", services: services)
+                        }
+                    }
+                    if blocks.isEmpty && !(snapshot.machines.isEmpty && snapshot.services.isEmpty) {
+                        Separator()
+                        HStack(spacing: 8) {
+                            Text("Everything here is hidden.")
+                                .font(Theme.body)
+                                .foregroundStyle(Theme.text2)
+                            Spacer(minLength: 4)
+                            Button("Customize") {
+                                withAnimation(.tabSwitch(reduceMotion: reduceMotion)) { showsCustomize = true }
+                            }
+                            .buttonStyle(FleetButtonStyle())
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                    }
+                }
+                .disabled(!store.isConnected)
+                .opacity(store.isConnected ? 1 : 0.45)
+            } else if case .unreachable = store.connection {
+                Separator()
+                Text("Hub unreachable at \(store.hubURL.absoluteString)")
+                    .font(Theme.body)
+                    .foregroundStyle(Theme.text2)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+            }
+        }
     }
 }
 
 private struct HeaderView: View {
     let store: FleetStore
     @Binding var showsSettings: Bool
+    @Binding var showsCustomize: Bool
     @Namespace private var tabs
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             HStack(spacing: 2) {
                 tabButton("Fleet", tab: .fleet, count: nil)
                 tabButton("Drop", tab: .drop, count: store.dropCount > 0 ? store.dropCount : nil)
             }
-            .animation(.liquid(reduceMotion: reduceMotion), value: store.activeTab)
+            .animation(.tabSwitch(reduceMotion: reduceMotion), value: store.activeTab)
 
             if let badge = store.connectionBadge {
                 Text(badge)
@@ -95,18 +231,40 @@ private struct HeaderView: View {
             }
             Spacer(minLength: 6)
             if store.activeTab == .fleet {
-                Button { Task { await store.refresh(fresh: true) } } label: {
-                    Image(systemName: "arrow.clockwise")
+                HStack(spacing: 2) {
+                    if store.snapshot != nil {
+                        Button {
+                            withAnimation(.tabSwitch(reduceMotion: reduceMotion)) {
+                                showsSettings = false
+                                showsCustomize.toggle()
+                            }
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .foregroundStyle(showsCustomize ? Theme.text : Theme.text2)
+                        }
+                        .background(showsCustomize ? Theme.fillActive : .clear, in: .capsule)
+                        .help("Customize menu bar")
+                        .accessibilityLabel("Customize")
+                    }
+                    Button { Task { await store.refresh(fresh: true) } } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .help("Refresh")
+                    .accessibilityLabel("Refresh")
                 }
-                .help("Refresh")
-                .accessibilityLabel("Refresh")
+                .transition(.opacity.combined(with: .scale(scale: 0.88)))
             }
-            Button { showsSettings.toggle() } label: {
+            Button {
+                withAnimation(.tabSwitch(reduceMotion: reduceMotion)) {
+                    if !showsSettings { showsCustomize = false }
+                    showsSettings.toggle()
+                }
+            } label: {
                 Image(systemName: "gearshape")
                     .foregroundStyle(showsSettings ? Theme.text : Theme.text2)
             }
             .background(showsSettings ? Theme.fillActive : .clear, in: .capsule)
-            .help("Hub address")
+            .help("Settings")
             .accessibilityLabel("Settings")
             if store.isPinnedOpen {
                 Button { store.onRequestClose?() } label: {
@@ -116,6 +274,7 @@ private struct HeaderView: View {
                 .accessibilityLabel("Close")
             }
         }
+        .animation(.tabSwitch(reduceMotion: reduceMotion), value: store.activeTab)
         .buttonStyle(FleetButtonStyle(kind: .quiet))
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
@@ -124,7 +283,12 @@ private struct HeaderView: View {
     private func tabButton(_ label: String, tab: FleetStore.Tab, count: Int?) -> some View {
         let active = store.activeTab == tab
         return Button {
-            store.activeTab = tab
+            guard store.activeTab != tab || showsCustomize || showsSettings else { return }
+            withAnimation(.tabSwitch(reduceMotion: reduceMotion)) {
+                showsCustomize = false
+                showsSettings = false
+                store.activeTab = tab
+            }
             if tab == .fleet && store.isPinnedOpen {
                 store.onPinChanged?(false)
             }
@@ -133,9 +297,10 @@ private struct HeaderView: View {
             HStack(spacing: 4) {
                 Text(label)
                     .font(.system(size: 12.5, weight: .medium))
-                if let count, !active {
+                if let count {
                     Text("\(count)")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(active ? Theme.text2 : Theme.muted)
                 }
             }
             .foregroundStyle(active ? Theme.text : Theme.muted)
@@ -208,12 +373,395 @@ private struct SettingsView: View {
     }
 }
 
+// MARK: - Customize
+
+private struct CustomizeView: View {
+    let store: FleetStore
+    let snapshot: FleetSnapshot
+    @Binding var isShown: Bool
+    @Namespace private var pictureNamespace
+    @ViewState private var contentHeight: CGFloat = 340
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct SectionItem: Identifiable {
+        let id: String
+        let label: String
+        let symbol: String
+    }
+
+    private static let allSections: [SectionItem] = [
+        SectionItem(id: "machines", label: "Machines", symbol: "laptopcomputer"),
+        SectionItem(id: "services", label: "Services", symbol: "square.grid.2x2"),
+        SectionItem(id: "network", label: "Network", symbol: "globe"),
+    ]
+
+    private var layout: MenuBarLayout { store.menuBarLayout }
+    private var nonNetworkServices: [FleetService] { snapshot.services.filter { !$0.isNetwork } }
+    private var networkServices: [FleetService] { snapshot.services.filter(\.isNetwork) }
+
+    private struct ContentHeightKey: PreferenceKey {
+        static let defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+    }
+
+    var body: some View {
+        let hasPC = snapshot.machines.contains(where: \.isPC)
+        let hasMac = snapshot.machines.contains { !$0.isPC }
+        let hasChat = snapshot.machines.contains { $0.t3ChatURL != nil }
+        let sectionOrder = Self.allSections.map(\.id)
+        let machineOrder = snapshot.machines.map(\.id)
+        let serviceOrder = nonNetworkServices.map(\.id)
+        let networkOrder = networkServices.map(\.id)
+
+        VStack(alignment: .leading, spacing: 0) {
+            Separator()
+            HStack(spacing: 6) {
+                Text("Customize")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                if !layout.isDefault {
+                    Button("Reset") { store.resetMenuBarLayout() }
+                        .buttonStyle(FleetButtonStyle(kind: .quiet))
+                }
+                Button("Done") {
+                    withAnimation(.tabSwitch(reduceMotion: reduceMotion)) { isShown = false }
+                }
+                .buttonStyle(FleetButtonStyle())
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+
+            Separator()
+
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Sections
+                    group("Sections") {
+                        let ordered = layout.sections.arrangedAll(Self.allSections)
+                        ForEach(Array(ordered.enumerated()), id: \.element.id) { index, item in
+                            customizeRow(
+                                label: item.label,
+                                isShown: !layout.sections.hidden.contains(item.id),
+                                canMoveUp: index > 0,
+                                canMoveDown: index < ordered.count - 1,
+                                onMove: { delta in store.moveMenuBarItem(item.id, in: .sections, defaultOrder: sectionOrder, delta: delta) },
+                                onToggle: { store.toggleMenuBarItem(item.id, in: .sections) }
+                            ) {
+                                Image(systemName: item.symbol)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(Theme.text2)
+                                    .frame(width: 18, height: 18)
+                            }
+                        }
+                        optionSwitchRow(
+                            "Hide services that are off",
+                            isOn: layout.hideOffServices,
+                            defaultValue: false,
+                            key: "hideOff",
+                            surface: .sections
+                        )
+                    }
+
+                    // Machines
+                    if !snapshot.machines.isEmpty {
+                        group("Machines") {
+                            let ordered = layout.machines.arrangedAll(snapshot.machines)
+                            ForEach(Array(ordered.enumerated()), id: \.element.id) { index, machine in
+                                customizeRow(
+                                    label: store.machineLabel(machine),
+                                    isShown: !layout.machines.hidden.contains(machine.id),
+                                    canMoveUp: index > 0,
+                                    canMoveDown: index < ordered.count - 1,
+                                    onMove: { delta in store.moveMenuBarItem(machine.id, in: .machines, defaultOrder: machineOrder, delta: delta) },
+                                    onToggle: { store.toggleMenuBarItem(machine.id, in: .machines) }
+                                ) {
+                                    MachineArtworkView(
+                                        image: store.artwork(for: machine),
+                                        fallbackSymbol: machine.fallbackSymbol,
+                                        hue: Hue.machine(machine, in: snapshot.machines).color,
+                                        isOnline: machine.isOnline,
+                                        size: 18
+                                    )
+                                }
+                            }
+                        }
+
+                        // Machine details
+                        group("Machine details") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Machine logo")
+                                    .font(Theme.body)
+                                    .foregroundStyle(Theme.text2)
+                                pictureStyleControl
+                            }
+                            .padding(.vertical, 2)
+
+                            optionSwitchRow("CPU, GPU and RAM", isOn: layout.showsMetrics, defaultValue: true, key: "metrics", surface: .cards)
+                            if hasPC {
+                                optionSwitchRow("Energy mode", isOn: layout.showsEnergyMode, defaultValue: true, key: "mode", surface: .cards)
+                            }
+                            if hasMac {
+                                optionSwitchRow("Keep awake", isOn: layout.showsKeepAwake, defaultValue: true, key: "keepAwake", surface: .cards)
+                            }
+                            if hasPC {
+                                optionSwitchRow("Shutdown timer", sub: "While one is running", isOn: layout.showsTimer, defaultValue: true, key: "timer", surface: .cards)
+                            }
+                            optionSwitchRow("SSH badge", isOn: layout.showsSSH, defaultValue: true, key: "ssh", surface: .cards)
+                            optionSwitchRow("Terminal", isOn: layout.showsTerminal, defaultValue: true, key: "terminal", surface: .cards)
+                            optionSwitchRow("Screen", isOn: layout.showsScreen, defaultValue: true, key: "screen", surface: .cards)
+                            if hasChat {
+                                optionSwitchRow("Ask in T3 Code", isOn: layout.showsChat, defaultValue: false, key: "chat", surface: .cards)
+                            }
+                            if hasPC {
+                                optionSwitchRow("Power", isOn: layout.showsPower, defaultValue: true, key: "power", surface: .cards)
+                            }
+                        }
+                    }
+
+                    // Services
+                    if !nonNetworkServices.isEmpty {
+                        group("Services") {
+                            let ordered = layout.services.arrangedAll(nonNetworkServices)
+                            ForEach(Array(ordered.enumerated()), id: \.element.id) { index, svc in
+                                customizeRow(
+                                    label: svc.displayName,
+                                    sub: svc.machineName,
+                                    isShown: !layout.services.hidden.contains(svc.id),
+                                    canMoveUp: index > 0,
+                                    canMoveDown: index < ordered.count - 1,
+                                    onMove: { delta in store.moveMenuBarItem(svc.id, in: .services, defaultOrder: serviceOrder, delta: delta) },
+                                    onToggle: { store.toggleMenuBarItem(svc.id, in: .services) }
+                                ) {
+                                    ServiceIcon(iconKey: svc.icon, hue: Hue.service(svc).color, size: 18)
+                                }
+                            }
+                        }
+                    }
+
+                    // Network
+                    if !networkServices.isEmpty {
+                        group("Network") {
+                            let ordered = layout.network.arrangedAll(networkServices)
+                            ForEach(Array(ordered.enumerated()), id: \.element.id) { index, svc in
+                                customizeRow(
+                                    label: svc.displayName,
+                                    sub: svc.machineName,
+                                    isShown: !layout.network.hidden.contains(svc.id),
+                                    canMoveUp: index > 0,
+                                    canMoveDown: index < ordered.count - 1,
+                                    onMove: { delta in store.moveMenuBarItem(svc.id, in: .network, defaultOrder: networkOrder, delta: delta) },
+                                    onToggle: { store.toggleMenuBarItem(svc.id, in: .network) }
+                                ) {
+                                    ServiceIcon(iconKey: svc.icon, hue: Hue.service(svc).color, size: 18)
+                                }
+                            }
+                        }
+                    }
+
+                    Button {
+                        isShown = false
+                        store.onOpenMainWindow?("/customize")
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text("Sidebar & app settings")
+                                .font(Theme.body)
+                                .foregroundStyle(Theme.text2)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Theme.muted)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Theme.control, in: .rect(cornerRadius: Theme.radius))
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
+                    }
+                )
+            }
+            .frame(height: min(max(contentHeight, 140), 400))
+            .onPreferenceChange(ContentHeightKey.self) { h in
+                if h > 0, abs(h - contentHeight) >= 1 { contentHeight = h }
+            }
+        }
+    }
+
+    private var pictureStyleControl: some View {
+        let selected = layout.pictureStyle
+        return HStack(spacing: 3) {
+            ForEach(MenuBarLayout.PictureStyle.allCases, id: \.self) { style in
+                let isSelected = style == selected
+                Button {
+                    let value: LayoutOptionValue? = style == .small ? nil : .string(style.rawValue)
+                    store.setMenuBarOption("picture", value: value, in: .cards)
+                } label: {
+                    Text(style.label)
+                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? Theme.text : Theme.text2)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 22)
+                        .background { if isSelected { GlassThumb(namespace: pictureNamespace) } }
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(.black.opacity(0.22), in: .capsule)
+        .overlay { Capsule().strokeBorder(Theme.border) }
+        .animation(.tabSwitch(reduceMotion: reduceMotion), value: selected)
+    }
+
+    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.muted)
+            VStack(alignment: .leading, spacing: 5) {
+                content()
+            }
+        }
+    }
+
+    private func optionSwitchRow(
+        _ label: String,
+        sub: String? = nil,
+        isOn: Bool,
+        defaultValue: Bool,
+        key: String,
+        surface: MenuBarLayout.Surface
+    ) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label)
+                    .font(Theme.body)
+                    .foregroundStyle(Theme.text)
+                if let sub {
+                    Text(sub)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.muted)
+                }
+            }
+            Spacer(minLength: 6)
+            Toggle(label, isOn: Binding(
+                get: { isOn },
+                set: { next in
+                    store.setMenuBarOption(key, value: next == defaultValue ? nil : .bool(next), in: surface)
+                }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .labelsHidden()
+            .tint(Theme.green)
+        }
+        .frame(minHeight: 22)
+    }
+
+    private func customizeRow<Icon: View>(
+        label: String,
+        sub: String? = nil,
+        isShown: Bool,
+        canMoveUp: Bool,
+        canMoveDown: Bool,
+        onMove: @escaping (Int) -> Void,
+        onToggle: @escaping () -> Void,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
+        HStack(spacing: 7) {
+            icon()
+                .opacity(isShown ? 1 : 0.45)
+            VStack(alignment: .leading, spacing: 0.5) {
+                Text(label)
+                    .font(Theme.body)
+                    .foregroundStyle(isShown ? Theme.text : Theme.muted)
+                    .lineLimit(1)
+                if let sub, !sub.isEmpty {
+                    Text(sub)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            if canMoveUp || canMoveDown {
+                HStack(spacing: 1) {
+                    Button { onMove(-1) } label: {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(canMoveUp ? Theme.text2 : Theme.muted.opacity(0.35))
+                            .frame(width: 18, height: 18)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canMoveUp)
+                    .accessibilityLabel("Move \(label) up")
+
+                    Button { onMove(1) } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(canMoveDown ? Theme.text2 : Theme.muted.opacity(0.35))
+                            .frame(width: 18, height: 18)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canMoveDown)
+                    .accessibilityLabel("Move \(label) down")
+                }
+            }
+            Toggle("Show \(label)", isOn: Binding(get: { isShown }, set: { _ in onToggle() }))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
+                .tint(Theme.green)
+        }
+        .frame(minHeight: 24)
+    }
+}
+
 // MARK: - Machines
+
+private struct MachineArtworkView: View {
+    var image: NSImage?
+    var fallbackSymbol: String
+    var hue: Color
+    var isOnline: Bool
+    var size: CGFloat
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .saturation(isOnline ? 1 : 0.25)
+                    .opacity(isOnline ? 1 : 0.45)
+                    .shadow(color: isOnline ? .black.opacity(0.35) : .clear, radius: size > 36 ? 5 : 2.5, y: size > 36 ? 3 : 1.5)
+            } else {
+                Image(systemName: fallbackSymbol)
+                    .font(.system(size: size * 0.56, weight: .medium))
+                    .foregroundStyle(hue)
+                    .opacity(isOnline ? 1 : 0.45)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
 
 private struct MachineView: View {
     let store: FleetStore
     let machine: Machine
     let hue: Color
+    let layout: MenuBarLayout
 
     private var wakePhase: FleetStore.WakePhase? { store.wakePhase(for: machine) }
     private var isRestarting: Bool {
@@ -227,17 +775,22 @@ private struct MachineView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
+                if layout.pictureStyle == .small {
+                    MachineArtworkView(
+                        image: store.artwork(for: machine),
+                        fallbackSymbol: machine.fallbackSymbol,
+                        hue: hue,
+                        isOnline: machine.isOnline,
+                        size: 28
+                    )
+                    .padding(.vertical, -2)
+                }
                 StatusDot(color: machine.isOnline ? Theme.green : Theme.muted)
-                Image(systemName: machine.isPC ? "desktopcomputer" : "laptopcomputer")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(hue)
-                    .opacity(machine.isOnline ? 1 : 0.5)
-                    .accessibilityHidden(true)
                 Text(store.machineLabel(machine))
                     .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
-                Spacer(minLength: 6)
-                if machine.showsSSHTag {
+                Spacer(minLength: 4)
+                if layout.showsSSH && machine.showsSSHTag {
                     Text("SSH")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Theme.text)
@@ -247,7 +800,17 @@ private struct MachineView: View {
                         .help("SSH reachable")
                         .accessibilityLabel("SSH reachable")
                 }
-                if machine.isOnline && machine.terminal != nil && !isRestarting && !isStopping {
+                if layout.showsChat, machine.t3ChatURL != nil, !isRestarting && !isStopping {
+                    HeaderIconButton(
+                        symbol: "bubble.left",
+                        label: "Ask in T3 Code",
+                        isBusy: false
+                    ) {
+                        store.openT3Chat(on: machine)
+                    }
+                    .disabled(isBusy)
+                }
+                if layout.showsTerminal && machine.isOnline && machine.terminal != nil && !isRestarting && !isStopping {
                     HeaderIconButton(
                         symbol: "terminal",
                         label: "Open terminal in Rex",
@@ -257,7 +820,7 @@ private struct MachineView: View {
                     }
                     .disabled(isBusy)
                 }
-                if machine.screenURL != nil && !isRestarting && !isStopping {
+                if layout.showsScreen && machine.screenURL != nil && !isRestarting && !isStopping {
                     HeaderIconButton(
                         symbol: "display",
                         label: machine.isOnline ? "Open screen" : "Wake and open screen",
@@ -269,7 +832,7 @@ private struct MachineView: View {
                 }
                 if machine.isPC {
                     // Only while a timer is set; start one from the PC page in the main window.
-                    if machine.isOnline && !isRestarting && !isStopping && machine.timerBadgeText != nil {
+                    if layout.showsTimer && machine.isOnline && !isRestarting && !isStopping && machine.timerBadgeText != nil {
                         TimerButton(
                             badge: machine.timerBadgeText,
                             statusText: machine.timerStatusText,
@@ -279,25 +842,44 @@ private struct MachineView: View {
                             }
                         )
                     }
-                    PowerButton(
-                        isOnline: machine.isOnline,
-                        wakePhase: wakePhase,
-                        isRestarting: isRestarting,
-                        isStopping: isStopping,
-                        isStreaming: store.isStreaming(on: machine.id),
-                        onWake: { store.run(.wake, on: machine) },
-                        onRestart: { store.run(.restart, on: machine) },
-                        onShutdown: { store.run(.shutdown, on: machine) }
-                    )
+                    if layout.showsPower {
+                        PowerButton(
+                            isOnline: machine.isOnline,
+                            wakePhase: wakePhase,
+                            isRestarting: isRestarting,
+                            isStopping: isStopping,
+                            isStreaming: store.isStreaming(on: machine.id),
+                            onWake: { store.run(.wake, on: machine) },
+                            onRestart: { store.run(.restart, on: machine) },
+                            onShutdown: { store.run(.shutdown, on: machine) }
+                        )
+                    }
                 } else if !machine.isOnline {
                     Text("Offline").font(Theme.mono).foregroundStyle(Theme.muted)
                 }
             }
 
+            if layout.pictureStyle == .large {
+                HStack {
+                    Spacer(minLength: 0)
+                    MachineArtworkView(
+                        image: store.artwork(for: machine),
+                        fallbackSymbol: machine.fallbackSymbol,
+                        hue: hue,
+                        isOnline: machine.isOnline,
+                        size: 68
+                    )
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 2)
+            }
+
             if machine.isOnline {
-                metrics
+                if layout.showsMetrics {
+                    metrics
+                }
                 if let warning = machine.diskWarning { DiskWarningLabel(warning: warning) }
-                if machine.isPC {
+                if machine.isPC && layout.showsEnergyMode {
                     let switching = store.pendingMode(for: machine)
                     let locked = isBusy || isStopping || isRestarting || switching != nil || machine.modeBusy == true
                     EnergyModeControl(
@@ -306,7 +888,7 @@ private struct MachineView: View {
                         isLocked: locked,
                         onSelect: { store.run(.mode($0), on: machine) }
                     )
-                } else if let keepAwake = machine.keepAwake {
+                } else if !machine.isPC && layout.showsKeepAwake, let keepAwake = machine.keepAwake {
                     keepAwakeToggle(keepAwake)
                 }
             } else if wakePhase == nil && !isRestarting {
@@ -638,6 +1220,7 @@ private struct TailscaleLogo: View {
 private struct ServiceIcon: View {
     var iconKey: String?
     var hue: Color
+    var size: CGFloat = 24
 
     private static let lumexImage: NSImage? = {
         Bundle.main.url(forResource: "lumex-icon", withExtension: "png")
@@ -645,6 +1228,7 @@ private struct ServiceIcon: View {
     }()
 
     var body: some View {
+        let radius = size * 0.25
         Group {
             if iconKey == "lumex", let img = Self.lumexImage {
                 Image(nsImage: img)
@@ -652,17 +1236,17 @@ private struct ServiceIcon: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
             } else if iconKey == "tailscale" {
-                TailscaleLogo().frame(width: 13, height: 13)
+                TailscaleLogo().frame(width: size * 0.54, height: size * 0.54)
             } else {
                 Image(systemName: symbolName)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: size * 0.48, weight: .medium))
                     .foregroundStyle(hue)
             }
         }
-        .frame(width: 24, height: 24)
+        .frame(width: size, height: size)
         .background(hue.opacity(0.18))
-        .clipShape(.rect(cornerRadius: 6))
-        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(hue.opacity(0.3)) }
+        .clipShape(.rect(cornerRadius: radius))
+        .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(hue.opacity(0.3)) }
         .accessibilityHidden(true)
     }
 
@@ -879,15 +1463,15 @@ private struct DropZone: View {
                 isTargeted: $isTargeted,
                 onFiles: {
                     store.stageDrop(files: $0)
-                    NSApplication.shared.activate(ignoringOtherApps: true)
+                    store.onActivatePopover?()
                 },
                 onImage: {
                     store.stageDrop(imageData: $0)
-                    NSApplication.shared.activate(ignoringOtherApps: true)
+                    store.onActivatePopover?()
                 },
                 onText: {
                     store.stageDrop(text: $0)
-                    NSApplication.shared.activate(ignoringOtherApps: true)
+                    store.onActivatePopover?()
                 },
                 onFailure: { store.dropFailed() }
             )
@@ -924,8 +1508,18 @@ private struct DropZone: View {
             .textFieldStyle(.plain)
             .font(.system(size: 13))
             .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
-            .onAppear { isFocused = true }
-            .onChange(of: store.openCount) { isFocused = true }
+            .onAppear {
+                Task { @MainActor in
+                    await Task.yield()
+                    isFocused = true
+                }
+            }
+            .onChange(of: store.openCount) {
+                Task { @MainActor in
+                    await Task.yield()
+                    isFocused = true
+                }
+            }
             .onChange(of: isFocused) { store.isDropFieldFocused = isFocused }
             .onDisappear { store.isDropFieldFocused = false }
             HStack(spacing: 4) {
@@ -1305,33 +1899,42 @@ private struct FooterView: View {
                     .padding(.vertical, 6)
             }
             HStack(spacing: 4) {
-                if store.activeTab == .drop {
-                    Button("Open Drop") {
-                        store.onOpenMainWindow?("/drop")
-                    }
-                    Button {
-                        if let url = URL(string: store.hubURL.absoluteString + "/#/drop") {
-                            NSWorkspace.shared.open(url)
+                Group {
+                    if store.activeTab == .drop {
+                        HStack(spacing: 4) {
+                            Button("Open Drop") {
+                                store.onOpenMainWindow?("/drop")
+                            }
+                            Button {
+                                if let url = URL(string: store.hubURL.absoluteString + "/#/drop") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            } label: {
+                                Image(systemName: "arrow.up.right.square")
+                                    .font(.system(size: 11))
+                            }
+                            .help("Open Drop in browser")
+                            .accessibilityLabel("Open Drop in browser")
                         }
-                    } label: {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 11))
+                        .transition(.opacity)
+                    } else {
+                        HStack(spacing: 4) {
+                            Button("Open Fleet") {
+                                store.onOpenMainWindow?("/")
+                            }
+                            Button {
+                                NSWorkspace.shared.open(store.hubURL)
+                            } label: {
+                                Image(systemName: "arrow.up.right.square")
+                                    .font(.system(size: 11))
+                            }
+                            .help("Open in browser")
+                            .accessibilityLabel("Open in browser")
+                        }
+                        .transition(.opacity)
                     }
-                    .help("Open Drop in browser")
-                    .accessibilityLabel("Open Drop in browser")
-                } else {
-                    Button("Open Fleet") {
-                        store.onOpenMainWindow?("/")
-                    }
-                    Button {
-                        NSWorkspace.shared.open(store.hubURL)
-                    } label: {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 11))
-                    }
-                    .help("Open in browser")
-                    .accessibilityLabel("Open in browser")
                 }
+                .animation(.easeInOut(duration: 0.16), value: store.activeTab)
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }
                     .accessibilityLabel("Quit Fleet")

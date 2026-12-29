@@ -31,6 +31,15 @@ final class ScreenWindows {
     func closeAll() {
         for controller in Array(open.values) { controller.window.close() }
     }
+
+    func setSuppressActivationRaise(_ suppressed: Bool) {
+        for controller in open.values {
+            controller.window.suppressActivationRaise = suppressed
+            if suppressed && controller.window.isMainWindow {
+                controller.window.resignMain()
+            }
+        }
+    }
 }
 
 /// A machine's live screen in a window of its own. TailRemote's page can't be shown inside the dashboard page,
@@ -118,6 +127,7 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     }
 
     func show() {
+        window.suppressActivationRaise = false
         let isNew = !window.isVisible && !window.isMiniaturized
         NSApplication.shared.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -366,7 +376,7 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
 }
 
 /// The page sends every shortcut to the machine, so the window takes the one for full screen first.
-final class ScreenNSWindow: NSWindow {
+final class ScreenNSWindow: FleetWindow {
     /// Whether a press at this point moves the window.
     var canDrag: ((NSPoint) -> Bool)?
 

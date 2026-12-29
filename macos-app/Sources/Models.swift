@@ -37,28 +37,147 @@ struct FleetSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// The order and hidden ids of each list in the popover, set on the Hub's Customize page. Anything missing
-/// or malformed counts as the default.
+/// A simple option stored inside a Hub layout (`boolean`, finite number, or short string).
+enum LayoutOptionValue: Codable, Equatable, Sendable {
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Double.self), value.isFinite {
+            self = .number(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unsupported layout option value.")
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .bool(let value): try container.encode(value)
+        case .number(let value): try container.encode(value)
+        case .string(let value): try container.encode(value)
+        }
+    }
+
+    var boolValue: Bool? {
+        if case .bool(let value) = self { return value }
+        return nil
+    }
+
+    var stringValue: String? {
+        if case .string(let value) = self { return value }
+        return nil
+    }
+
+    var numberValue: Double? {
+        if case .number(let value) = self { return value }
+        return nil
+    }
+}
+
+/// The order, hidden ids and options of each list in the popover, set on the Hub's Customize page
+/// or right inside the popover. Anything missing or malformed counts as the default.
 struct MenuBarLayout: Codable, Equatable, Sendable {
+    enum Surface: String, CaseIterable, Sendable {
+        case sections = "menubar"
+        case machines = "menubar-machines"
+        case cards = "menubar-cards"
+        case services = "menubar-services"
+        case network = "menubar-network"
+    }
+
+    enum PictureStyle: String, CaseIterable, Sendable {
+        case small
+        case large
+        case none
+
+        var label: String {
+            switch self {
+            case .small: "Small"
+            case .large: "Large"
+            case .none: "None"
+            }
+        }
+    }
+
     struct List: Codable, Equatable, Sendable {
         var order: [String] = []
         var hidden: [String] = []
+        var options: [String: LayoutOptionValue] = [:]
 
-        init(order: [String] = [], hidden: [String] = []) {
+        private enum CodingKeys: String, CodingKey {
+            case order, hidden, options
+        }
+
+        private struct DynamicKey: CodingKey {
+            var stringValue: String
+            var intValue: Int? { nil }
+            init?(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
+
+        private struct Skipped: Decodable {}
+
+        init(order: [String] = [], hidden: [String] = [], options: [String: LayoutOptionValue] = [:]) {
             self.order = order
             self.hidden = hidden
+            self.options = options
         }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             order = (try? c.decode([String].self, forKey: .order)) ?? []
             hidden = (try? c.decode([String].self, forKey: .hidden)) ?? []
+            var decodedOptions: [String: LayoutOptionValue] = [:]
+            if let opts = try? c.nestedContainer(keyedBy: DynamicKey.self, forKey: .options) {
+                for key in opts.allKeys {
+                    if let val = try? opts.decode(LayoutOptionValue.self, forKey: key) {
+                        decodedOptions[key.stringValue] = val
+                    } else {
+                        _ = try? opts.decode(Skipped.self, forKey: key)
+                    }
+                }
+            }
+            options = decodedOptions
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(order, forKey: .order)
+            try c.encode(hidden, forKey: .hidden)
+            if !options.isEmpty {
+                try c.encode(options, forKey: .options)
+            }
+        }
+
+        var isDefault: Bool {
+            order.isEmpty && hidden.isEmpty && options.isEmpty
+        }
+
+        func boolOption(_ key: String, default fallback: Bool) -> Bool {
+            options[key]?.boolValue ?? fallback
+        }
+
+        func stringOption(_ key: String, default fallback: String) -> String {
+            options[key]?.stringValue ?? fallback
         }
 
         /// `items` in the saved order, without the hidden ones.
         func arranged<Item: Identifiable>(_ items: [Item]) -> [Item] where Item.ID == String {
             Self.arrange(items.map(\.id), order: order)
                 .filter { !hidden.contains($0) }
+                .compactMap { id in items.first { $0.id == id } }
+        }
+
+        /// `items` in the saved order, keeping hidden ones too (for the Customize editor).
+        func arrangedAll<Item: Identifiable>(_ items: [Item]) -> [Item] where Item.ID == String {
+            Self.arrange(items.map(\.id), order: order)
                 .compactMap { id in items.first { $0.id == id } }
         }
 
@@ -70,16 +189,34 @@ struct MenuBarLayout: Codable, Equatable, Sendable {
             }
             return out
         }
+
+        /// The same as `mergeOrder` in the web UI: keeps missing ids near their neighbors when reordering.
+        static func mergeOrder(_ next: [String], previous: [String]) -> [String] {
+            var out = next
+            for (i, id) in previous.enumerated() where !out.contains(id) {
+                let idx = i == 0 ? 0 : (out.firstIndex(of: previous[i - 1]) ?? -1) + 1
+                out.insert(id, at: min(idx, out.count))
+            }
+            return out
+        }
     }
 
     var sections = List()
     var machines = List()
+    var cards = List()
     var services = List()
     var network = List()
 
-    init(sections: List = List(), machines: List = List(), services: List = List(), network: List = List()) {
+    init(
+        sections: List = List(),
+        machines: List = List(),
+        cards: List = List(),
+        services: List = List(),
+        network: List = List()
+    ) {
         self.sections = sections
         self.machines = machines
+        self.cards = cards
         self.services = services
         self.network = network
     }
@@ -88,8 +225,49 @@ struct MenuBarLayout: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sections = (try? c.decode(List.self, forKey: .sections)) ?? List()
         machines = (try? c.decode(List.self, forKey: .machines)) ?? List()
+        cards = (try? c.decode(List.self, forKey: .cards)) ?? List()
         services = (try? c.decode(List.self, forKey: .services)) ?? List()
         network = (try? c.decode(List.self, forKey: .network)) ?? List()
+    }
+
+    var isDefault: Bool {
+        sections.isDefault && machines.isDefault && cards.isDefault && services.isDefault && network.isDefault
+    }
+
+    var pictureStyle: PictureStyle {
+        PictureStyle(rawValue: cards.stringOption("picture", default: "small")) ?? .small
+    }
+
+    var hideOffServices: Bool { sections.boolOption("hideOff", default: false) }
+    var showsMetrics: Bool { cards.boolOption("metrics", default: true) }
+    var showsEnergyMode: Bool { cards.boolOption("mode", default: true) }
+    var showsKeepAwake: Bool { cards.boolOption("keepAwake", default: true) }
+    var showsTimer: Bool { cards.boolOption("timer", default: true) }
+    var showsSSH: Bool { cards.boolOption("ssh", default: true) }
+    var showsTerminal: Bool { cards.boolOption("terminal", default: true) }
+    var showsScreen: Bool { cards.boolOption("screen", default: true) }
+    var showsChat: Bool { cards.boolOption("chat", default: false) }
+    var showsPower: Bool { cards.boolOption("power", default: true) }
+
+    subscript(_ surface: Surface) -> List {
+        get {
+            switch surface {
+            case .sections: sections
+            case .machines: machines
+            case .cards: cards
+            case .services: services
+            case .network: network
+            }
+        }
+        set {
+            switch surface {
+            case .sections: sections = newValue
+            case .machines: machines = newValue
+            case .cards: cards = newValue
+            case .services: services = newValue
+            case .network: network = newValue
+            }
+        }
     }
 }
 
@@ -114,7 +292,19 @@ enum PopoverBlock: Equatable, Identifiable {
 extension FleetSnapshot {
     /// What the popover lists. Everything else goes by `machines` and `services`, which stay complete.
     var popoverBlocks: [PopoverBlock] {
+        popoverBlocks(activeTransitions: [])
+    }
+
+    func popoverBlocks(activeTransitions: Set<String>) -> [PopoverBlock] {
         let layout = menuBar ?? MenuBarLayout()
+        let showOff = !layout.hideOffServices
+        func visibleServices(_ list: [FleetService], using spec: MenuBarLayout.List) -> [FleetService] {
+            spec.arranged(list).filter { svc in
+                showOff || svc.isRunning || svc.degraded == true
+                    || (svc.transition?.isEmpty == false)
+                    || activeTransitions.contains(svc.id)
+            }
+        }
         let blocks = MenuBarLayout.List.arrange(["machines", "services", "network"], order: layout.sections.order)
             .filter { !layout.sections.hidden.contains($0) }
             .flatMap { section -> [PopoverBlock] in
@@ -122,10 +312,10 @@ extension FleetSnapshot {
                 case "machines":
                     return layout.machines.arranged(machines).map(PopoverBlock.machine)
                 case "services":
-                    let shown = layout.services.arranged(services.filter { !$0.isNetwork })
+                    let shown = visibleServices(services.filter { !$0.isNetwork }, using: layout.services)
                     return shown.isEmpty ? [] : [.services(shown)]
                 default:
-                    let shown = layout.network.arranged(services.filter(\.isNetwork))
+                    let shown = visibleServices(services.filter(\.isNetwork), using: layout.network)
                     return shown.isEmpty ? [] : [.network(shown)]
                 }
             }
@@ -193,6 +383,9 @@ struct Machine: Codable, Equatable, Sendable, Identifiable {
     var name: String?
     var online: Bool?
     var sshReachable: Bool?
+    var hardware: String?
+    var artworkUrl: String?
+    var t3Url: String?
     /// Left out by the Hub when Rex isn't set up for this machine.
     var terminal: Terminal?
     /// Left out by the Hub when remote screen isn't set up for this machine.
@@ -235,6 +428,25 @@ extension Machine {
     /// The TailRemote page that streams the machine's screen.
     var screenURL: URL? {
         remote?.url.flatMap(URL.init(string:)).flatMap { $0.scheme?.lowercased() == "https" && $0.host != nil ? $0 : nil }
+    }
+
+    /// The `t3code://new` draft link for asking about this machine in T3 Code.
+    var t3ChatURL: URL? {
+        t3Url.flatMap(T3Link.parse)
+    }
+
+    /// Fallback SF Symbol matching the machine's hardware kind while artwork is loading or unavailable.
+    var fallbackSymbol: String {
+        switch hardware?.lowercased() {
+        case "macbook-air", "macbook-pro": "laptopcomputer"
+        case "mac-mini": "macmini"
+        case "mac-studio": "macstudio"
+        case "imac": "desktopcomputer"
+        case "mac-pro": "macpro.gen3"
+        case "pc-tower": "pc"
+        case "server": "server.rack"
+        default: isPC ? "desktopcomputer" : "laptopcomputer"
+        }
     }
 
     var energyMode: EnergyMode? { mode.flatMap(EnergyMode.init) }

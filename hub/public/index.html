@@ -2873,13 +2873,40 @@ document.addEventListener('keydown', (e) => {
   void saveLayout(surface);
 });
 
+const MENU_BAR_PICTURE_SIZES = [{ value: 'small', label: 'Small' }, { value: 'large', label: 'Large' }, { value: 'none', label: 'None' }];
 /** What the menu bar popover in Fleet.app shows. Machines go by name, since "This machine" is another one there. */
 function menuBarLayoutGroups() {
+  const list = machines();
+  const hasPc = list.some(isPc);
+  const hasMac = list.some((m) => !isPc(m));
+  const hasChat = list.some((m) => m.t3Url);
   const [svcs, network] = splitServices(fleetServices());
-  const rows = (list) => list.map((svc) => ({ id: svc.id, label: svc.name, sub: svc.machineName, icon: serviceIconMarkup(svc) }));
+  const rows = (items) => items.map((svc) => ({ id: svc.id, label: svc.name, sub: svc.machineName, icon: serviceIconMarkup(svc) }));
   return [
-    { surface: 'menubar', title: 'Sections', items: [['machines', 'Machines', 'mac'], ['services', 'Services', 'grid'], ['network', 'Network', 'globe']].map(([id, label, glyph]) => ({ id, label, icon: icon(glyph) })) },
-    { surface: 'menubar-machines', title: 'Machines', items: machines().map((m) => ({ id: m.id, label: m.name, icon: icon(isPc(m) ? 'windows' : 'mac') })) },
+    {
+      surface: 'menubar',
+      title: 'Sections',
+      items: [['machines', 'Machines', 'mac'], ['services', 'Services', 'grid'], ['network', 'Network', 'globe']].map(([id, label, glyph]) => ({ id, label, icon: icon(glyph) })),
+      options: [{ key: 'hideOff', label: 'Hide services that are off', value: false }],
+    },
+    { surface: 'menubar-machines', title: 'Machines', items: list.map((m) => ({ id: m.id, label: m.name, icon: icon(isPc(m) ? 'windows' : 'mac') })) },
+    {
+      surface: 'menubar-cards',
+      title: 'Machine details',
+      items: [],
+      options: list.length ? [
+        { key: 'picture', label: 'Machine logo', value: 'small', choices: MENU_BAR_PICTURE_SIZES },
+        { key: 'metrics', label: 'CPU, GPU and RAM', value: true },
+        ...(hasPc ? [{ key: 'mode', label: 'Energy mode', value: true }] : []),
+        ...(hasMac ? [{ key: 'keepAwake', label: 'Keep awake', value: true }] : []),
+        ...(hasPc ? [{ key: 'timer', label: 'Shutdown timer', sub: 'While one is running', value: true }] : []),
+        { key: 'ssh', label: 'SSH badge', value: true },
+        { key: 'terminal', label: 'Terminal', value: true },
+        { key: 'screen', label: 'Screen', value: true },
+        ...(hasChat ? [{ key: 'chat', label: 'Ask in T3 Code', value: false }] : []),
+        ...(hasPc ? [{ key: 'power', label: 'Power', value: true }] : []),
+      ] : [],
+    },
     { surface: 'menubar-services', title: 'Services', items: rows(svcs) },
     { surface: 'menubar-network', title: 'Network', items: rows(network) },
   ];

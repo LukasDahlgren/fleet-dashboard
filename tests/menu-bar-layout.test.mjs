@@ -71,22 +71,24 @@ test('the menu bar app gets its saved layout, and still every machine and servic
   };
   await nextLayout((text) => text.includes('event: fleet'));
 
-  await save({ surface: 'menubar', order: ['services', 'machines'], hidden: ['network'], options: { extra: true } });
+  await save({ surface: 'menubar', order: ['services', 'machines'], hidden: ['network'], options: { hideOff: true } });
   await save({ surface: 'menubar-machines', order: ['pc2', 'pc'], hidden: ['pc'] });
+  await save({ surface: 'menubar-cards', options: { picture: 'large', metrics: false } });
   await save({ surface: 'menubar-services', hidden: ['beta'] });
   await save({ surface: 'menubar-network', order: ['mesh'] });
   const res = await get({ 'If-None-Match': etag });
   assert.equal(res.status, 200, 'a new layout must not look unchanged to the app');
   const after = await res.json();
   assert.deepEqual(after.menuBar, {
-    sections: { order: ['services', 'machines'], hidden: ['network'] },
+    sections: { order: ['services', 'machines'], hidden: ['network'], options: { hideOff: true } },
     machines: { order: ['pc2', 'pc'], hidden: ['pc'] },
+    cards: { order: [], hidden: [], options: { picture: 'large', metrics: false } },
     services: { order: [], hidden: ['beta'] },
     network: { order: ['mesh'], hidden: [] },
   });
   assert.deepEqual(ids(after), ids(before));
   await nextLayout((text) => text.includes('"network":{"order":["mesh"]'));
 
-  for (const surface of ['menubar', 'menubar-machines', 'menubar-services', 'menubar-network']) await save({ surface });
+  for (const surface of ['menubar', 'menubar-machines', 'menubar-cards', 'menubar-services', 'menubar-network']) await save({ surface });
   assert.equal('menuBar' in await (await get()).json(), false);
 });

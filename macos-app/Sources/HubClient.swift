@@ -207,6 +207,27 @@ struct HubClient: Sendable {
         _ = try await send(actionRequest(action, machineId: machineId))
     }
 
+    func layoutRequest(surface: String, list: MenuBarLayout.List) throws -> URLRequest {
+        struct Payload: Encodable {
+            var surface: String
+            var order: [String]
+            var hidden: [String]
+            var options: [String: LayoutOptionValue]
+        }
+        var request = URLRequest(url: baseURL.appending(path: "api/layout"), timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("1", forHTTPHeaderField: "X-Fleet-Action")
+        request.httpBody = try JSONEncoder().encode(
+            Payload(surface: surface, order: list.order, hidden: list.hidden, options: list.options)
+        )
+        return request
+    }
+
+    func saveLayout(surface: String, list: MenuBarLayout.List) async throws {
+        _ = try await send(layoutRequest(surface: surface, list: list))
+    }
+
     /// Finds or creates the machine's Fleet session and returns its Rex link.
     func openTerminal(machineId: String) async throws -> URL {
         struct Reply: Decodable { var url: String }

@@ -70,11 +70,45 @@ enum MainWindowPolicy {
     }
 }
 
+/// An app window that can refuse to be raised or focused while activating for the menu bar popover.
+@MainActor
+class FleetWindow: NSWindow {
+    var suppressActivationRaise = false
+
+    override var canBecomeMain: Bool {
+        suppressActivationRaise ? false : super.canBecomeMain
+    }
+
+    override var canBecomeKey: Bool {
+        suppressActivationRaise ? false : super.canBecomeKey
+    }
+
+    override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        if suppressActivationRaise && place == .above { return }
+        super.order(place, relativeTo: otherWin)
+    }
+
+    override func orderFront(_ sender: Any?) {
+        if suppressActivationRaise { return }
+        super.orderFront(sender)
+    }
+
+    override func orderFrontRegardless() {
+        if suppressActivationRaise { return }
+        super.orderFrontRegardless()
+    }
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        if suppressActivationRaise { return }
+        super.makeKeyAndOrderFront(sender)
+    }
+}
+
 /// Manages the unified Lumex-style main desktop window hosting the Fleet Hub dashboard.
 @MainActor
 final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     private let store: FleetStore
-    private let window: NSWindow
+    private let window: FleetWindow
     private let webView: FleetWebView
     private let glass: NSView?
     private var offlineHost: NSHostingView<MainWindowOfflineView>?
@@ -95,7 +129,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         self.store = store
 
         let defaultRect = NSRect(x: 0, y: 0, width: 1180, height: 780)
-        let win = NSWindow(
+        let win = FleetWindow(
             contentRect: defaultRect,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -116,12 +150,12 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         win.setFrameAutosaveName(Self.autosaveName)
         self.window = win
 
-        // Vibrancy base layer (exact match to Lumex's under-window dark vibrancy).
+        // Keep under-window vibrancy active so losing focus doesn't wash out to flat light gray.
         let effect = NSVisualEffectView(frame: win.contentView?.bounds ?? defaultRect)
         effect.autoresizingMask = [.width, .height]
         effect.material = .underWindowBackground
         effect.blendingMode = .behindWindow
-        effect.state = .followsWindowActiveState
+        effect.state = .active
         effect.appearance = NSAppearance(named: .darkAqua)
 
         let config = WKWebViewConfiguration()
@@ -203,12 +237,21 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         effect.addSubview(web)
         win.contentView = effect
 
+        syncGlassActiveState()
         positionTrafficLights()
     }
 
     // MARK: - Window lifecycle & navigation
 
+    func setSuppressActivationRaise(_ suppressed: Bool) {
+        window.suppressActivationRaise = suppressed
+        if suppressed && window.isMainWindow {
+            window.resignMain()
+        }
+    }
+
     func show(route: String? = nil) {
+        window.suppressActivationRaise = false
         NSApplication.shared.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         positionTrafficLights()
@@ -368,8 +411,26 @@ final class MainWindowController: NSObject, NSWindowDelegate, WKNavigationDelega
         positionTrafficLights()
     }
 
+    private func syncGlassActiveState() {
+        guard #available(macOS 26.0, *), let underlay = glass as? GlassUnderlay else { return }
+        underlay.setWindowActive(window.isMainWindow || window.isKeyWindow)
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         positionTrafficLights()
+        syncGlassActiveState()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        syncGlassActiveState()
+    }
+
+    func windowDidBecomeMain(_ notification: Notification) {
+        syncGlassActiveState()
+    }
+
+    func windowDidResignMain(_ notification: Notification) {
+        syncGlassActiveState()
     }
 
     // MARK: - Offline overlay

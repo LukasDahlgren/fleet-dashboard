@@ -900,11 +900,23 @@ function parseFleetViewKey(urlStr) {
   };
 }
 
-const MENU_BAR_SURFACES = { sections: 'menubar', machines: 'menubar-machines', services: 'menubar-services', network: 'menubar-network' };
+const MENU_BAR_SURFACES = {
+  sections: 'menubar',
+  machines: 'menubar-machines',
+  cards: 'menubar-cards',
+  services: 'menubar-services',
+  network: 'menubar-network',
+};
 /** How Fleet.app arranges its menu bar popover. The app does the arranging, because it needs every machine and service for other things. */
 function menuBarLayout({ layouts }) {
-  const saved = Object.entries(MENU_BAR_SURFACES).filter(([, surface]) => layouts[surface])
-    .map(([key, surface]) => [key, { order: layouts[surface].order, hidden: layouts[surface].hidden }]);
+  const saved = Object.entries(MENU_BAR_SURFACES)
+    .filter(([, surface]) => layouts[surface])
+    .map(([key, surface]) => {
+      const { order, hidden, options } = layouts[surface];
+      const entry = { order, hidden };
+      if (options && Object.keys(options).length) entry.options = options;
+      return [key, entry];
+    });
   return saved.length ? { menuBar: Object.fromEntries(saved) } : {};
 }
 
