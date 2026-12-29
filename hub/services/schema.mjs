@@ -562,7 +562,14 @@ export function sanitizeChoice(raw) {
     };
   }).filter(Boolean);
   if (!label || options.length < 2 || options.length > 3 || !options.some((o) => o.id === raw.value)) return null;
-  return { label, value: raw.value, options };
+  // `inPanel`: it is changed in the app's remote panel, so the page leaves the switch out.
+  return { label, value: raw.value, options, ...(raw.inPanel === true ? { inPanel: true } : {}) };
+}
+
+/** An app's remote panel: `id` names its files, hub/public/<id>-panel.js and .css. */
+function sanitizePanel(raw) {
+  if (!isPlainObject(raw) || typeof raw.id !== 'string' || !/^[a-z0-9]{1,32}$/.test(raw.id)) return null;
+  return { id: raw.id, label: String(raw.label || '').trim().slice(0, 32) || 'Remote' };
 }
 
 export function sanitizeServiceOutput(raw) {
@@ -600,6 +607,7 @@ export function sanitizeServiceOutput(raw) {
     stopAction,
     actions: extraActions,
     choice: sanitizeChoice(raw.choice),
+    panel: sanitizePanel(raw.panel),
     link: sanitizeLink(raw.link),
     alert: sanitizeAlert(raw.alert),
     facts: sanitizeFacts(raw.facts),

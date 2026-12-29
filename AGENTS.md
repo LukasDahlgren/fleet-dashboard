@@ -30,6 +30,7 @@ When the user says one of these names (with or without the `@`), they mean that 
 - `hub/files.mjs`: allowlist-guarded remote file browser and upload/download handler (shares root-jail logic with `agent-win/files.js`). The window is `hub/public/files-ui.*`, the preview pages are `files-preview.js`, and `files-formats.js` parses Markdown, code, CSV and ZIP without touching the page. Files are untrusted: add their content as text, never as markup.
 - `hub/terminal-live.mjs`: the terminal inside Fleet, typed into and read over an open connection to the Rex server (`hub/rex-connection.mjs`), or the Rex CLI for this Mac and when connecting fails. It gives a shell, so `terminalRefusal()` must guard every route that reaches it.
 - `hub/t3.mjs`: the `t3code://new` link behind each machine's chat button. `Fleet.app` opens only that shape (`T3Link.swift`), so change both together.
+- `hub/public/lumex-panel.js` and `.css`: Lumex's remote panel, opened from its service page. It follows Lumex's menu bar panel. The adapter's `panel()` and `agent-win/lumex-control.js` only carry its requests: Lumex checks every action and keeps the settings.
 - `services/`: baseline service manifest (`TEMPLATE.service.json`) and adapter (`ADAPTER_TEMPLATE.mjs`) templates.
 - `macos-app/`: `Fleet.app`, Swift 6 built with `swiftc` (no Xcode project). It talks to the Hub over HTTP.
 - `agent-win/`: the PC agent, port 8787. It runs from `C:\Users\lukas\Scripts\pc-dashboard` on the PC, so edits here do nothing until copied there with `scripts/deploy-agent.sh`. It answers only the PC itself and the devices in its `files.json`.
@@ -62,4 +63,5 @@ node scripts/validate-service.mjs --probe
 - No npm dependencies. Use Node built-ins only.
 - The Hub binds to `127.0.0.1` and the Tailscale IP only. Never bind it to `0.0.0.0`.
 - `config.json`, `prefs.json` and `data/` are gitignored local state. Put new config keys in `config.example.json` too.
+- Each app decides what can be controlled remotely, and Fleet is a remote for that list. Before adding a control for a service, read *What Belongs in Fleet* in `docs/SERVICE_ONBOARDING.md`.
 - To onboard a new service, follow `docs/SERVICE_ONBOARDING.md` (inspect the service, ask the user what details/controls they want, stay inside the manifest/adapter guardrails, and validate with `scripts/validate-service.mjs`).

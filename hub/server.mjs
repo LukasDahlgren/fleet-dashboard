@@ -1516,6 +1516,7 @@ function createServer() {
     if (req.method === 'GET' && urlPath === '/terminal-enhancements.css') return serveStatic(req, res, 'terminal-enhancements.css');
     // Checked for changes every time, so these never run with an older copy of each other.
     if (req.method === 'GET' && /^\/files-(?:ui\.js|ui\.css|parts\.js|preview\.js|formats\.js)$/.test(urlPath)) return serveStatic(req, res, urlPath, { 'Cache-Control': 'no-cache' });
+    if (req.method === 'GET' && /^\/[a-z0-9]{1,32}-panel\.(?:js|css)$/.test(urlPath)) return serveStatic(req, res, urlPath, { 'Cache-Control': 'no-cache' });
     const iconMatch = urlPath.match(/^\/icons\/([a-z0-9][a-z0-9_-]{0,47}\.(?:png|svg))$/i);
     if (req.method === 'GET' && iconMatch) {
       const full = path.join(PUBLIC_DIR, 'icons', path.basename(iconMatch[1]));
@@ -1865,6 +1866,32 @@ function createServer() {
       try {
         const result = await serviceRegistry.executeServiceAction(spec, op, body);
         return sendJson(res, result.status, result.data);
+      } catch (err) {
+        return sendJson(res, 500, { error: String(err?.message || err) });
+      }
+    }
+
+    // An app's remote panel: GET reads it from the app, POST passes on one action. Its answer can hold a pairing
+    // code, so it is only sent to whoever opens the panel and is never part of /api/fleet.
+    const panelMatch = urlPath.replaceAll('%3A', ':').match(/^\/api\/services\/([a-zA-Z0-9_:-]+)\/panel$/);
+    if (panelMatch && (req.method === 'GET' || req.method === 'POST')) {
+      markClientActivity();
+      const guardErr = req.method === 'POST' && verifyMutationRequest(req);
+      if (guardErr) return sendJson(res, 403, { error: guardErr });
+      const spec = serviceRegistry.findSpec(panelMatch[1]);
+      if (!spec) return sendJson(res, 404, { error: `Unknown service: ${panelMatch[1]}` });
+      let action = null;
+      if (req.method === 'POST') {
+        try {
+          action = await readJsonBody(req, 4096);
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+        if (typeof action?.type !== 'string') return sendJson(res, 400, { error: 'Missing action.' });
+      }
+      try {
+        const answer = await serviceRegistry.remotePanel(spec, action);
+        return answer ? sendJson(res, 200, answer) : sendJson(res, 404, { error: `${spec.name} has no remote panel.` });
       } catch (err) {
         return sendJson(res, 500, { error: String(err?.message || err) });
       }

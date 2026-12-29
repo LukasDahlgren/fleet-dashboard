@@ -8,6 +8,17 @@ Apps on Railway and Cloudflare need none of this: they are found automatically (
 
 ---
 
+## What Belongs in Fleet
+
+**Each app decides what can be controlled remotely. Fleet is a remote for that list, and everything else stays in the app.**
+
+- **Deciding what goes on the list:** would the user be stuck without it, away from that machine with only a phone? Starting DLNA, approving a TV and lowering the bitrate on poor wifi pass. Choosing which movies are shared, or managing remembered devices, stays in the app.
+- **The app owns it:** the app stores the setting and does the work. Fleet sends the request, shows the result, and never keeps its own copy.
+- **The service page stays simple:** status, Start / Stop, and at most a few key details. If an app has more remote controls, put them in a separate remote panel opened from its page.
+- **Example:** Lumex's list is `HostAction` in `app/src/shared/sharing-panel.ts` in the Lumex repo. Its remote panel follows Lumex's macOS menu bar panel, without what doesn't matter on a phone.
+
+---
+
 ## Core Baseline (What Every Service Has)
 
 Start from [services/TEMPLATE.service.json](../services/TEMPLATE.service.json). Every service entry in `config.json` (`services: [...]`) shares the same baseline identity and contract:
@@ -85,7 +96,7 @@ Show the user the validated service summary (and dry-run probe output), and only
 
 These are enforced in [hub/services/schema.mjs](../hub/services/schema.mjs) and [scripts/validate-service.mjs](../scripts/validate-service.mjs):
 
-1. **No per-service UI code:** Never add `if (svc.id === ...)` branches to `hub/public/index.html` or `macos-app/`. All custom details flow through `facts`, `alert`, `choice` (one setting with two or three options, as in `adapters/lumex.mjs`), and `sections` (`status`, `kv`, `time`, `action`).
+1. **No per-service UI code:** Never add `if (svc.id === ...)` branches to `hub/public/index.html` or `macos-app/`. All custom details flow through `facts`, `alert`, `choice` (one setting with two or three options, as in `adapters/lumex.mjs`), and `sections` (`status`, `kv`, `time`, `action`). The one exception is an app's remote panel (see *What Belongs in Fleet*): it lives in its own files, only when the user asks for one.
 2. **No arbitrary shell commands:** Config entries cannot contain raw shell strings (`command`, `exec`, `shell`, `startCmd`, `stopCmd`). Controls use whitelisted drivers or reviewed `execFile` calls inside a checked-in adapter.
 3. **No npm dependencies:** Adapters and Hub code use Node.js built-ins only.
 4. **Network safety:** Local services bind to `127.0.0.1` or the Tailscale IP (never `0.0.0.0` on the LAN). Service `url` fields only allow `http://` and `https://` with no embedded credentials.

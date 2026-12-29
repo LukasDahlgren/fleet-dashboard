@@ -8,9 +8,10 @@ const os = require('node:os');
 const { execFile, spawn } = require('node:child_process');
 const { createWslMonitor } = require('./wsl.js');
 const { readAccessMode, setAccessMode } = require('./lumex-access.js');
+const { createLumexControl, summarize } = require('./lumex-control.js');
 const { createAgentFiles, createAgentGuard } = require('./files.js');
 
-const AGENT_VERSION = 7;
+const AGENT_VERSION = 8;
 const PORT = Number(process.env.PC_DASH_PORT || 8787);
 const LOCAL_ONLY = process.argv.includes('--local');
 const STATIC_DIR = __dirname;
@@ -27,6 +28,7 @@ const LUMEX_BROWSER_PORT = 47102;
 const wsl = createWslMonitor();
 const handleFiles = createAgentFiles();
 const refuse = createAgentGuard();
+const lumexControl = createLumexControl({ isRunning: isLumexProcessRunning });
 
 const CACHE_TTL_MS = 2500;
 const APPS_CACHE_TTL_MS = 60_000;
@@ -226,13 +228,14 @@ function estimateWallWatts(gpu, sys, mode) {
 }
 
 async function collectStatus({ fresh = false } = {}) {
-  const [gpu, sys, portListening, lastStream, wslStatus, accessMode] = await Promise.all([
+  const [gpu, sys, portListening, lastStream, wslStatus, accessMode, sharing] = await Promise.all([
     queryGpu(),
     querySystem(),
     isTcpPortOpen('127.0.0.1', LUMEX_BROWSER_PORT),
     readLatestLumexStream(),
     fresh ? wsl.refresh() : wsl.current(),
     readAccessMode(),
+    lumexControl.sharing(),
   ]);
   const now = Date.now();
   let rxKBs = 0;
@@ -292,6 +295,7 @@ async function collectStatus({ fresh = false } = {}) {
       browserListening,
       browserReady: caddyRunning && gatewayRunning && browserListening,
       accessMode,
+      sharing: summarize(sharing), // null when Lumex is closed or too old to say
       publicUrl: LUMEX_PUBLIC_URL,
       lastStream,
     },
@@ -671,6 +675,22 @@ async function start() {
         lumexBusy = false;
         lumexTransition = null;
       }
+    }
+
+    // Lumex's own remote controls. Lumex checks each action; see lumex-control.js.
+    if (req.method === 'GET' && urlPath === '/api/lumex/panel') return sendJson(res, 200, await lumexControl.read());
+    if (req.method === 'POST' && urlPath === '/api/lumex/panel') {
+      const guard = req.headers['x-fleet-action'] === '1' ? verifyMutation(req) : 'Missing X-Fleet-Action header.';
+      if (guard) return sendJson(res, 403, { error: guard });
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        return sendJson(res, 400, { error: 'Invalid JSON body.' });
+      }
+      const result = await lumexControl.act(body);
+      void triggerRefresh(true);
+      return sendJson(res, 200, result);
     }
 
     if (req.method === 'GET' && urlPath === '/api/apps') {

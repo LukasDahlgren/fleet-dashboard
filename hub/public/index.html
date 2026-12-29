@@ -5199,7 +5199,7 @@ function servicePage(svc) {
     headControls = html`<a class="btn btn-primary" data-key="svc-open" href="${url}" target="_blank" rel="noopener">Open</a>`;
   }
 
-  if (m && svc.choice && !transition && !confirmingAction) headControls = html`${choiceSwitch(m, svc)}${headControls}`;
+  if (m && svc.choice && !svc.choice.inPanel && !transition && !confirmingAction) headControls = html`${choiceSwitch(m, svc)}${headControls}`;
 
   const sections = Array.isArray(svc.sections) ? svc.sections : [];
   const facts = svc.facts || [];
@@ -5254,6 +5254,7 @@ function servicePage(svc) {
           ${external(svc.link, 'svc-link')}
           ${state.confirm !== `remove:${svc.id}` && headControls}
           ${removeControl(svc)}
+          ${svc.panel && html`<button type="button" class="btn" data-key="svc-panel" data-act="svc-panel" data-id="${svc.id}" aria-haspopup="dialog">${svc.panel.label}</button>`}
           ${pinButton(svc)}
           ${canCustomize && customizeButton(surface)}
           ${mobileRefreshButton()}
@@ -6113,6 +6114,17 @@ const actions = {
   'files-open': (id) => {
     const m = machineById(id);
     window.FleetFiles?.openFileBrowser({ machineId: id, machineName: m?.name || id });
+  },
+  // An app's remote panel lives in its own files; see "What Belongs in Fleet" in docs/SERVICE_ONBOARDING.md.
+  'svc-panel': async (id) => {
+    const svc = fleetServices().find((s) => s.id === id);
+    if (!svc?.panel) return;
+    try {
+      const { openPanel } = await import(`/${svc.panel.id}-panel.js`);
+      await openPanel({ serviceId: svc.id, name: svc.name, machineName: svc.machineName || 'this machine' });
+    } catch {
+      toast(`Couldn't open the remote for ${svc.name}.`, 'bad');
+    }
   },
   'screen-open': (id) => openPhoneScreen(machineById(id)),
   'screen-wake': (id) => {

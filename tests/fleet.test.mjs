@@ -52,6 +52,7 @@ import { t3Link, t3Repo } from '../hub/t3.mjs';
 import { createScreenFirewall, createScreenShare, portIsOpen } from '../hub/screen-firewall.mjs';
 import wsl from '../agent-win/wsl.js';
 import lumexAccess from '../agent-win/lumex-access.js';
+import lumexControl from '../agent-win/lumex-control.js';
 import lumexAdapter from '../hub/services/adapters/lumex.mjs';
 import { createScreenProxy, phonePicture, readDirect, phoneScreen } from '../hub/screen-proxy.mjs';
 import { createTerminals, parseSessions, rexServerArgs, sessionLink } from '../hub/terminals.mjs';
@@ -4586,4 +4587,152 @@ test('PC agent reads the Lumex access mode and confirms a change before reportin
   assert.match((await change('tailscale', { ip: '100.108.87.46', obeys: false })).error, /didn't change/);
   assert.deepEqual((await change('tailscale', { ip: '', now: null })).asked, [], 'an old gateway is never asked');
   assert.equal((await change('open', { ip: '' })).ok, false);
+});
+
+const LUMEX_SHARING = {
+  switches: { browser: { on: false, busy: false }, tv: { on: true, busy: false }, dlna: { on: true, busy: false } },
+  streams: [{ id: 'dlna:192.168.1.9', source: 'dlna', title: 'Secret movie', device: 'Samsung TV', status: 'Streaming', delivery: 'direct', bitsPerSecond: 4e7 }],
+  bitsPerSecond: 4e7, pairingCode: '482913', pending: [], limit: { maxBitrateMbps: 0, maxResolution: 0 },
+};
+
+test('PC agent carries the remote panel to the running Lumex, and says why when it can not', async (t) => {
+  const file = path.join(tempDir(t), 'local-control.json');
+  const key = 'k'.repeat(43);
+  const seen = [];
+  let answer = { ok: true, state: LUMEX_SHARING };
+  let hang = false;
+  const lumex = http.createServer(async (req, res) => {
+    if (hang) return;
+    if (req.headers['x-lumex-control-key'] !== key) return res.writeHead(403).end('{}');
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    seen.push([req.method, req.url, raw && JSON.parse(raw)]);
+    res.end(JSON.stringify(req.url === '/sharing' ? LUMEX_SHARING : answer));
+  });
+  await new Promise((resolve) => lumex.listen(0, '127.0.0.1', resolve));
+  t.after(() => { lumex.closeAllConnections(); lumex.close(); });
+  const { port } = lumex.address();
+  const write = (value) => fs.writeFileSync(file, JSON.stringify({ port, key, pid: process.pid, ...value }));
+  let running = false;
+  const control = lumexControl.createLumexControl({ file, isRunning: async () => running, readTimeoutMs: 100, actTimeoutMs: 100 });
+
+  assert.equal((await control.read()).reason, 'closed');
+  running = true;
+  assert.equal((await control.read()).reason, 'outdated', 'an older Lumex writes no file');
+  assert.equal((await control.act({ type: 'switch' })).reason, 'outdated');
+
+  write({});
+  assert.deepEqual(await control.read(), { ok: true, state: LUMEX_SHARING });
+  const action = { type: 'set-limit', maxBitrateMbps: 20, maxResolution: 0 };
+  assert.deepEqual(await control.act(action), { ok: true, message: undefined, state: LUMEX_SHARING });
+  assert.deepEqual(seen, [['GET', '/sharing', ''], ['POST', '/action', action]]);
+  answer = { ok: false, message: 'That TV is no longer asking.', state: LUMEX_SHARING };
+  assert.deepEqual(await control.act(action), { ok: false, error: 'That TV is no longer asking.', state: LUMEX_SHARING });
+
+  write({ key: 'w'.repeat(43) });
+  assert.equal((await control.read()).reason, 'silent');
+  const asked = seen.length;
+  const gone = spawnSync(process.execPath, ['-e', '']).pid;
+  write({ pid: gone });
+  assert.equal(await control.sharing(), null);
+  for (const bad of [{ port: 0 }, { port: '80' }, { key: 'short' }, { key: 5 }, { pid: null }]) { write(bad); assert.equal(await control.sharing(), null); }
+  assert.equal(seen.length, asked, 'a file left by a crash is not used');
+  hang = true;
+  write({});
+  assert.equal(await control.sharing(), null);
+});
+
+test('Lumex counts as active while anything plays, on a TV or converted or not', async () => {
+  const { summarize } = lumexControl;
+  assert.equal(summarize(null), null);
+  const summary = summarize(LUMEX_SHARING);
+  assert.deepEqual(summary, { playing: 1, tvOn: true, dlnaOn: true }, 'no titles and no pairing code');
+  assert.equal(summarize({ ...LUMEX_SHARING, streams: [{ status: 'Paused' }] }).playing, 0);
+
+  const spec = { id: 'pc:lumex-browser', name: 'Lumex' };
+  const pc = (sharing, over = {}) => ({
+    id: 'pc', name: 'PC', online: true, sys: { locked: true, cpuPct: 2 }, gpu: { utilPct: 1, encPct: 0 },
+    lumex: { appRunning: true, browserReady: false, accessMode: 'public', sharing }, ...over,
+  });
+  const probe = async (machine) => sanitizeServiceOutput(await lumexAdapter.probe(spec, { machine }));
+  const dlna = await probe(pc(summary));
+  assert.deepEqual([dlna.active, dlna.activeReason, dlna.statusText], [true, 'Streaming', 'TV app and DLNA on · Streaming']);
+  const rule = validateAutoShutdownInput({ mode: 'idle', minutes: 1 }, 0);
+  assert.equal(evaluateAutoShutdown(rule, pc(summary), 1000, [dlna]).view.pausedReason, 'Streaming');
+  const quiet = await probe(pc({ ...summary, playing: 0 }));
+  assert.deepEqual([quiet.active, quiet.statusText], [false, 'TV app and DLNA on · Browser off']);
+  assert.equal(evaluateAutoShutdown(rule, pc({ ...summary, playing: 0 }), 1000, [quiet]).view.pausedReason, null);
+
+  // The setting moves to the panel once Lumex has one, and an older Lumex keeps it on its page.
+  assert.deepEqual([dlna.choice.inPanel, dlna.facts[0]], [true, { label: 'Who can connect', value: 'Public' }]);
+  assert.equal((await probe(pc(null))).choice.inPanel, undefined);
+  assert.deepEqual(dlna.panel, { id: 'lumex', label: 'Remote' });
+  // Without an answer from Lumex, a converted browser stream still counts.
+  const old = pc(undefined, { gpu: { utilPct: 5, encPct: 20 } });
+  assert.equal((await probe({ ...old, lumex: { ...old.lumex, browserReady: true } })).active, true);
+  for (const panel of [null, {}, { id: '../x' }, { id: 'a/b' }, { id: 5 }]) assert.equal(sanitizeServiceOutput({ id: 'x', panel }).panel, null);
+});
+
+test('Hub opens the remote panel only on request, keeps its checks, and says when the PC is asleep or old', async (t) => {
+  const dir = tempDir(t);
+  const received = [];
+  let old = false;
+  const agent = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    if (req.url === '/api/lumex/panel') {
+      if (old) return res.writeHead(404).end('Not found');
+      if (req.method === 'POST') received.push([req.headers['x-fleet-action'], JSON.parse(raw)]);
+      return res.end(JSON.stringify({ ok: true, state: LUMEX_SHARING }));
+    }
+    res.end(JSON.stringify({ agentVersion: 8, mode: 'Normal', sys: { cpuPct: 4 }, lumex: { appRunning: true, browserReady: true, sharing: lumexControl.summarize(LUMEX_SHARING) } }));
+  });
+  await new Promise((resolve) => agent.listen(0, '127.0.0.1', resolve));
+  t.after(() => { agent.closeAllConnections(); agent.close(); });
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({ machines: [
+    { id: 'pc', type: 'remote-win', name: 'PC', agentUrl: `http://127.0.0.1:${agent.address().port}` },
+    { id: 'off', type: 'remote-win', name: 'Other PC', agentUrl: `http://127.0.0.1:${await freePort()}` },
+  ] }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+  const base = `http://127.0.0.1:${port}`;
+  const panel = async (id, init) => {
+    const res = await fetch(`${base}/api/services/${id}/panel`, init);
+    return { status: res.status, data: await res.json() };
+  };
+  const post = (body, headers = { 'X-Fleet-Action': '1' }) => panel('pc:lumex-browser', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+  assert.deepEqual((await panel('pc%3Alumex-browser')).status, 200, 'as the page sends it');
+  assert.deepEqual((await panel('pc:lumex-browser')).data, { ok: true, state: LUMEX_SHARING });
+  const fleet = await (await fetch(`${base}/api/fleet?fresh=1`)).text();
+  assert.match(fleet, /"panel":\{"id":"lumex"/);
+  assert.doesNotMatch(fleet, /482913|Secret movie/, 'the code and titles stay in the panel');
+
+  const action = { type: 'switch', name: 'dlna', on: true };
+  assert.equal((await post(action, {})).status, 403);
+  assert.equal((await post(action, { 'X-Fleet-Action': '1', Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await post({ on: true })).status, 400);
+  assert.deepEqual(received, []);
+  assert.equal((await post(action)).data.ok, true);
+  assert.deepEqual(received, [['1', action]]);
+
+  assert.equal((await panel('off:lumex-browser')).data.reason, 'asleep');
+  assert.equal((await panel('nope')).status, 404);
+  old = true;
+  const outdated = (await panel('pc:lumex-browser')).data;
+  assert.deepEqual([outdated.ok, outdated.reason], [false, 'agent']);
+  assert.match(outdated.error, /Update the PC agent/);
+
+  for (const [file, type] of [['lumex-panel.js', /javascript/], ['lumex-panel.css', /css/]]) {
+    const res = await fetch(`${base}/${file}`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), type);
+  }
+  assert.equal((await fetch(`${base}/other-panel.js`)).status, 404);
 });

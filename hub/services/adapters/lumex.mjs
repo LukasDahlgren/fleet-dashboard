@@ -3,6 +3,14 @@ const part = (label, icon, up, { sub, on = 'Running', off = 'Off' } = {}) => ({
   kind: 'status', label, icon, sub, ok: typeof up === 'boolean' ? up : null, value: up === true ? on : up === false ? off : '–',
 });
 
+/** What the agent said, or why it couldn't be asked, in the words the remote panel shows. */
+function panelAnswer(res, machineName) {
+  if (res.ok && typeof res.data?.ok === 'boolean') return res.data;
+  if (res.status === 404) return { ok: false, reason: 'agent', error: `Update the PC agent on ${machineName} to control Lumex from here.` };
+  if (res.status) return { ok: false, reason: 'agent', error: res.data?.error || `The PC agent answered with an error (${res.status}).` };
+  return { ok: false, reason: 'asleep', error: `${machineName} isn't answering. It may be asleep or off.` };
+}
+
 /**
  * Built-in Tier 2 adapter for Lumex Browser Sharing on a Windows PC host.
  * Also serves as the reference adapter for custom multi-component services.
@@ -15,7 +23,11 @@ export default {
     const lx = m?.lumex || {};
     const wakePhase = ctx.wakePhase || m?.wakeStartPhase || null;
     const transition = wakePhase || ctx.transition || m?.lumexTransition || null;
-    const streaming = Boolean(m?.online && lx.browserReady && (m.gpu?.encPct || 0) >= 5);
+    // Lumex says itself what plays, to browsers and TVs, also when nothing is converted. Agents before v8 and an
+    // older Lumex don't, and then only a browser stream that uses the encoder can be seen.
+    const sharing = (m?.online && lx.sharing) || null;
+    const streaming = Boolean(m?.online && (sharing ? sharing.playing > 0 : lx.browserReady && (m.gpu?.encPct || 0) >= 5));
+    const tvSharing = [sharing?.tvOn && 'TV app', sharing?.dlnaOn && 'DLNA'].filter(Boolean).join(' and ');
     const last = lx.lastStream || null;
 
     // Already waking from the power button: starting Lumex now just queues it behind the wake.
@@ -31,6 +43,8 @@ export default {
     } else if (m?.online) {
       if (lx.browserReady) {
         statusText = streaming ? 'Browser on · Streaming' : 'Browser on';
+      } else if (streaming || tvSharing) {
+        statusText = `${tvSharing || 'App'} on · ${streaming ? 'Streaming' : 'Browser off'}`;
       } else if (lx.appRunning) {
         statusText = 'App on · Browser off';
       } else {
@@ -80,6 +94,7 @@ export default {
     const choice = m?.online && lx.appRunning && ['tailscale', 'public'].includes(lx.accessMode) ? {
       label: 'Who can connect',
       value: lx.accessMode,
+      inPanel: Boolean(sharing), // an older Lumex can't be asked through the panel, so its page keeps the switch
       options: [
         { id: 'tailscale', label: 'Tailscale', icon: 'tailscale', hint: 'Only devices on your Tailscale network can connect', action: `service:${spec.id}:access-tailscale` },
         { id: 'public', label: 'Public', icon: 'globe', hint: 'Anyone with the password can connect', action: `service:${spec.id}:access-public`, confirm: true, confirmLabel: 'Make public' },
@@ -87,6 +102,7 @@ export default {
     } : null;
 
     const facts = [
+      sharing && lx.accessMode && { label: 'Who can connect', value: lx.accessMode === 'public' ? 'Public' : 'Tailscale' },
       last?.at && { label: 'Last stream', at: last.at },
       last?.mode && { label: 'Playback', value: last.mode },
     ].filter(Boolean);
@@ -115,9 +131,23 @@ export default {
       stopAction,
       actions: [],
       choice,
+      panel: { id: 'lumex', label: 'Remote' },
       facts,
       sections,
     };
+  },
+
+  /**
+   * The remote panel (hub/public/lumex-panel.js). Without an action it reads what Lumex shares now, and with one
+   * it asks Lumex to change something. Lumex checks the action and keeps the setting; nothing is stored here.
+   */
+  async panel(spec, action, { machineCfg, fetchJson, invalidateCache }) {
+    const url = `${machineCfg.agentUrl.replace(/\/+$/, '')}/api/lumex/panel`;
+    const name = machineCfg.name || 'The PC';
+    if (!action) return panelAnswer(await fetchJson(url, { timeoutMs: 6000 }), name);
+    const answer = panelAnswer(await fetchJson(url, { method: 'POST', body: action, timeoutMs: 65_000 }), name);
+    invalidateCache();
+    return answer;
   },
 
   async action(spec, op, ctx) {

@@ -348,10 +348,19 @@ export function createServiceRegistry({
     }
   }
 
+  /** Reads an app's remote panel, or passes an action on to the app. Null when the service has no panel. */
+  async function remotePanel(spec, action = null) {
+    const adapter = spec.adapter ? await getAdapter(spec.adapter) : null;
+    const machineCfg = findMachineCfg(spec.machineId);
+    if (typeof adapter?.panel !== 'function' || !machineCfg?.agentUrl) return null;
+    return adapter.panel(spec, action, { machineCfg, fetchJson, invalidateCache: () => invalidateCache?.() });
+  }
+
   return {
     specs,
     warnings,
     findSpec,
+    remotePanel,
     collectServices,
     parseServiceAction,
     executeServiceAction,
