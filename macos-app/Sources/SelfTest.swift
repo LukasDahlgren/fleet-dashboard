@@ -188,6 +188,20 @@ enum SelfTest {
         editStore.resetMenuBarLayout()
         check("menu bar: reset restores default layout", editStore.menuBarLayout.isDefault && editStore.snapshot?.menuBar == nil)
 
+        let grouped = FleetService.grouped([
+            FleetService(id: "other"),
+            FleetService(id: "child-2", parentId: "parent"),
+            FleetService(id: "parent"),
+            FleetService(id: "child-1", parentId: "parent"),
+            FleetService(id: "orphan", parentId: "missing"),
+            FleetService(id: "cyc-a", parentId: "cyc-b"),
+            FleetService(id: "cyc-b", parentId: "cyc-a"),
+        ])
+        check("menu bar: child services group right under their parent, safely ignoring cycles and missing parents",
+              grouped.map(\.id) == ["other", "parent", "child-2", "child-1", "orphan", "cyc-a", "cyc-b"]
+                  && grouped.map(\.isChild) == [false, false, true, true, false, false, false]
+                  && grouped.map(\.isLastChild) == [false, false, false, true, false, false, false])
+
         let hubBase = URL(string: "http://127.0.0.1:8788")!
         check("artwork: resolves Hub-relative artwork paths only",
               MachineArtworkCache.resolveURL(path: "/api/machines/pc/artwork", relativeTo: hubBase)?.absoluteString == "http://127.0.0.1:8788/api/machines/pc/artwork"

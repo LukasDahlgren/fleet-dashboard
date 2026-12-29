@@ -4365,6 +4365,158 @@ test('terminal-live: exceedsMaxLines counts newlines without allocation and unch
   }
 });
 
+test('terminal-live: fresh watch flushes headers, resets stale connections, and handles session replacement', async () => {
+  let activeSession = 'sess-1';
+  let screenContent = 'first\x1b[1;6H';
+  let resets = 0;
+  let flushed = 0;
+  let failOnce = true;
+
+  const live = createLiveTerminals({
+    find: async () => activeSession,
+    remove: async () => {},
+    reset: () => { resets += 1; },
+    call: async (_m, sessionId, method) => {
+      if (sessionId !== activeSession) throw new Error('unknown session');
+      if (method === 'size') return { columns: 80, rows: 24 };
+      if (method === 'format') {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error('transient read error');
+        }
+        return { content: screenContent };
+      }
+      return {};
+    },
+  });
+
+  const makeRes = () => {
+    const chunks = [];
+    const handlers = {};
+    return {
+      chunks,
+      destroyed: false,
+      writableEnded: false,
+      writableLength: 0,
+      writeHead() {},
+      flushHeaders() { flushed += 1; },
+      write(s) { chunks.push(s); },
+      end(s) { if (s) chunks.push(s); this.writableEnded = true; handlers.close?.(); },
+      destroy() { this.destroyed = true; handlers.close?.(); },
+      on(ev, fn) { handlers[ev] = fn; },
+    };
+  };
+  const until = async (fn) => {
+    for (let i = 0; i < 200 && !fn(); i += 1) await new Promise((r) => setTimeout(r, 15));
+    assert.ok(fn());
+  };
+
+  try {
+    const machine = { id: 'pc' };
+    const res1 = makeRes();
+    assert.equal(await live.watch(machine, {}, res1), true);
+    assert.equal(flushed, 1);
+    await until(() => res1.chunks.some((c) => c.startsWith('event: screen')));
+
+    // Fresh watch on the same session resets cached connection and sends a fresh full screen.
+    const res2 = makeRes();
+    assert.equal(await live.watch(machine, {}, res2, { fresh: true }), true);
+    assert.equal(resets, 1);
+    assert.equal(flushed, 2);
+    await until(() => res2.chunks.some((c) => c.startsWith('event: screen')));
+
+    // Fresh watch when Rex replaced the session ends the old stream and attaches to the new one.
+    activeSession = 'sess-2';
+    screenContent = 'second\x1b[1;7H';
+    const res3 = makeRes();
+    assert.equal(await live.watch(machine, {}, res3, { fresh: true }), true);
+    assert.equal(resets, 2);
+    assert.ok(res1.chunks.some((c) => c.startsWith('event: ended')));
+    await until(() => res3.chunks.some((c) => c.includes('second')));
+  } finally {
+    live.close();
+  }
+});
+
+test('terminal-live: auto-removes dead sessions without a terminal block and restarts cleanly', async () => {
+  let activeSession = 'session:11111111-1111-4111-8111-111111111111';
+  const removed = [];
+  let resets = 0;
+  let opened = 0;
+
+  const live = createLiveTerminals({
+    find: async () => activeSession,
+    remove: async (_m, id) => { removed.push(id); if (activeSession === id) activeSession = null; },
+    reset: () => { resets += 1; },
+    open: async () => {
+      opened += 1;
+      activeSession = 'session:22222222-2222-4222-8222-222222222222';
+      return `rex://session/${activeSession}`;
+    },
+    call: async (_m, sessionId, method) => {
+      if (sessionId === 'session:11111111-1111-4111-8111-111111111111') {
+        throw new Error('The session has no terminal.');
+      }
+      if (method === 'size') return { columns: 80, rows: 24 };
+      if (method === 'format') return { content: 'fresh shell\x1b[1;12H' };
+      return {};
+    },
+  });
+
+  const makeRes = () => {
+    const chunks = [];
+    const handlers = {};
+    return {
+      chunks,
+      destroyed: false,
+      writableEnded: false,
+      writableLength: 0,
+      writeHead() {},
+      flushHeaders() {},
+      write(s) { chunks.push(s); },
+      end(s) { if (s) chunks.push(s); this.writableEnded = true; handlers.close?.(); },
+      destroy() { this.destroyed = true; handlers.close?.(); },
+      on(ev, fn) { handlers[ev] = fn; },
+    };
+  };
+  const until = async (fn) => {
+    for (let i = 0; i < 200 && !fn(); i += 1) await new Promise((r) => setTimeout(r, 15));
+    assert.ok(fn());
+  };
+
+  try {
+    const machine = { id: 'pc' };
+    // Watching a dead session auto-removes it and ends the stream.
+    const res1 = makeRes();
+    assert.equal(await live.watch(machine, {}, res1), true);
+    await until(() => res1.chunks.some((c) => c.startsWith('event: ended')));
+    assert.deepEqual(removed, ['session:11111111-1111-4111-8111-111111111111']);
+    assert.equal(activeSession, null);
+
+    // Restarting creates a fresh session and coalesces concurrent calls.
+    const [u1, u2] = await Promise.all([live.restart(machine), live.restart(machine)]);
+    assert.equal(u1, 'rex://session/session:22222222-2222-4222-8222-222222222222');
+    assert.equal(u2, u1);
+    assert.equal(opened, 1);
+
+    // Watch the newly restarted session, then restart again while active.
+    const res2 = makeRes();
+    assert.equal(await live.watch(machine, {}, res2), true);
+    await until(() => res2.chunks.some((c) => c.includes('fresh shell')));
+
+    const u3 = await live.restart(machine);
+    assert.equal(u3, 'rex://session/session:22222222-2222-4222-8222-222222222222');
+    assert.ok(res2.chunks.some((c) => c.includes('The terminal restarted.')));
+    assert.deepEqual(removed, [
+      'session:11111111-1111-4111-8111-111111111111',
+      'session:22222222-2222-4222-8222-222222222222',
+    ]);
+    assert.ok(resets >= 3);
+  } finally {
+    live.close();
+  }
+});
+
 test('drop store memoizes targets, tracks nextExpiryAt accurately, and computes scoped list stats in one pass', (t) => {
   const dataDir = tempDir(t);
   const store = createDropStore({

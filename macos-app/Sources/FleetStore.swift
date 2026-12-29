@@ -1608,6 +1608,31 @@ final class FleetStore {
         flushLayoutDraft(for: surface)
     }
 
+    func setServiceParent(childId: String, parentId: String?) {
+        guard let index = snapshot?.services.firstIndex(where: { $0.id == childId }) else { return }
+        let previous = snapshot?.services[index].parentId
+        guard previous != parentId else { return }
+        snapshot?.services[index].parentId = parentId
+        let url = hubURL
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await HubClient(baseURL: url).saveServiceParent(id: childId, parentId: parentId)
+            } catch let error as HubError {
+                if self.hubURL == url {
+                    if let idx = self.snapshot?.services.firstIndex(where: { $0.id == childId }) {
+                        self.snapshot?.services[idx].parentId = previous
+                    }
+                    self.show("Couldn't update grouping: \(error.message)", isError: true)
+                }
+            } catch {
+                if self.hubURL == url, let idx = self.snapshot?.services.firstIndex(where: { $0.id == childId }) {
+                    self.snapshot?.services[idx].parentId = previous
+                }
+            }
+        }
+    }
+
     private func flushLayoutDraft(for surface: MenuBarLayout.Surface) {
         guard !savingLayoutSurfaces.contains(surface) else { return }
         savingLayoutSurfaces.insert(surface)

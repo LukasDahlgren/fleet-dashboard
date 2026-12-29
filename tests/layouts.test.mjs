@@ -9,9 +9,10 @@ import { createPrefsStore } from '../hub/prefs.mjs';
 
 const page = fs.readFileSync(new URL('../hub/public/index.html', import.meta.url), 'utf8');
 const logic = page.match(/layout-logic:start[^\n]*\n([\s\S]*?)\/\* layout-logic:end/)[1];
-const run = vm.runInNewContext(`${logic}; ({ arrangeIds, mergeOrder })`);
+const run = vm.runInNewContext(`${logic}; ({ arrangeIds, mergeOrder, groupServicesByParent })`);
 const arrangeIds = (...args) => [...run.arrangeIds(...args)];
 const mergeOrder = (...args) => [...run.mergeOrder(...args)];
+const groupServicesByParent = (items) => [...run.groupServicesByParent(items)].map((r) => ({ id: r.item.id, isChild: r.isChild, isLastChild: r.isLastChild }));
 
 test('layout order: the saved order wins, and something new shows up where it is by default', () => {
   assert.deepEqual(arrangeIds(['a', 'b', 'c']), ['a', 'b', 'c']);
@@ -26,6 +27,55 @@ test('layout order: moving things keeps the place of what is missing right now',
   assert.deepEqual(mergeOrder(['b', 'a'], ['a', 'offline', 'b']), ['b', 'a', 'offline']);
   assert.deepEqual(mergeOrder(['b', 'a'], ['offline', 'a', 'b']), ['offline', 'b', 'a']);
   assert.deepEqual(mergeOrder(['b', 'a']), ['b', 'a']);
+});
+
+test('service grouping: attaches children under their parent and handles missing parents, chains and cycles', () => {
+  assert.deepEqual(
+    groupServicesByParent([
+      { id: 'tailscale' },
+      { id: 'lumex-sync', parentId: 'pc:lumex-browser' },
+      { id: 'pc:lumex-browser' },
+      { id: 'lumex-web', parentId: 'pc:lumex-browser' },
+    ]),
+    [
+      { id: 'tailscale', isChild: false, isLastChild: false },
+      { id: 'pc:lumex-browser', isChild: false, isLastChild: false },
+      { id: 'lumex-sync', isChild: true, isLastChild: false },
+      { id: 'lumex-web', isChild: true, isLastChild: true },
+    ]
+  );
+
+  // When a parent is absent (e.g. hidden or off), its child renders cleanly as a top-level row.
+  assert.deepEqual(
+    groupServicesByParent([
+      { id: 'lumex-sync', parentId: 'pc:lumex-browser' },
+      { id: 'tailscale' },
+    ]),
+    [
+      { id: 'lumex-sync', isChild: false, isLastChild: false },
+      { id: 'tailscale', isChild: false, isLastChild: false },
+    ]
+  );
+
+  // Multi-level chains flatten to a single level; cycles and self-parents stay top-level without dropping anything.
+  assert.deepEqual(
+    groupServicesByParent([
+      { id: 'root' },
+      { id: 'mid', parentId: 'root' },
+      { id: 'leaf', parentId: 'mid' },
+      { id: 'cyc-a', parentId: 'cyc-b' },
+      { id: 'cyc-b', parentId: 'cyc-a' },
+      { id: 'self', parentId: 'self' },
+    ]),
+    [
+      { id: 'root', isChild: false, isLastChild: false },
+      { id: 'mid', isChild: true, isLastChild: false },
+      { id: 'leaf', isChild: true, isLastChild: true },
+      { id: 'cyc-a', isChild: false, isLastChild: false },
+      { id: 'cyc-b', isChild: false, isLastChild: false },
+      { id: 'self', isChild: false, isLastChild: false },
+    ]
+  );
 });
 
 test('layouts: only ids and simple options are accepted', () => {

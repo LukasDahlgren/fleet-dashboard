@@ -254,6 +254,29 @@ struct HubClient: Sendable {
         _ = try await send(layoutRequest(surface: surface, list: list))
     }
 
+    func serviceParentRequest(id: String, parentId: String?) throws -> URLRequest {
+        struct Payload: Encodable {
+            var id: String
+            var parentId: String?
+            enum CodingKeys: String, CodingKey { case id, parentId }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(id, forKey: .id)
+                try c.encode(parentId, forKey: .parentId)
+            }
+        }
+        var request = URLRequest(url: baseURL.appending(path: "api/service-parent"), timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("1", forHTTPHeaderField: "X-Fleet-Action")
+        request.httpBody = try JSONEncoder().encode(Payload(id: id, parentId: parentId))
+        return request
+    }
+
+    func saveServiceParent(id: String, parentId: String?) async throws {
+        _ = try await send(serviceParentRequest(id: id, parentId: parentId))
+    }
+
     /// Finds or creates the machine's Fleet session and returns its Rex link.
     func openTerminal(machineId: String) async throws -> URL {
         struct Reply: Decodable { var url: String }

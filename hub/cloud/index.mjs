@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { UPDATE_APP_RE, sanitizeServiceOutput, validateIcon } from '../services/schema.mjs';
+import { UPDATE_APP_RE, sanitizeServiceOutput, validateIcon, validateParentId } from '../services/schema.mjs';
 import { createLauncher, launchMode } from './launch.mjs';
 import railway from './railway.mjs';
 import cloudflare from './cloudflare.mjs';
@@ -23,11 +23,18 @@ export function validateCloudConfig(raw) {
   if (raw === undefined || raw === null) return null;
   const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   if (!isObject(raw)) throw new Error('config.cloud must be an object.');
-  const { hidden = [], icons = {}, updateApps = {}, ...providers } = raw;
+  const { hidden = [], icons = {}, updateApps = {}, parents = {}, ...providers } = raw;
   if (!Array.isArray(hidden) || hidden.some((id) => typeof id !== 'string')) throw new Error('config.cloud.hidden must be a list of service ids.');
   if (!isObject(icons)) throw new Error('config.cloud.icons must be an object of service ids and icons.');
   Object.values(icons).forEach(validateIcon);
   if (!isObject(updateApps) || Object.values(updateApps).some((app) => !UPDATE_APP_RE.test(app))) throw new Error('config.cloud.updateApps must be an object of service ids and apps in `update-app --list`.');
+  if (!isObject(parents)) throw new Error('config.cloud.parents must be an object of service ids and parent service ids.');
+  const cleanParents = {};
+  for (const [childId, parentId] of Object.entries(parents)) {
+    const clean = validateParentId(parentId, `config.cloud.parents.${childId}`);
+    if (clean === childId) throw new Error(`config.cloud.parents.${childId} cannot be its own parent.`);
+    cleanParents[childId] = clean;
+  }
   for (const [id, options] of Object.entries(providers)) {
     if (!Object.hasOwn(PROVIDERS, id)) throw new Error(`Unknown cloud provider "${id}". Use ${Object.keys(PROVIDERS).join(' or ')}.`);
     if (!isObject(options)) throw new Error(`config.cloud.${id} must be an object.`);
@@ -39,7 +46,7 @@ export function validateCloudConfig(raw) {
     }
   }
   if (providers.gdrive && !/^\w[\w .-]*$/.test(providers.gdrive.remote ?? '')) throw new Error('config.cloud.gdrive.remote must be the name of an rclone remote, like "gdrive".');
-  return { hidden, icons, updateApps, providers };
+  return { hidden, icons, updateApps, parents: cleanParents, providers };
 }
 
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'app';
@@ -343,9 +350,11 @@ export function createCloud({ config, dataDir, notify = async () => {}, onUpdate
 
   function appView(app, provider, stale) {
     const options = { stale, icon: settings.icons[app.id] };
-    if (provider.service) return provider.service(app, options);
+    const parentId = settings.parents[app.id];
+    const attachParent = (svc) => (parentId && parentId !== svc.id ? { ...svc, parentId } : svc);
+    if (provider.service) return attachParent(provider.service(app, options));
     const updateApp = settings.updateApps[app.id];
-    const view = { ...cloudService(app, provider, options), ...(updateApp ? { updateApp } : {}), group: app.group || null, launch: stale ? null : launchMode(app, provider), launching: null, removable: !stale && canRemove(app, provider) };
+    const view = attachParent({ ...cloudService(app, provider, options), ...(updateApp ? { updateApp } : {}), group: app.group || null, launch: stale ? null : launchMode(app, provider), launching: null, removable: !stale && canRemove(app, provider) });
     if (removing.has(app.id)) return { ...view, running: false, degraded: true, alert: null, statusText: 'Going offline', launch: null, removable: false, removing: true };
     const activity = launcher.activity(app.id);
     if (activity?.phase === 'starting') return { ...view, running: false, degraded: true, alert: null, statusText: activity.step, launching: activity.step, removable: false };

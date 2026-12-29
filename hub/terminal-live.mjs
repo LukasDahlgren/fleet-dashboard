@@ -18,6 +18,8 @@ const MAX_CWD = 4096;
 const MAX_TITLE = 200;
 const MAX_DISPLAY_CWD = 48;
 const KEY_RE = /^(?:(?:ctrl|alt|shift)\+){0,3}(?:[a-z]|enter|tab|escape|backspace|delete|up|down|left|right|home|end|page_up|page_down|space)$/;
+// Rex keeps an empty/failed session around after its tab exits or fails; removing it lets the next start make a clean one.
+const DEAD_SESSION_RE = /session has no (?:windows|terminal|blocks)|block target default not found/i;
 
 export const BOLD = 1, DIM = 2, ITALIC = 4, UNDERLINE = 8, INVERSE = 16, STRIKE = 32, HIDDEN = 64, CURSOR = 128;
 
@@ -278,10 +280,12 @@ const NO_META = JSON.stringify({ cwd: null, displayCwd: null, title: null });
 
 /**
  * `call(machine, sessionId, method, args)` runs a Rex block method, `find(machine)` gives the session's ID or null,
- * and `remove(machine, sessionId)` ends a session.
+ * `open(machine)` creates the `fleet` session, `remove(machine, sessionId)` ends a session, and `reset(machine)`
+ * drops any cached Rex connection for a refresh.
  */
-export function createLiveTerminals({ call, find, remove }) {
+export function createLiveTerminals({ call, find, open, remove, reset }) {
   const live = new Map(); // machine id -> the one reader all viewers of that machine share
+  const restarting = new Map(); // machine id -> in-flight restart Promise
 
   async function read(t) {
     const area = (y) => ({
@@ -331,7 +335,8 @@ export function createLiveTerminals({ call, find, remove }) {
   const encode = ({ drop, keep, lines }, t) => `event: screen\ndata: {"drop":${drop},"keep":${keep},"columns":${Number(t.size.columns)},"lines":[${lines.join(',')}]}\n\n`;
 
   function send(t, res, text) {
-    if (res.writableLength > MAX_UNSENT_BYTES) { t.viewers.delete(res); res.destroy(); } else res.write(text);
+    if (res.destroyed || res.writableEnded) { t.viewers.delete(res); t.fresh.delete(res); return; }
+    if (res.writableLength > MAX_UNSENT_BYTES) { t.viewers.delete(res); t.fresh.delete(res); res.destroy(); } else res.write(text);
   }
 
   const encodeMeta = (t) => `event: meta\ndata: ${t.meta}\n\n`;
@@ -369,8 +374,11 @@ export function createLiveTerminals({ call, find, remove }) {
   function end(t, error) {
     clearTimeout(t.timer);
     if (live.get(t.machine.id) === t) live.delete(t.machine.id);
-    for (const res of t.viewers) res.end(`event: ended\ndata: ${JSON.stringify({ error })}\n\n`);
+    for (const res of t.viewers) {
+      if (!res.destroyed && !res.writableEnded) res.end(`event: ended\ndata: ${JSON.stringify({ error })}\n\n`);
+    }
     t.viewers.clear();
+    t.fresh.clear();
   }
 
   async function tick(t) {
@@ -378,34 +386,43 @@ export function createLiveTerminals({ call, find, remove }) {
     if (t.reading) { t.again = true; return; }
     t.reading = true;
     t.again = false;
+    const gen = t.gen;
     const startedAt = Date.now();
     void look(t);
     try {
       const { unchanged, start, lines } = await read(t);
-      if (unchanged) {
-        t.failures = 0;
-      } else {
-        const delta = screenDelta(t.lines, lines, start - t.start);
-        const same = !delta.drop && delta.keep === lines.length && lines.length === t.lines.length;
-        Object.assign(t, { start, lines, failures: 0 });
-        if (!same) {
-          t.changedAt = Date.now();
-          for (const res of t.viewers) if (!t.fresh.has(res)) send(t, res, encode(delta, t));
+      if (t.gen === gen) {
+        if (unchanged) {
+          t.failures = 0;
+        } else {
+          const delta = screenDelta(t.lines, lines, start - t.start);
+          const same = !delta.drop && delta.keep === lines.length && lines.length === t.lines.length;
+          Object.assign(t, { start, lines, failures: 0 });
+          if (!same) {
+            t.changedAt = Date.now();
+            for (const res of t.viewers) if (!t.fresh.has(res)) send(t, res, encode(delta, t));
+          }
+        }
+        updateMeta(t);
+        for (const res of t.fresh) {
+          if (t.viewers.has(res)) send(t, res, encode({ drop: 0, keep: 0, lines }, t));
+          if (t.meta && t.viewers.has(res)) send(t, res, encodeMeta(t));
+        }
+        t.fresh.clear();
+      }
+    } catch (err) {
+      if (t.gen === gen) {
+        t.failures += 1;
+        if (DEAD_SESSION_RE.test(err.message)) {
+          // After `exit` or a failed tab, Rex keeps the unusable session. Removing it lets the next start make a working one.
+          await remove(t.machine, t.session).catch(() => {});
+          reset?.(t.machine);
+          end(t, 'The terminal closed.');
+        } else if (t.failures >= 2) {
+          console.error(`[terminal] ${t.machine.id}: ${err.message}`);
+          end(t, 'The terminal closed or stopped answering.');
         }
       }
-      updateMeta(t);
-      for (const res of t.fresh) {
-        if (t.viewers.has(res)) send(t, res, encode({ drop: 0, keep: 0, lines }, t));
-        if (t.meta && t.viewers.has(res)) send(t, res, encodeMeta(t));
-      }
-      t.fresh.clear();
-    } catch (err) {
-      t.failures += 1;
-      if (/session has no windows/.test(err.message)) {
-        // After `exit` Rex keeps the empty session. Removing it lets the next start make a working one.
-        await remove(t.machine, t.session).catch(() => {});
-        end(t, 'The terminal closed.');
-      } else if (t.failures >= 2) end(t, 'The terminal closed or stopped answering.');
     }
     t.reading = false;
     if (!t.viewers.size) return end(t);
@@ -413,23 +430,52 @@ export function createLiveTerminals({ call, find, remove }) {
     const quiet = now - t.changedAt;
     const pace = now - t.typedAt < 400 ? 12 : quiet < 2000 ? 50 : quiet < 30_000 ? 300 : 1000;
     // Reading through the CLI is slow and starts a process each time, so it rests longer than it works.
-    t.timer = setTimeout(() => tick(t), t.again ? 0 : Math.max(pace, (now - startedAt) * 1.5));
+    // Don't sleep long when retrying an initial failure or while a fresh viewer is still waiting.
+    const delay = t.again || t.gen !== gen ? 0
+      : t.failures > 0 || t.fresh.size > 0 ? Math.min(400, Math.max(pace, (now - startedAt) * 1.5))
+      : Math.max(pace, (now - startedAt) * 1.5);
+    t.timer = setTimeout(() => tick(t), delay);
   }
 
   /** Streams the machine's session to `res` as server-sent events until either side ends it. */
-  async function watch(machine, req, res) {
-    const session = live.get(machine.id)?.session || await find(machine);
-    if (!session) return false;
+  async function watch(machine, req, res, { fresh = false } = {}) {
+    const existing = live.get(machine.id);
+    if (fresh) {
+      if (existing) existing.gen += 1;
+      reset?.(machine);
+    }
+    const session = fresh ? await find(machine) : (existing?.session || await find(machine));
+    if (!session) {
+      if (fresh && existing) end(existing, 'The terminal closed.');
+      return false;
+    }
     if (res.destroyed) return true;
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders?.();
     let t = live.get(machine.id);
+    if (t && t.session !== session) {
+      end(t, 'The terminal restarted.');
+      t = null;
+    }
     if (!t) {
-      t = { machine, session, start: 1e9, lines: [], viewers: new Set(), fresh: new Set(), changedAt: Date.now(), typedAt: 0, failures: 0, osc: {}, seen: { cwd: null, title: null }, seenAt: 0 };
+      t = { machine, session, gen: 0, start: 1e9, lines: [], viewers: new Set(), fresh: new Set(), changedAt: Date.now(), typedAt: 0, failures: 0, osc: {}, seen: { cwd: null, title: null }, seenAt: 0 };
       live.set(machine.id, t);
+    } else if (fresh) {
+      t.gen += 1;
+      t.start = 1e9;
+      t.sizeAt = 0;
+      t.seenAt = 0;
+      t.lastRaw = undefined;
+      t.failures = 0;
     }
     t.viewers.add(res);
-    t.fresh.add(res);
-    const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 25_000);
+    if (!fresh && t.size && t.lastRaw !== undefined) {
+      send(t, res, encode({ drop: 0, keep: 0, lines: t.lines }, t));
+      if (t.meta) send(t, res, encodeMeta(t));
+    } else {
+      t.fresh.add(res);
+    }
+    const heartbeat = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(': ping\n\n'); }, 25_000);
     res.on('close', () => {
       clearInterval(heartbeat);
       t.viewers.delete(res);
@@ -451,8 +497,30 @@ export function createLiveTerminals({ call, find, remove }) {
     void tick(t);
   }
 
+  /** Kills the machine's `fleet` Rex session (if any) and starts a fresh one. */
+  function restart(machine) {
+    if (!open) return Promise.reject(new Error('Terminal restart is not available.'));
+    if (restarting.has(machine.id)) return restarting.get(machine.id);
+    const job = (async () => {
+      const existing = live.get(machine.id);
+      if (existing) end(existing, 'The terminal restarted.');
+      reset?.(machine);
+      const session = await find(machine).catch(() => existing?.session || null);
+      if (session) {
+        await remove(machine, session).catch((err) => {
+          console.error(`[terminal] ${machine.id}: kill failed: ${err?.message || err}`);
+        });
+      }
+      reset?.(machine);
+      return await open(machine);
+    })().finally(() => restarting.delete(machine.id));
+    restarting.set(machine.id, job);
+    return job;
+  }
+
   return {
     watch,
+    restart,
     type: (machine, parts) => act(machine, 'input', { parts: checkInput(parts) }),
     resize: (machine, size) => act(machine, 'resize', checkSize(size)),
     close: () => { for (const t of [...live.values()]) end(t); },

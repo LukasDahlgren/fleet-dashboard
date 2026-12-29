@@ -156,11 +156,20 @@ export function createTerminals({ rexPath, runRex, connections = createRexConnec
     return JSON.parse(await exec([...rexServerArgs(machine.rex), 'block', 'call', '-s', sessionId, method, '-'], JSON.stringify(args)));
   }
 
+  function reset(machine) {
+    if (machine?.id) cache.delete(machine.id);
+    const server = rexServerArgs(machine?.rex)?.[1];
+    if (server) {
+      cliUntil.delete(server);
+      connections.reset?.(server);
+    }
+  }
+
   async function remove(machine, sessionId) {
     await exec([...rexServerArgs(machine.rex), 'kill', sessionId]);
     await inFlight.get(machine.id); // a list asked for earlier still has it
     cache.delete(machine.id);
   }
 
-  return { view, open, find, call, remove };
+  return { view, open, find, call, remove, reset };
 }

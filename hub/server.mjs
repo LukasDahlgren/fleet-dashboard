@@ -892,6 +892,7 @@ function compactService(s) {
     statusText: s.statusText,
     url: s.url,
   };
+  if (s.parentId) out.parentId = s.parentId;
   if (s.streaming !== undefined) out.streaming = s.streaming;
   if (s.transition !== undefined) out.transition = s.transition;
   if (s.busy !== undefined) out.busy = s.busy;
@@ -933,16 +934,33 @@ function menuBarLayout({ layouts }) {
   return saved.length ? { menuBar: Object.fromEntries(saved) } : {};
 }
 
+/** Applies UI-saved parent groupings on top of config defaults. */
+function applyServiceParents(list, overrides) {
+  if (!overrides || !Object.keys(overrides).length) return list;
+  return list.map((svc) => {
+    if (!Object.hasOwn(overrides, svc.id)) return svc;
+    const parentId = overrides[svc.id];
+    if (!parentId || parentId === svc.id) {
+      if (!('parentId' in svc)) return svc;
+      const { parentId: _dropped, ...rest } = svc;
+      return rest;
+    }
+    return svc.parentId === parentId ? svc : { ...svc, parentId };
+  });
+}
+
 /** What clients see: pins resolved to live state. The full process list has its own endpoint. */
 function buildFleetView(data, prefs, viewKey) {
   const includeHistory = viewKey.endsWith('+history');
   const view = includeHistory ? viewKey.slice(0, -'+history'.length) : viewKey;
+  const fleetServices = applyServiceParents(data.fleetServices, prefs.serviceParents);
+  const projects = applyServiceParents(data.projects, prefs.serviceParents);
   if (view === 'compact') {
     return {
       ts: data.ts,
       hubName: data.hubName,
       machines: data.machines.map(compactMachine),
-      fleetServices: data.fleetServices.map(compactService),
+      fleetServices: fleetServices.map(compactService),
       ...menuBarLayout(prefs),
       ...(includeHistory ? { history: data.history } : {}),
     };
@@ -951,8 +969,8 @@ function buildFleetView(data, prefs, viewKey) {
     return {
       ts: data.ts,
       hubName: data.hubName,
-      fleetServices: data.fleetServices,
-      projects: data.projects,
+      fleetServices,
+      projects,
       prefs,
       machines: data.machines.map(({ processes = null, topProcs = [], runningApps, ...machine }) => ({
         ...machine,
@@ -967,8 +985,8 @@ function buildFleetView(data, prefs, viewKey) {
     ts: data.ts,
     hubName: data.hubName,
     summary: data.summary,
-    fleetServices: data.fleetServices,
-    projects: data.projects,
+    fleetServices,
+    projects,
     prefs,
     machines: data.machines.map(({ processes = null, topProcs = [], runningApps, ...machine }) => {
       const pins = prefs.pinnedProcesses[machine.id] || [];
@@ -1711,6 +1729,35 @@ function createServer() {
       }
     }
 
+    if (req.method === 'POST' && urlPath === '/api/service-parent') {
+      markClientActivity();
+      const guardErr = verifyMutationRequest(req);
+      if (guardErr) return sendJson(res, 403, { error: guardErr });
+      try {
+        const { id, parentId = null } = (await readJsonBody(req)) || {};
+        if (typeof id !== 'string' || (parentId !== null && typeof parentId !== 'string')) {
+          throw new Error('Expected { id, parentId }.');
+        }
+        const base = fleetCache.data || await getFleetCached();
+        const rawAll = [...base.fleetServices, ...base.projects];
+        const currentAll = applyServiceParents(rawAll, prefsStore.get().serviceParents);
+        const rawChild = rawAll.find((s) => s.id === id);
+        if (parentId !== null) {
+          if (!rawChild) return sendJson(res, 404, { error: `Unknown service: ${id}` });
+          if (parentId === id) throw new Error('A service cannot be its own parent.');
+          const target = currentAll.find((s) => s.id === parentId);
+          if (!target) return sendJson(res, 404, { error: `Unknown parent service: ${parentId}` });
+          if (target.parentId) throw new Error(`${target.name} is already under another service.`);
+          if (currentAll.some((s) => s.parentId === id)) throw new Error(`Remove sub-services from ${rawChild.name} first.`);
+        }
+        const prefs = prefsStore.setServiceParent(id, parentId, { clearToNull: Boolean(rawChild?.parentId) });
+        if (fleetCache.data) broadcastFleetSse(fleetCache.data);
+        return sendJson(res, 200, { ok: true, prefs });
+      } catch (err) {
+        return sendJson(res, err.code ? 500 : 400, { error: err.message });
+      }
+    }
+
     const launchMatch = urlPath.match(/^\/api\/projects\/([a-z0-9-]+)\/launch$/);
     if (launchMatch && (req.method === 'GET' || req.method === 'POST')) {
       const isStart = req.method === 'POST';
@@ -1834,16 +1881,23 @@ function createServer() {
       const machine = findMachine(terminalMatch[1]);
       if (!machine?.rex) return sendJson(res, 404, { error: 'Terminal is not set up for this machine.' });
       if (req.method === 'GET') {
+        const fresh = new URL(req.url || '/', 'http://localhost').searchParams.get('fresh') === '1';
         try {
-          if (!await liveTerminals.watch(machine, req, res)) sendJson(res, 404, { error: 'The terminal is closed.' });
-        } catch {
-          sendJson(res, 502, { error: `Rex isn't answering on ${machine.name || machine.id}.` });
+          if (!await liveTerminals.watch(machine, req, res, { fresh })) sendJson(res, 404, { error: 'The terminal is closed.' });
+        } catch (err) {
+          console.error(`[terminal] ${machine.id}: ${err?.message || err}`);
+          if (!res.headersSent) sendJson(res, 502, { error: `Rex isn't answering on ${machine.name || machine.id}.` });
         }
         return;
       }
       let body;
       try {
         body = await readJsonBody(req, 512 * 1024);
+        if (body?.restart === true) {
+          const url = await liveTerminals.restart(machine);
+          invalidateFleetCache();
+          return sendJson(res, 200, { ok: true, url });
+        }
         await (body?.size ? liveTerminals.resize(machine, body.size) : liveTerminals.type(machine, body?.parts));
         return sendJson(res, 200, { ok: true });
       } catch (err) {

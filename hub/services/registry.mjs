@@ -236,7 +236,12 @@ export function createServiceRegistry({
           },
         ],
       });
-    }).map((svc, idx) => ({ ...svc, category: specs[idx].category || 'service', ...(specs[idx].updateApp ? { updateApp: specs[idx].updateApp } : {}) }));
+    }).map((svc, idx) => ({
+      ...svc,
+      category: specs[idx].category || 'service',
+      ...(specs[idx].updateApp ? { updateApp: specs[idx].updateApp } : {}),
+      ...(specs[idx].parent ? { parentId: specs[idx].parent } : {}),
+    }));
   }
 
   /**

@@ -31,6 +31,8 @@ export const ROW_KINDS = new Set(['status', 'kv', 'time', 'action']);
 
 /** An app in `update-app --list`. */
 export const UPDATE_APP_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+/** Any service id (including built-in `<machine>:lumex-browser` and cloud app ids). */
+export const PARENT_ID_RE = /^[a-z0-9][a-z0-9:_-]{0,95}$/i;
 const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const SAFE_LABEL_RE = /^[a-zA-Z0-9._-]{1,120}$/;
 const SAFE_DOCKER_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
@@ -56,6 +58,7 @@ const ALLOWED_SERVICE_KEYS = new Set([
   'adapterConfig',
   'blocksAutoShutdown',
   'updateApp',
+  'parent',
 ]);
 
 const FORBIDDEN_SHELL_KEYS = ['command', 'cmd', 'exec', 'shell', 'startCmd', 'stopCmd', 'script'];
@@ -69,6 +72,13 @@ export function validateServiceId(id) {
     throw new Error(`Invalid service id "${id}". Use 1-48 lowercase letters, digits, hyphens, or underscores.`);
   }
   return id;
+}
+
+export function validateParentId(parent, label = 'parent') {
+  if (typeof parent !== 'string' || !PARENT_ID_RE.test(parent.trim())) {
+    throw new Error(`Invalid ${label} "${parent}". Use a service id like "pc:lumex-browser" or "tailscale".`);
+  }
+  return parent.trim();
 }
 
 export function validateSafeUrl(raw, label = 'url') {
@@ -313,6 +323,14 @@ export function validateServiceConfig(raw, { machineIds = null } = {}) {
     throw new Error(`Service "${id}".updateApp must be an app in \`update-app --list\`.`);
   }
 
+  // Optional parent service id to show this service attached under it.
+  const parent = raw.parent !== undefined && raw.parent !== null && raw.parent !== ''
+    ? validateParentId(raw.parent, `service "${id}".parent`)
+    : null;
+  if (parent === id) {
+    throw new Error(`Service "${id}" cannot be its own parent.`);
+  }
+
   let adapter = null;
   if (raw.adapter !== undefined && raw.adapter !== null) {
     if (typeof raw.adapter !== 'string' || !SAFE_ID_RE.test(raw.adapter)) {
@@ -353,6 +371,7 @@ export function validateServiceConfig(raw, { machineIds = null } = {}) {
     adapterConfig,
     blocksAutoShutdown,
     updateApp,
+    parent,
   };
 }
 
@@ -606,10 +625,15 @@ export function sanitizeServiceOutput(raw) {
   const extraActions = Array.isArray(raw.actions) ? raw.actions.map(sanitizeActionRef).filter(Boolean) : [];
   const sections = sanitizeSections(raw.sections);
 
+  const id = String(raw.id);
+  const rawParent = typeof raw.parentId === 'string' ? raw.parentId.trim() : '';
+  const parentId = rawParent && PARENT_ID_RE.test(rawParent) && rawParent !== id ? rawParent : null;
+
   return {
-    id: String(raw.id),
+    id,
     name: String(raw.name || raw.id),
     icon,
+    ...(parentId ? { parentId } : {}),
     machineId: String(raw.machineId),
     machineName: raw.machineName ? String(raw.machineName) : null,
     description: raw.description ? String(raw.description) : null,

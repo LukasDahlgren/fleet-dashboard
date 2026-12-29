@@ -2,10 +2,12 @@ import fs from 'node:fs';
 import { processKey } from './processes.mjs';
 import { MAX_APPS } from './apps.mjs';
 import { MAX_LAYOUTS, readLayouts, validateLayout } from './layouts.mjs';
+import { PARENT_ID_RE } from './services/schema.mjs';
 
 export const MAX_PINS = 20;
 export const MAX_NAME_LENGTH = 100;
 export const MAX_QUICK_ACCESS = 12;
+export const MAX_SERVICE_PARENTS = 100;
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -52,6 +54,21 @@ function readApps(stored, machineIds) {
 
 const readQuickAccess = (stored) => (Array.isArray(stored) ? [...new Set(stored.filter((id) => typeof id === 'string' && id))].slice(0, MAX_QUICK_ACCESS) : []);
 
+function readServiceParents(stored) {
+  if (!isPlainObject(stored)) return {};
+  const out = {};
+  for (const [id, parentId] of Object.entries(stored)) {
+    if (Object.keys(out).length >= MAX_SERVICE_PARENTS) break;
+    if (!PARENT_ID_RE.test(id)) continue;
+    if (parentId === null) {
+      out[id] = null;
+    } else if (typeof parentId === 'string' && PARENT_ID_RE.test(parentId) && parentId !== id) {
+      out[id] = parentId;
+    }
+  }
+  return out;
+}
+
 /** Preferences kept in memory and mirrored to a JSON file on the Hub. */
 export function createPrefsStore(filePath, machineIds) {
   let prefs = { pinnedProcesses: {}, apps: {}, quickAccess: [], layouts: {} };
@@ -59,7 +76,14 @@ export function createPrefsStore(filePath, machineIds) {
     const stored = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     // Skip machines that have since left config.json instead of rejecting the whole file.
     const known = Object.entries(stored?.pinnedProcesses || {}).filter(([id]) => machineIds.includes(id));
-    prefs = { ...validatePrefs({ pinnedProcesses: Object.fromEntries(known) }, machineIds), apps: readApps(stored?.apps, machineIds), quickAccess: readQuickAccess(stored?.quickAccess), layouts: readLayouts(stored?.layouts) };
+    const serviceParents = readServiceParents(stored?.serviceParents);
+    prefs = {
+      ...validatePrefs({ pinnedProcesses: Object.fromEntries(known) }, machineIds),
+      apps: readApps(stored?.apps, machineIds),
+      quickAccess: readQuickAccess(stored?.quickAccess),
+      layouts: readLayouts(stored?.layouts),
+      ...(Object.keys(serviceParents).length ? { serviceParents } : {}),
+    };
   } catch (err) {
     if (err?.code !== 'ENOENT') console.error(`[fleet-dashboard] Ignoring unreadable ${filePath}: ${err.message}`);
   }
@@ -100,6 +124,29 @@ export function createPrefsStore(filePath, machineIds) {
       if (!layout && !previous) return prefs;
       if (layout && Object.keys(others).length >= MAX_LAYOUTS) throw new Error('Too many saved layouts. Reset one first.');
       return save({ ...prefs, layouts: layout ? { ...others, [surface]: layout } : others });
+    },
+    /** Attaches or detaches a service under a parent service. `clearToNull` keeps a null override when config.json sets a parent. */
+    setServiceParent(id, parentId, { clearToNull = false } = {}) {
+      if (typeof id !== 'string' || !PARENT_ID_RE.test(id)) throw new Error(`Invalid service id: ${id}`);
+      const nextParent = parentId === null || parentId === '' ? null : String(parentId).trim();
+      if (nextParent !== null) {
+        if (!PARENT_ID_RE.test(nextParent)) throw new Error(`Invalid parent service id: ${nextParent}`);
+        if (nextParent === id) throw new Error('A service cannot be its own parent.');
+      }
+      const current = prefs.serviceParents || {};
+      const next = { ...current };
+      if (nextParent !== null) {
+        if (!(id in next) && Object.keys(next).length >= MAX_SERVICE_PARENTS) {
+          throw new Error(`You can group at most ${MAX_SERVICE_PARENTS} services.`);
+        }
+        next[id] = nextParent;
+      } else if (clearToNull) {
+        next[id] = null;
+      } else {
+        delete next[id];
+      }
+      const { serviceParents: _prev, ...rest } = prefs;
+      return save(Object.keys(next).length ? { ...rest, serviceParents: next } : rest);
     },
     removeApp(machineId, appId) {
       const list = prefs.apps[machineId] || [];

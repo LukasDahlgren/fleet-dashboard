@@ -58,6 +58,7 @@
     "gdrive": { "remote": "gdrive" },
     "hidden": [],
     "icons": { "railway-my-app": "lumex" },
-    "updateApps": { "railway-my-app": "my-app" }
+    "updateApps": { "railway-my-app": "my-app" },
+    "parents": { "railway-my-app": "pc:lumex-browser" }
   }
 }

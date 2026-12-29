@@ -34,6 +34,7 @@ Start from [services/TEMPLATE.service.json](../services/TEMPLATE.service.json). 
 - `probes` (or `adapter`) — how Fleet determines `Running`, `Degraded`, or `Stopped`
 - `control` *(optional, defaults to `null` / read-only)* — how Fleet starts, stops, or restarts it
 - `updateApp` *(optional)* — the app's name in `update-app --list`, which puts its update buttons on its page. Add the app to `APPS` in `scripts/update-app` in the `root` repo first; `steps`, `sources` and `parallel` there are optional and give it named steps, a choice of version and **Update both**. A Railway or Cloudflare app gets it from `cloud.updateApps` instead, as in `config.example.json`. Without either, its **Update** button opens a T3 Code draft that sets it up
+- `parent` *(optional)* — another service's id (e.g. `pc:lumex-browser`) to show this service as an attached sub-row under it while keeping it a separate service with its own page and controls. For Railway or Cloudflare apps, map `<cloud-id>: <parent-id>` under `cloud.parents` in `config.json`. This can also be changed anytime directly in the UI (right-click a service in the sidebar/list/menu bar, or use **Customize** on its page), saved in `prefs.json`
 - `blocksAutoShutdown` *(optional)* — if `true` and the service reports active work, pauses PC idle auto-shutdown
 
 ---
@@ -55,8 +56,9 @@ Look directly at the service's repository, config, and/or target host before pro
 Do not guess what the user wants on the dashboard or silently enable lifecycle controls. Share a brief summary of what you discovered and ask concise, concrete questions tailored to **this specific service**:
 
 1. **Hosting / runtime** *(if the service is being moved or set up fresh)*: confirm target host, runtime (`launchd` vs Docker vs Windows), port, data directory, and exposure (Tailscale-only vs public).
-2. **Custom details for its Fleet page**: propose 2–4 high-signal details you actually found in the service (and ask if there is anything else they want surfaced — or if they prefer a minimal status-only page).
-3. **Controls**: ask whether Fleet should be **monitor-only**, **Start / Stop**, **Restart**, **Wake & Start** (for sleeping hosts), or include any service-specific action (e.g., backup, reload, clear cache).
+2. **Placement** *(if it's a companion to an existing service, like a sync server or worker)*: ask whether it should sit under that parent service (`parent` / `cloud.parents`) or stand on its own.
+3. **Custom details for its Fleet page**: propose 2–4 high-signal details you actually found in the service (and ask if there is anything else they want surfaced — or if they prefer a minimal status-only page).
+4. **Controls**: ask whether Fleet should be **monitor-only**, **Start / Stop**, **Restart**, **Wake & Start** (for sleeping hosts), or include any service-specific action (e.g., backup, reload, clear cache).
 
 ### 3. Pick the Simplest Tier That Fits
 

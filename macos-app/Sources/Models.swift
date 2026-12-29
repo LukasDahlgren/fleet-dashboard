@@ -299,11 +299,12 @@ extension FleetSnapshot {
         let layout = menuBar ?? MenuBarLayout()
         let showOff = !layout.hideOffServices
         func visibleServices(_ list: [FleetService], using spec: MenuBarLayout.List) -> [FleetService] {
-            spec.arranged(list).filter { svc in
+            let filtered = spec.arranged(list).filter { svc in
                 showOff || svc.isRunning || svc.degraded == true
                     || (svc.transition?.isEmpty == false)
                     || activeTransitions.contains(svc.id)
             }
+            return FleetService.grouped(filtered).map(\.service)
         }
         let blocks = MenuBarLayout.List.arrange(["machines", "services", "network"], order: layout.sections.order)
             .filter { !layout.sections.hidden.contains($0) }
@@ -593,9 +594,49 @@ struct FleetService: Codable, Equatable, Sendable, Identifiable {
     var busy: Bool?
     var startAction: Action?
     var stopAction: Action?
+    var parentId: String?
 }
 
 extension FleetService {
+    struct GroupedRow: Equatable, Identifiable, Sendable {
+        let service: FleetService
+        let isChild: Bool
+        let isLastChild: Bool
+        var id: String { service.id }
+    }
+
+    /// Places each child service right beneath its parent (single level; cycles and missing parents stay top-level).
+    static func grouped(_ list: [FleetService]) -> [GroupedRow] {
+        let byId = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func rootId(of item: FleetService) -> String? {
+            var current = item
+            var seen: Set<String> = [current.id]
+            while let pid = current.parentId, let parent = byId[pid] {
+                if !seen.insert(pid).inserted { return nil }
+                current = parent
+            }
+            return current.id
+        }
+        var children: [String: [FleetService]] = [:]
+        var roots: [FleetService] = []
+        for item in list {
+            if let root = rootId(of: item), root != item.id {
+                children[root, default: []].append(item)
+            } else {
+                roots.append(item)
+            }
+        }
+        var result: [GroupedRow] = []
+        for root in roots {
+            result.append(GroupedRow(service: root, isChild: false, isLastChild: false))
+            let kids = children[root.id] ?? []
+            for (index, kid) in kids.enumerated() {
+                result.append(GroupedRow(service: kid, isChild: true, isLastChild: index == kids.count - 1))
+            }
+        }
+        return result
+    }
+
     var isRunning: Bool { running ?? false }
     /// Listed under Network, apart from the other services.
     var isNetwork: Bool { category == "network" }

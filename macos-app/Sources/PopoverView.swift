@@ -396,6 +396,12 @@ private struct CustomizeView: View {
     ]
 
     private var layout: MenuBarLayout { store.menuBarLayout }
+    private func serviceSubtitle(for svc: FleetService) -> String? {
+        let parent = svc.parentId.flatMap { pid in snapshot.services.first { $0.id == pid } }
+        let parts = [parent.map { "Under \($0.displayName)" }, svc.machineName].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private var nonNetworkServices: [FleetService] { snapshot.services.filter { !$0.isNetwork } }
     private var networkServices: [FleetService] { snapshot.services.filter(\.isNetwork) }
 
@@ -525,7 +531,7 @@ private struct CustomizeView: View {
                             ForEach(Array(ordered.enumerated()), id: \.element.id) { index, svc in
                                 customizeRow(
                                     label: svc.displayName,
-                                    sub: svc.machineName,
+                                    sub: serviceSubtitle(for: svc),
                                     isShown: !layout.services.hidden.contains(svc.id),
                                     canMoveUp: index > 0,
                                     canMoveDown: index < ordered.count - 1,
@@ -545,7 +551,7 @@ private struct CustomizeView: View {
                             ForEach(Array(ordered.enumerated()), id: \.element.id) { index, svc in
                                 customizeRow(
                                     label: svc.displayName,
-                                    sub: svc.machineName,
+                                    sub: serviceSubtitle(for: svc),
                                     isShown: !layout.network.hidden.contains(svc.id),
                                     canMoveUp: index > 0,
                                     canMoveDown: index < ordered.count - 1,
@@ -1192,12 +1198,42 @@ private struct ServicesView: View {
     let services: [FleetService]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
-            ForEach(services) { ServiceRow(store: store, service: $0) }
+        let rows = FleetService.grouped(services)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.muted)
+                .padding(.bottom, 9)
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                ServiceRow(store: store, service: row.service, isChild: row.isChild, isLastChild: row.isLastChild)
+                    .padding(.top, index == 0 ? 0 : (row.isChild ? 5 : 9))
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
+    }
+}
+
+private struct ServiceTreeConnector: View {
+    let isLast: Bool
+
+    var body: some View {
+        Path { path in
+            let x: CGFloat = 12
+            let midY: CGFloat = 14
+            let r: CGFloat = 5
+            path.move(to: CGPoint(x: x, y: -5))
+            path.addLine(to: CGPoint(x: x, y: midY - r))
+            path.addQuadCurve(to: CGPoint(x: x + r, y: midY), control: CGPoint(x: x, y: midY))
+            path.addLine(to: CGPoint(x: 21, y: midY))
+            if !isLast {
+                path.move(to: CGPoint(x: x, y: midY - r))
+                path.addLine(to: CGPoint(x: x, y: 34))
+            }
+        }
+        .stroke(Theme.border, style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+        .frame(width: 22, height: 28)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1269,6 +1305,8 @@ private struct ServiceIcon: View {
 private struct ServiceRow: View {
     let store: FleetStore
     let service: FleetService
+    var isChild: Bool = false
+    var isLastChild: Bool = false
 
     private var transition: String? { store.transitionKind(for: service) }
     private var isBusy: Bool { transition != nil || store.pending[service.id] != nil || service.busy == true }
@@ -1289,8 +1327,11 @@ private struct ServiceRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 9) {
-            ServiceIcon(iconKey: service.icon, hue: Hue.service(service).color)
+        HStack(spacing: isChild ? 6 : 9) {
+            if isChild {
+                ServiceTreeConnector(isLast: isLastChild)
+            }
+            ServiceIcon(iconKey: service.icon, hue: Hue.service(service).color, size: isChild ? 20 : 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(service.displayName)
                     .font(.system(size: 12, weight: .medium))
@@ -1320,6 +1361,68 @@ private struct ServiceRow: View {
             }
         }
         .frame(minHeight: 30)
+        .contentShape(.rect)
+        .contextMenu { serviceContextMenu }
+    }
+
+    @ViewBuilder
+    private var serviceContextMenu: some View {
+        let all = store.snapshot?.services ?? []
+        let parent = service.parentId.flatMap { pid in all.first { $0.id == pid } }
+        let children = all.filter { $0.parentId == service.id }
+        let hasChildren = !children.isEmpty
+        let addable = service.parentId == nil
+            ? all.filter { cand in
+                cand.id != service.id
+                    && cand.parentId != service.id
+                    && !all.contains { $0.parentId == cand.id }
+            }
+            : []
+        let parents = hasChildren
+            ? []
+            : all.filter { $0.id != service.id && $0.parentId == nil && $0.id != service.parentId }
+
+        if let parent {
+            Button("Remove from \(parent.displayName)") {
+                store.setServiceParent(childId: service.id, parentId: nil)
+            }
+            if !parents.isEmpty {
+                Menu("Move Under") {
+                    ForEach(parents) { target in
+                        Button(target.displayName) {
+                            store.setServiceParent(childId: service.id, parentId: target.id)
+                        }
+                    }
+                }
+            }
+        } else {
+            if !addable.isEmpty {
+                Menu("Add Sub-service") {
+                    ForEach(addable) { candidate in
+                        Button(candidate.displayName) {
+                            store.setServiceParent(childId: candidate.id, parentId: service.id)
+                        }
+                    }
+                }
+            }
+            if !hasChildren && !parents.isEmpty {
+                Menu("Put Under") {
+                    ForEach(parents) { target in
+                        Button(target.displayName) {
+                            store.setServiceParent(childId: service.id, parentId: target.id)
+                        }
+                    }
+                }
+            }
+            if !children.isEmpty {
+                Divider()
+                ForEach(children) { child in
+                    Button("Remove \(child.displayName)") {
+                        store.setServiceParent(childId: child.id, parentId: nil)
+                    }
+                }
+            }
+        }
     }
 
     private var actions: some View {

@@ -39,18 +39,29 @@ async function connect(server, sessionId) {
     // An unanswered call means the machine is gone, perhaps asleep.
     const timer = setTimeout(() => conn.close('Rex stopped answering.'), CALL_TIMEOUT_MS);
     pending.set(id, { resolve, reject, timer });
-    ws.send(JSON.stringify({ type: 'request', id, method, payload }));
+    try {
+      ws.send(JSON.stringify({ type: 'request', id, method, payload }));
+    } catch (err) {
+      conn.close(err?.message || 'The connection to Rex closed.');
+    }
   });
 
-  ws.onopen = () => ws.send(JSON.stringify({
-    type: 'hello', client: { kind: 'cli', platform: process.platform === 'darwin' ? 'macos' : process.platform, name: 'fleet', version: '1' }, api_revision: API_REVISION,
-  }));
+  ws.onopen = () => {
+    try {
+      ws.send(JSON.stringify({
+        type: 'hello', client: { kind: 'cli', platform: process.platform === 'darwin' ? 'macos' : process.platform, name: 'fleet', version: '1' }, api_revision: API_REVISION,
+      }));
+    } catch (err) {
+      conn.close(err?.message || 'The connection to Rex closed.');
+    }
+  };
   ws.onerror = () => conn.close();
   ws.onclose = () => conn.close();
   ws.onmessage = ({ data }) => {
     let message;
     try { message = JSON.parse(data); } catch { return conn.close('Rex sent something unknown.'); }
     if (message.type === 'welcome') return welcomed();
+    if (message.type === 'error' && !message.id) return conn.close(String(message.message || message.error?.message || 'Rex refused the connection.'));
     const call = message.type === 'response' && pending.get(message.id);
     if (!call) return; // events, which Fleet doesn't use
     pending.delete(message.id);
@@ -118,5 +129,14 @@ export function createRexConnections() {
     }
   }
 
-  return { call };
+  function reset(server) {
+    const prefix = server ? `${server} ` : '';
+    for (const [key, job] of [...open.entries()]) {
+      if (prefix && !key.startsWith(prefix)) continue;
+      open.delete(key);
+      job.then((conn) => conn.close('Refreshing connection.')).catch(() => {});
+    }
+  }
+
+  return { call, reset };
 }

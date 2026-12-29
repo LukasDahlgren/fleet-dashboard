@@ -278,6 +278,32 @@ a.nav-item { cursor: pointer; }
 }
 .nav-item.is-offline .nav-svc-icon { opacity: 0.52; }
 .nav-item[aria-current="page"] .nav-svc-icon { opacity: 1; }
+.nav-service-row.is-child { margin-top: -1px; }
+.nav-service-row.is-child .nav-item { height: 32px; padding-left: 34px; gap: 8px; }
+.nav-service-row.is-child .nav-svc-icon { width: 16px; height: 16px; border-radius: 4.5px; }
+.nav-service-row.is-child .nav-svc-icon .icon { width: 11px; height: 11px; }
+.nav-service-row.is-child .nav-quick-btn { width: 24px; height: 24px; }
+.nav-service-row.is-child::before {
+  content: "";
+  position: absolute;
+  left: 20.5px;
+  top: -5px;
+  width: 9px;
+  height: 21px;
+  border-left: 1.25px solid var(--border-strong);
+  border-bottom: 1.25px solid var(--border-strong);
+  border-bottom-left-radius: 6px;
+  pointer-events: none;
+}
+.nav-service-row.is-child:not(.is-last-child)::after {
+  content: "";
+  position: absolute;
+  left: 20.5px;
+  top: 10px;
+  bottom: -5px;
+  border-left: 1.25px solid var(--border-strong);
+  pointer-events: none;
+}
 .nav-quick-btn {
   position: absolute;
   right: 5px;
@@ -764,6 +790,7 @@ body.keyboard-nav .mode-btn:focus-visible { background: var(--surface-active); }
 .quick-grid .row { border-top: 0; }
 .projects { display: grid; gap: 24px; margin-top: 26px; }
 .projects .svc-row { content-visibility: auto; contain-intrinsic-size: auto 56px; }
+.projects .svc-row.is-child { content-visibility: visible; }
 .svc-actions .icon-btn { margin-right: -6px; }
 
 /* Services with logos */
@@ -788,11 +815,43 @@ body.keyboard-nav .mode-btn:focus-visible { background: var(--surface-active); }
 .svc-name { display: block; font-weight: 500; line-height: 1.3; }
 .svc-name-link { padding: 0; color: inherit; text-align: left; text-decoration: none; }
 /* The name's link covers the whole row; the action buttons sit above it. */
-.svc-row { position: relative; transition: background 0.14s ease; }
+.svc-row { position: relative; --tree-x: 28.5px; transition: background-color 0.14s ease; }
 .svc-name-link::after { content: ""; position: absolute; inset: 0; }
 .svc-row .svc-actions:not(:has(.svc-busy)) { position: relative; z-index: 1; }
-.svc-row:has(.svc-name-link:active) { background: var(--surface-hover); }
-body.keyboard-nav .svc-row:has(.svc-name-link:focus-visible) { background: var(--surface-hover); }
+.svc-row:has(.svc-name-link:active) { background-color: var(--surface-hover); }
+body.keyboard-nav .svc-row:has(.svc-name-link:focus-visible) { background-color: var(--surface-hover); }
+.row + .svc-row.is-child { border-top-color: transparent; }
+.svc-row.is-child {
+  padding-left: 46px;
+  padding-block: 8px;
+  background-image: linear-gradient(var(--divider), var(--divider));
+  background-size: calc(100% - 46px) 1px;
+  background-position: right top;
+  background-repeat: no-repeat;
+}
+.svc-row.is-child .svc-icon { width: 24px; height: 24px; border-radius: 6.5px; }
+.svc-row.is-child .svc-icon .icon { width: 13px; height: 13px; }
+.svc-row.is-child::before {
+  content: "";
+  position: absolute;
+  left: var(--tree-x);
+  top: -6px;
+  width: 11px;
+  height: calc(50% + 6px);
+  border-left: 1.5px solid var(--border-strong);
+  border-bottom: 1.5px solid var(--border-strong);
+  border-bottom-left-radius: 7px;
+  pointer-events: none;
+}
+.svc-row.is-child:not(.is-last-child)::after {
+  content: "";
+  position: absolute;
+  left: var(--tree-x);
+  top: 50%;
+  bottom: -6px;
+  border-left: 1.5px solid var(--border-strong);
+  pointer-events: none;
+}
 .svc-status { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12px; line-height: 1.35; margin-top: 2px; }
 .svc-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .svc-actions .btn { min-height: 28px; padding: 0 11px; font-size: 12px; }
@@ -1060,17 +1119,27 @@ body.keyboard-nav :is(.layout-grip, .layout-switch):focus-visible { background: 
 .term-sessions a { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px; border-radius: 8px; color: var(--text); font: 12px var(--font-mono); text-decoration: none; }
 .term-sessions a > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .term-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding: 8px 10px 10px 14px; color: var(--text-2); font-size: 12px; }
+.term-foot > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.term-foot-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .term-foot .btn { flex: none; }
 .term-prompt.is-button { display: block; width: 100%; text-align: left; }
 .term-bar > :nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.term-tool { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; margin: -4px 0; padding: 0 7px; border-radius: 8px; color: var(--text-2); font: inherit; text-decoration: none; }
+.term-tool { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 24px; height: 24px; margin: -4px 0; padding: 0 7px; border-radius: 8px; color: var(--text-2); font: inherit; text-decoration: none; white-space: nowrap; }
 .term-tool:hover, body.keyboard-nav .term-tool:focus-visible { background: rgba(255, 255, 255, 0.1); color: var(--text); }
+.term-tool:disabled { opacity: 0.45; pointer-events: none; }
+.term-tool.is-reloading .icon { animation: spin 0.65s linear infinite; color: var(--text); }
+.term-tool.is-confirm { background: rgba(248, 113, 113, 0.18); color: #fca5a5; }
+.term-tool.is-confirm:hover, body.keyboard-nav .term-tool.is-confirm:focus-visible { background: rgba(248, 113, 113, 0.28); color: #fecaca; }
 .term-live { flex: 1; display: flex; min-height: 210px; }
 .term { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; background: #08090b; color: #e4e4e7; }
 .term-out { flex: 1 1 0; min-height: 0; margin: 0; padding: 10px 12px; overflow: auto; overscroll-behavior: contain; font: 12px/16px var(--font-mono); font-variant-ligatures: none; white-space: pre; cursor: text; -webkit-user-select: text; user-select: text; }
 .term-out > div { min-height: 16px; }
 .term-out .cur { outline: 1px solid rgba(244, 244, 245, 0.55); outline-offset: -1px; }
 .term:focus-within .term-out .cur { background: #f4f4f5 !important; color: #08090b !important; outline: 0; }
+.term-state { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; background: rgba(8, 9, 11, 0.88); color: var(--text-2); font: 12px var(--font-mono); text-align: center; }
+.term-state[hidden] { display: none; }
+.term-state-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.term-state-actions[hidden] { display: none; }
 /* Takes the typing. Kept on screen, or iOS scrolls to it, and at 16px, or iOS zooms in. */
 .term-in { position: absolute; left: 0; bottom: 0; width: 1px; height: 16px; padding: 0; border: 0; opacity: 0; resize: none; font-size: 16px; pointer-events: none; }
 .term-keys { display: none; gap: 6px; padding: 6px 8px; overflow-x: auto; background: rgba(255, 255, 255, 0.05); }
@@ -1498,6 +1567,45 @@ body.keyboard-nav .switch-row:focus-visible { background: var(--surface-hover); 
 .drop-menu :is(button, a) { display: block; width: 100%; min-height: 32px; padding: 0 9px; border-radius: var(--radius-sm); color: var(--text); font-size: 13px; text-align: left; text-decoration: none; }
 .drop-menu .is-danger { color: var(--red); }
 body.keyboard-nav .drop-menu :is(button, a):focus-visible { background: var(--surface-active); }
+.ctx-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 210px;
+  max-width: 260px;
+  max-height: min(340px, calc(100dvh - 16px));
+  overflow-y: auto;
+  padding: 5px;
+  background: var(--float-bg);
+  -webkit-backdrop-filter: var(--float-blur);
+  backdrop-filter: var(--float-blur);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--float-shadow);
+}
+.ctx-menu-head { padding: 5px 9px 6px; color: var(--muted); font-size: 11.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-menu-sep { height: 1px; background: var(--divider); margin: 4px 6px; }
+.ctx-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+.ctx-menu button > .ctx-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-menu button .ctx-sub { flex: none; color: var(--muted); font-size: 11.5px; }
+.ctx-menu button .icon { flex: none; color: var(--text-2); }
+.ctx-menu button.is-danger { color: var(--red); }
+.ctx-menu button.is-danger .icon { color: var(--red); }
+@media (hover: hover) { .ctx-menu button:hover { background: var(--fill-hover); } }
+.ctx-menu button:active { background: var(--fill-active); }
+body.keyboard-nav .ctx-menu button:focus-visible { background: var(--surface-active); }
+.svc-parent-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 6px 8px; }
+.svc-parent-row .field { width: auto; min-width: 170px; max-width: 100%; }
 .drop-empty { margin-top: 22px; text-align: center; color: var(--muted); }
 
 /* ---------- Lightbox ---------- */
@@ -1653,7 +1761,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .nav-quick-btn:hover { background: var(--fill-active); color: var(--text); }
   .nav-alert:hover { background: rgba(251, 191, 36, 0.15); }
   .nav-alert.is-bad:hover { background: rgba(248, 113, 113, 0.17); }
-  .svc-row:has(.svc-name-link:hover) { background: var(--surface-hover); }
+  .svc-row:has(.svc-name-link:hover) { background-color: var(--surface-hover); }
   .machine:not(.is-pop-open):hover { background-color: rgba(255, 255, 255, 0.025); border-color: var(--border-strong); }
   .machine:not(.is-pop-open):hover .machine-art img { transform: translateY(-4px) scale(1.02); }
   .fact-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
@@ -1994,6 +2102,9 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .hero .back-btn { margin-bottom: 12px; }
   .seg-btn { min-height: 42px; font-size: 14px; }
   .svc-icon { width: 34px; height: 34px; }
+  .svc-row { --tree-x: 30.5px; }
+  .svc-row.is-child { padding-left: 48px; background-size: calc(100% - 48px) 1px; }
+  .svc-row.is-child .svc-icon { width: 26px; height: 26px; }
   .svc-head .head-bar { flex-wrap: wrap; }
   .svc-head .head-title { flex: 1 1 100%; }
   .svc-head .head-actions { flex: 1; flex-wrap: wrap; }
@@ -2178,6 +2289,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
 <nav class="nav" id="nav" aria-label="Main"></nav>
 <main class="pane" id="pane" tabindex="-1"><div class="page" id="page"></div></main>
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image preview" hidden></div>
+<div class="ctx-menu" id="ctxMenu" role="menu" hidden></div>
 <dialog class="update-dialog" id="updateDialog" aria-labelledby="updateTitle"></dialog>
 <div class="pull" id="pull" aria-hidden="true"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -2636,6 +2748,9 @@ const state = {
   terminalAllowed: false, // this device may use terminals inside Fleet
   terminalFocus: null,    // machine id whose terminal gets the keyboard once it's there
   terminalWake: {},  // machine id -> timestamp, to open a terminal once it's awake
+  terminalRefreshing: {}, // machine id -> true while refreshing its terminal stream or status
+  terminalRestarting: {}, // machine id -> true while killing and recreating its Rex session
+  terminalRestartConfirm: null, // machine id waiting for a second tap to restart its Rex session
   appEdit: null,     // { id, query, all, error } while editing a machine's app shortcuts
   accounts: null,    // { accounts, monthly, reminderDevices }; null until loaded or when this device isn't allowed
   accountsAt: 0,
@@ -2646,6 +2761,8 @@ const state = {
   launchBusy: null,  // id of the app whose launch is being sent
   removeBusy: null,  // id of the app being taken offline
   quickBusy: false,  // saving a quick access pin
+  parentBusy: false, // saving a service parent link
+  svcMenu: null,     // { id, x, y, mode: null | 'add' | 'parent' } right-click context menu
   layoutEdit: null,  // the page being customized, e.g. 'overview' or 'machine:pc'
   layoutDrag: null,  // { surface, id, moved } while a row is dragged in the editor
   layoutDrafts: {},  // surface -> layout shown here but not yet confirmed by the Hub
@@ -2714,7 +2831,22 @@ const splitServices = (svcs) => [svcs.filter((svc) => svc.category !== 'network'
 const projects = () => [...fleetServices().filter((svc) => svc.machineId !== 'cloud'), ...(state.data?.projects || [])];
 const quickAccess = () => state.data?.prefs?.quickAccess || [];
 const serviceHref = (svc) => `#/service/${encodeURIComponent(svc.id)}`;
-const serviceById = (id) => [...fleetServices(), ...(state.data?.projects || [])].find((s) => s.id === id || (s.name && s.name.toLowerCase() === id.toLowerCase()));
+const allServices = () => {
+  const seen = new Set();
+  const out = [];
+  for (const svc of [...fleetServices(), ...(state.data?.projects || [])]) {
+    if (!seen.has(svc.id)) { seen.add(svc.id); out.push(svc); }
+  }
+  return out;
+};
+const serviceById = (id) => allServices().find((s) => s.id === id || (s.name && s.name.toLowerCase() === id.toLowerCase()));
+const serviceParentSub = (svc, hostSub) => {
+  const parent = svc.parentId && serviceById(svc.parentId);
+  return [parent && `Under ${parent.name}`, hostSub].filter(Boolean).join(' · ');
+};
+const serviceHasChildren = (id) => allServices().some((s) => s.parentId === id);
+const eligibleParentServices = (svc) => (serviceHasChildren(svc.id) ? [] : allServices().filter((s) => s.id !== svc.id && !s.parentId));
+const eligibleChildServices = (svc) => (svc.parentId ? [] : allServices().filter((s) => s.id !== svc.id && !serviceHasChildren(s.id)));
 const isPc = (m) => m.kind === 'windows';
 const isBusy = (id, action) => Boolean(state.busy[`${id}:${action}`]);
 const routeId = () => { try { return decodeURIComponent(location.hash.replace(/^#\/?/, '')); } catch { return ''; } };
@@ -2856,6 +2988,38 @@ function mergeOrder(next, previous = []) {
   });
   return out;
 }
+/** Places each child service right beneath its parent (single level; cycles and missing parents stay top-level). */
+function groupServicesByParent(items) {
+  const byId = new Map(items.map((it) => [it.id, it]));
+  const rootOf = (item) => {
+    let cur = item;
+    const seen = new Set([cur.id]);
+    while (cur.parentId && byId.has(cur.parentId)) {
+      if (seen.has(cur.parentId)) return null;
+      seen.add(cur.parentId);
+      cur = byId.get(cur.parentId);
+    }
+    return cur.id;
+  };
+  const children = new Map();
+  const roots = [];
+  for (const item of items) {
+    const rootId = rootOf(item);
+    if (!rootId || rootId === item.id) {
+      roots.push(item);
+    } else {
+      if (!children.has(rootId)) children.set(rootId, []);
+      children.get(rootId).push(item);
+    }
+  }
+  const out = [];
+  for (const root of roots) {
+    out.push({ item: root, isChild: false, isLastChild: false });
+    const kids = children.get(root.id) || [];
+    kids.forEach((kid, i) => out.push({ item: kid, isChild: true, isLastChild: i === kids.length - 1 }));
+  }
+  return out;
+}
 /* layout-logic:end */
 
 const NO_LAYOUT = { order: [], hidden: [], options: {} };
@@ -2993,7 +3157,7 @@ function menuBarLayoutGroups() {
   const hasMac = list.some((m) => !isPc(m));
   const hasChat = list.some((m) => m.t3Url);
   const [svcs, network] = splitServices(fleetServices());
-  const rows = (items) => items.map((svc) => ({ id: svc.id, label: svc.name, sub: svc.machineName, icon: serviceIconMarkup(svc) }));
+  const rows = (items) => items.map((svc) => ({ id: svc.id, label: svc.name, sub: serviceParentSub(svc, svc.machineName), icon: serviceIconMarkup(svc) }));
   return [
     {
       surface: 'menubar',
@@ -3052,14 +3216,17 @@ function terminalTile(m) {
   // An open terminal stays through a missed status check. Its own stream says when it's really gone.
   const live = (term?.id === m.id && !term.refused) || (here && own);
   const starting = isBusy(m.id, 'terminal-open') || queued;
+  const refreshing = Boolean(state.terminalRefreshing[m.id]);
+  const restarting = Boolean(state.terminalRestarting[m.id]);
+  const confirmRestart = state.terminalRestartConfirm === m.id && !restarting;
   return html`<section class="term-tile ${live ? '' : 'is-idle'}" data-key="terminal" aria-label="Terminal">
     <div class="term-bar" data-key="bar"><span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Terminal</span>
-      ${live && html`<span class="term-enh-slot" data-live data-key="enh"></span>${own && html`<a class="term-tool" data-key="rex" href="${own.url}" title="Open in Rex">Rex</a>`}<button type="button" class="term-tool" data-key="full" data-act="terminal-full" data-id="${m.id}" aria-label="Expand terminal" title="Expand">${icon('expand', 'icon-sm')}</button>`}</div>
+      ${live && html`<span class="term-enh-slot" data-live data-key="enh"></span><button type="button" class="term-tool ${refreshing ? 'is-reloading' : ''}" data-key="refresh" data-act="terminal-refresh" data-id="${m.id}" aria-label="Refresh terminal" title="Refresh terminal" ${new Safe(restarting ? 'disabled' : '')}>${icon('refresh', 'icon-sm')}</button><button type="button" class="term-tool ${confirmRestart ? 'is-confirm' : ''}" data-key="restart" data-act="terminal-restart" data-id="${m.id}" aria-label="${confirmRestart ? 'Confirm restart terminal session' : 'Restart terminal session'}" title="${confirmRestart ? 'Click again to kill and recreate the Rex session' : 'Restart terminal session'}" ${new Safe(restarting ? 'disabled' : '')}>${restarting ? spinner() : confirmRestart ? 'Restart?' : icon('power', 'icon-sm')}</button>${own && html`<a class="term-tool" data-key="rex" href="${own.url}" title="Open in Rex">Rex</a>`}<button type="button" class="term-tool" data-key="full" data-act="terminal-full" data-id="${m.id}" aria-label="Expand terminal" title="Expand">${icon('expand', 'icon-sm')}</button>`}</div>
     ${live ? html`<div class="term-live" data-live data-key="live-${m.id}" data-term="${m.id}"></div>`
       : here ? html`<button type="button" class="term-prompt is-button" data-key="start" data-act="terminal-start" data-id="${m.id}" aria-label="Start the terminal on ${m.name}" ${new Safe(starting ? 'disabled' : '')}><b>${m.id}</b> <em>~</em> <i></i></button>`
       : html`<div class="term-prompt" data-key="prompt" aria-hidden="true"><b>${m.id}</b> <em>~</em> <i></i></div>`}
     ${!live && others.length > 0 && html`<ul class="term-sessions" data-key="sessions">${others.map((s) => html`<li data-key="${s.url}"><a href="${s.url}" aria-label="Open ${s.label} in Rex"><span class="dot"></span><span>${s.label}</span></a></li>`)}</ul>`}
-    ${!live && html`<div class="term-foot" data-key="foot"><span>${here ? 'Not started' : status}</span>${here ? button('terminal-start', m.id, 'Start terminal', { busy: starting, busyLabel: 'Starting…' }) : control}</div>`}
+    ${!live && html`<div class="term-foot" data-key="foot"><span>${here ? 'Not started' : status}</span><div class="term-foot-actions" data-key="foot-acts">${m.online && html`<button type="button" class="term-tool ${refreshing ? 'is-reloading' : ''}" data-key="refresh" data-act="terminal-refresh" data-id="${m.id}" aria-label="Refresh terminal" title="Refresh terminal">${icon('refresh', 'icon-sm')}</button>`}${here ? button('terminal-start', m.id, 'Start terminal', { busy: starting, busyLabel: 'Starting…' }) : control}</div></div>`}
   </section>`;
 }
 
@@ -3095,12 +3262,20 @@ function createTerm(id) {
   const el = document.createElement('div');
   el.className = 'term';
   el.innerHTML = html`<div class="term-out" role="log" aria-label="Terminal output" aria-live="off"></div>
+    <div class="term-state" aria-live="polite" hidden><span class="term-state-text"></span><div class="term-state-actions" hidden><button type="button" class="btn term-state-retry">Refresh</button><button type="button" class="btn btn-ghost term-state-restart">Restart session</button></div></div>
     <textarea class="term-in" aria-label="Type in the terminal" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" rows="1"></textarea>
     <div class="term-keys">${[['Esc', 'escape'], ['Tab', 'tab'], ['^C', 'ctrl+c'], ['↑', 'up'], ['↓', 'down'], ['←', 'left'], ['→', 'right'], ['^D', 'ctrl+d']].map(([label, key]) => html`<button type="button" data-term-key="${key}">${label}</button>`)}</div>`.s;
   const out = el.querySelector('.term-out');
+  const statusEl = el.querySelector('.term-state');
+  const statusText = el.querySelector('.term-state-text');
+  const statusActions = el.querySelector('.term-state-actions');
+  const retryBtn = el.querySelector('.term-state-retry');
+  const restartBtn = el.querySelector('.term-state-restart');
   const input = el.querySelector('.term-in');
-  const t = { id, el, out, input, queue: [], sending: false, es: null, full: null, size: '' };
+  const t = { id, el, out, statusEl, statusText, statusActions, retryBtn, restartBtn, input, queue: [], sending: false, es: null, full: null, size: '', loaded: false, retryTimer: 0, loadTimer: 0 };
   input.value = TERM_BLANK;
+  retryBtn.addEventListener('click', () => void refreshTerminal(id));
+  restartBtn.addEventListener('click', () => void restartTerminal(id));
 
   const flush = () => {
     const text = input.value.startsWith(TERM_BLANK) ? input.value.slice(1) : input.value;
@@ -3156,10 +3331,100 @@ function createTerm(id) {
   return t;
 }
 
-function connectTerm(t) {
+function setTermState(t, text = '', { retry = false } = {}) {
+  if (!t?.statusEl) return;
+  if (!text) {
+    t.statusEl.hidden = true;
+    t.statusActions.hidden = true;
+    return;
+  }
+  t.statusText.textContent = text;
+  t.statusActions.hidden = !retry;
+  t.statusEl.hidden = false;
+}
+
+let termRestartConfirmTimer = 0;
+
+function syncTermFullBar(id) {
+  if (term?.id !== id || !term.full) return;
+  const refreshing = Boolean(state.terminalRefreshing[id]);
+  const restarting = Boolean(state.terminalRestarting[id]);
+  const confirm = state.terminalRestartConfirm === id && !restarting;
+  const refreshBtn = term.full.querySelector('[data-term-refresh]');
+  if (refreshBtn) {
+    refreshBtn.classList.toggle('is-reloading', refreshing);
+    refreshBtn.disabled = restarting;
+  }
+  const restartBtn = term.full.querySelector('[data-term-restart]');
+  if (restartBtn) {
+    restartBtn.classList.toggle('is-confirm', confirm);
+    restartBtn.disabled = restarting;
+    restartBtn.setAttribute('aria-label', confirm ? 'Confirm restart terminal session' : 'Restart terminal session');
+    restartBtn.title = confirm ? 'Click again to kill and recreate the Rex session' : 'Restart terminal session';
+    restartBtn.innerHTML = (restarting ? spinner() : confirm ? html`Restart?` : icon('power', 'icon-sm')).s;
+  }
+  const own = fleetSession(machineById(id));
+  const rexLink = term.full.querySelector('[data-term-rex]');
+  if (rexLink && own) rexLink.href = own.url;
+}
+
+function setTermRefreshing(id, on) {
+  const was = Boolean(state.terminalRefreshing[id]);
+  if (on) state.terminalRefreshing[id] = true;
+  else delete state.terminalRefreshing[id];
+  syncTermFullBar(id);
+  if (was !== Boolean(on)) scheduleRender();
+}
+
+function setTermRestarting(id, on) {
+  const was = Boolean(state.terminalRestarting[id]);
+  if (on) state.terminalRestarting[id] = true;
+  else delete state.terminalRestarting[id];
+  syncTermFullBar(id);
+  if (was !== Boolean(on)) scheduleRender();
+}
+
+function clearTermRestartConfirm() {
+  clearTimeout(termRestartConfirmTimer);
+  termRestartConfirmTimer = 0;
+  const prev = state.terminalRestartConfirm;
+  if (!prev) return;
+  state.terminalRestartConfirm = null;
+  syncTermFullBar(prev);
+  scheduleRender();
+}
+
+function clearTermTimers(t) {
+  clearTimeout(t.retryTimer);
+  clearTimeout(t.loadTimer);
+  t.retryTimer = 0;
+  t.loadTimer = 0;
+}
+
+function connectTerm(t, { fresh = false } = {}) {
+  clearTermTimers(t);
   t.es?.close();
-  t.es = new EventSource(`/api/machines/${encodeURIComponent(t.id)}/terminal`);
-  t.es.addEventListener('screen', (e) => {
+  if (fresh) {
+    t.size = '';
+    setTermRefreshing(t.id, true);
+  }
+  if (!t.loaded) setTermState(t, 'Connecting…');
+  t.loadTimer = setTimeout(() => {
+    t.loadTimer = 0;
+    if (term !== t) return;
+    setTermRefreshing(t.id, false);
+    if (!t.loaded) setTermState(t, 'Still connecting…', { retry: true });
+  }, 10_000);
+  const query = fresh ? '?fresh=1' : '';
+  const es = new EventSource(`/api/machines/${encodeURIComponent(t.id)}/terminal${query}`);
+  t.es = es;
+  es.addEventListener('screen', (e) => {
+    if (t.es !== es) return;
+    clearTermTimers(t);
+    t.loaded = true;
+    t.refused = false;
+    setTermState(t, '');
+    setTermRefreshing(t.id, false);
     const { drop, keep, lines } = JSON.parse(e.data);
     const { out } = t;
     const atEnd = out.scrollHeight - out.scrollTop - out.clientHeight < 24;
@@ -3168,23 +3433,122 @@ function connectTerm(t) {
     out.insertAdjacentHTML('beforeend', lines.map((line) => html`<div>${line.map(termRun)}</div>`.s).join(''));
     if (atEnd) out.scrollTop = out.scrollHeight;
     t.enh?.refreshSearch();
+    if (fresh) fitTerm(t);
   });
-  t.es.addEventListener('meta', (e) => { t.meta = JSON.parse(e.data); t.enh?.updateMeta(t.meta); });
-  t.es.addEventListener('open', () => { t.refused = false; });
-  t.es.addEventListener('ended', () => {
+  es.addEventListener('meta', (e) => { if (t.es === es) { t.meta = JSON.parse(e.data); t.enh?.updateMeta(t.meta); } });
+  es.addEventListener('open', () => {
+    if (t.es !== es) return;
+    t.refused = false;
+  });
+  es.addEventListener('ended', (e) => {
+    if (t.es !== es) return;
+    let error = '';
+    try { error = JSON.parse(e.data || '{}').error || ''; } catch {}
+    const id = t.id;
     closeTerm();
-    delete state.busy[`${t.id}:terminal-open`]; // the refresh after starting may still be running
-    const m = machineById(t.id);
+    delete state.busy[`${id}:terminal-open`]; // the refresh after starting may still be running
+    const m = machineById(id);
     if (m?.terminal) m.terminal.sessions = m.terminal.sessions.filter((s) => !s.fleet);
+    if (error && error !== 'The terminal closed.' && error !== 'The terminal restarted.') toast(error, 'bad');
     render();
     void poll({ fresh: true });
   });
-  t.es.addEventListener('error', () => {
-    // A dropped connection reconnects by itself; a refusal doesn't.
-    if (t.es?.readyState !== EventSource.CLOSED || term !== t) return;
-    t.refused = true;
-    setTimeout(() => { if (term === t && t.es?.readyState === EventSource.CLOSED) connectTerm(t); }, 5000);
+  es.addEventListener('error', () => {
+    if (t.es !== es || term !== t) return;
+    setTermRefreshing(t.id, false);
+    if (es.readyState === EventSource.CLOSED) {
+      t.refused = true;
+      if (!t.loaded) setTermState(t, "Couldn't load terminal.", { retry: true });
+      clearTimeout(t.retryTimer);
+      t.retryTimer = setTimeout(() => {
+        t.retryTimer = 0;
+        if (term === t && t.es === es && es.readyState === EventSource.CLOSED && !document.hidden) connectTerm(t);
+      }, 5000);
+      return;
+    }
+    // EventSource retries on its own when CONNECTING, but WebKit can stall after sleep or a network drop.
+    if (!t.loaded) setTermState(t, 'Reconnecting…', { retry: true });
+    if (!t.retryTimer) {
+      t.retryTimer = setTimeout(() => {
+        t.retryTimer = 0;
+        if (term === t && t.es === es && es.readyState !== EventSource.OPEN && !document.hidden) connectTerm(t, { fresh: true });
+      }, 6000);
+    }
   });
+}
+
+async function refreshTerminal(id) {
+  if (!id || state.terminalRestarting[id]) return;
+  clearTermRestartConfirm();
+  if (term?.id === id) {
+    connectTerm(term, { fresh: true });
+    void poll({ fresh: true });
+    return;
+  }
+  setTermRefreshing(id, true);
+  try {
+    const tasks = [poll({ fresh: true })];
+    if (!state.terminalAllowed) tasks.push(checkTerminalAllowed());
+    await Promise.allSettled(tasks);
+  } finally {
+    setTermRefreshing(id, false);
+    render();
+  }
+}
+
+function askRestartTerminal(id) {
+  if (!id || state.terminalRestarting[id]) return;
+  if (state.terminalRestartConfirm === id) {
+    clearTermRestartConfirm();
+    void restartTerminal(id);
+    return;
+  }
+  clearTimeout(termRestartConfirmTimer);
+  state.terminalRestartConfirm = id;
+  syncTermFullBar(id);
+  scheduleRender();
+  termRestartConfirmTimer = setTimeout(() => {
+    if (state.terminalRestartConfirm === id) clearTermRestartConfirm();
+  }, 4000);
+}
+
+async function restartTerminal(id) {
+  if (!id || state.terminalRestarting[id]) return;
+  clearTermRestartConfirm();
+  setTermRestarting(id, true);
+  const t = term?.id === id ? term : null;
+  if (t) {
+    clearTermTimers(t);
+    t.es?.close();
+    t.es = null;
+    t.loaded = false;
+    t.refused = false;
+    t.size = '';
+    t.meta = null;
+    t.out.replaceChildren();
+    t.enh?.updateMeta({});
+    setTermState(t, 'Restarting terminal…');
+  }
+  try {
+    const res = await request(`/api/machines/${encodeURIComponent(id)}/terminal`, { body: { restart: true }, timeoutMs: 30_000 });
+    const m = machineById(id);
+    if (m?.terminal && isRexLink(res.url)) {
+      m.terminal.sessions = [...m.terminal.sessions.filter((s) => !s.fleet), { label: 'fleet', url: res.url, fleet: true }];
+    }
+    if (term?.id === id) {
+      syncTermFullBar(id);
+      if (!document.hidden) connectTerm(term, { fresh: true });
+    } else {
+      state.terminalFocus = id;
+    }
+    render();
+    void poll({ fresh: true });
+  } catch (err) {
+    toast(err.message, 'bad');
+    if (term?.id === id && !term.loaded) setTermState(term, "Couldn't restart terminal.", { retry: true });
+  } finally {
+    setTermRestarting(id, false);
+  }
 }
 
 function typeTerm(t, part) {
@@ -3260,8 +3624,18 @@ function openTermFull(t) {
   view.setAttribute('role', 'dialog');
   view.setAttribute('aria-modal', 'true');
   view.setAttribute('aria-label', `Terminal on ${m.name}`);
-  view.innerHTML = html`<div class="term-bar"><span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>${machineLabel(m)}</span><a class="term-tool" href="${fleetSession(m)?.url || '#'}">Rex</a><button type="button" class="term-tool" aria-label="Close" title="Close">${icon('close', 'icon-sm')}</button></div>`.s;
-  view.querySelector('button').addEventListener('click', () => closeTermFull(t));
+  const own = fleetSession(m);
+  const refreshing = Boolean(state.terminalRefreshing[t.id]);
+  const restarting = Boolean(state.terminalRestarting[t.id]);
+  const confirmRestart = state.terminalRestartConfirm === t.id && !restarting;
+  view.innerHTML = html`<div class="term-bar"><span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>${machineLabel(m)}</span><button type="button" class="term-tool ${refreshing ? 'is-reloading' : ''}" data-term-refresh aria-label="Refresh terminal" title="Refresh terminal" ${new Safe(restarting ? 'disabled' : '')}>${icon('refresh', 'icon-sm')}</button><button type="button" class="term-tool ${confirmRestart ? 'is-confirm' : ''}" data-term-restart aria-label="${confirmRestart ? 'Confirm restart terminal session' : 'Restart terminal session'}" title="${confirmRestart ? 'Click again to kill and recreate the Rex session' : 'Restart terminal session'}" ${new Safe(restarting ? 'disabled' : '')}>${restarting ? spinner() : confirmRestart ? 'Restart?' : icon('power', 'icon-sm')}</button>${own && html`<a class="term-tool" data-term-rex href="${own.url}">Rex</a>`}<button type="button" class="term-tool" data-term-close aria-label="Close" title="Close">${icon('close', 'icon-sm')}</button></div>`.s;
+  const refreshBtn = view.querySelector('[data-term-refresh]');
+  refreshBtn.addEventListener('mousedown', (e) => e.preventDefault());
+  refreshBtn.addEventListener('click', () => void refreshTerminal(t.id));
+  const restartBtn = view.querySelector('[data-term-restart]');
+  restartBtn.addEventListener('mousedown', (e) => e.preventDefault());
+  restartBtn.addEventListener('click', () => askRestartTerminal(t.id));
+  view.querySelector('[data-term-close]').addEventListener('click', () => closeTermFull(t));
   t.full = view;
   view.append(t.el);
   document.body.append(view);
@@ -3281,12 +3655,15 @@ function closeTermFull(t) {
 
 function closeTerm() {
   if (!term) return;
+  const id = term.id;
+  clearTermTimers(term);
   term.es?.close();
   term.es = null;
   term.enh?.destroy();
   term.full?.remove();
   term.el.remove();
   term = null;
+  setTermRefreshing(id, false);
 }
 
 /** After every render: puts the terminal into the open machine page, or closes it when there is none to show. */
@@ -3298,6 +3675,8 @@ function syncTerm() {
   if (!term) {
     term = createTerm(id);
     if (!document.hidden) connectTerm(term);
+  } else if (!document.hidden && (!term.es || term.es.readyState === EventSource.CLOSED) && !term.retryTimer) {
+    connectTerm(term);
   }
   if (!term.full && term.el.parentNode !== host) host.replaceChildren(term.el);
   // Moving it, or the tile around it, scrolls it to the top.
@@ -3782,7 +4161,7 @@ function pinButton(svc) {
 }
 
 /** `quick`: one button to open or start it. `pin`: also shows the pin button. */
-function fleetServiceRow(svc, { here = false, quick = false, pin = false } = {}) {
+function fleetServiceRow(svc, { here = false, quick = false, pin = false, isChild = false, isLastChild = false } = {}) {
   const m = machines().find((x) => x.id === svc.machineId);
   const transition = serviceTransitionOf(svc, m);
   const stopKey = svc.stopAction ? `${svc.machineId}:${svc.stopAction.action}` : null;
@@ -3814,12 +4193,14 @@ function fleetServiceRow(svc, { here = false, quick = false, pin = false } = {})
   }
   if (pin && !confirmingStop) controls = html`${controls}${pinButton(svc)}`;
 
-  return html`<div class="row is-tall svc-row" data-key="fsvc-${svc.id}">
+  return html`<div class="row is-tall svc-row ${isChild ? 'is-child' : ''} ${isLastChild ? 'is-last-child' : ''}" data-key="fsvc-${svc.id}" data-svc-ctx="${svc.id}">
     ${serviceLogo(svc)}
     <span class="row-main"><span class="svc-name"><a class="svc-name-link" href="${serviceHref(svc)}">${svc.name}</a></span><span class="svc-status"><span class="dot ${dotClass}"></span>${statusLabel}</span></span>
     ${controls && html`<div class="svc-actions">${controls}</div>`}
   </div>`;
 }
+
+const fleetServiceRows = (list, opts = {}) => groupServicesByParent(list).map(({ item, isChild, isLastChild }) => fleetServiceRow(item, { ...opts, isChild, isLastChild }));
 
 const projectsLink = html`<a class="group-link" href="#/projects">All projects</a>`;
 
@@ -3833,7 +4214,7 @@ function quickAccessSection(pinned) {
 }
 
 function networkSection(svcs) {
-  return svcs.length > 0 && html`<div class="overview-section" data-key="network">${group('fleet-network', 'Network', svcs.map((svc) => fleetServiceRow(svc)))}</div>`;
+  return svcs.length > 0 && html`<div class="overview-section" data-key="network">${group('fleet-network', 'Network', fleetServiceRows(svcs))}</div>`;
 }
 
 const PICTURE_SIZES = [{ value: 'auto', label: 'Auto' }, { value: 'large', label: 'Large' }, { value: 'small', label: 'Small' }, { value: 'none', label: 'None' }];
@@ -3873,13 +4254,13 @@ function overview() {
   const sections = arranged('overview', [
     { id: 'quick', label: 'Quick access', body: () => quickAccessSection(pinned) },
     { id: 'machines', label: 'Machines', body: () => machineCards(arranged('overview-machines', list), 'overview-cards', true) },
-    { id: 'services', label: 'Services', body: () => shownSvcs.length > 0 && html`<div class="overview-section" data-key="services">${group('fleet-services', 'Services', shownSvcs.map((svc) => fleetServiceRow(svc)), { action: quickShown ? '' : projectsLink })}</div>` },
+    { id: 'services', label: 'Services', body: () => shownSvcs.length > 0 && html`<div class="overview-section" data-key="services">${group('fleet-services', 'Services', fleetServiceRows(shownSvcs), { action: quickShown ? '' : projectsLink })}</div>` },
     { id: 'network', label: 'Network', body: () => networkSection(arranged('overview-network', network)) },
     { id: 'accounts', label: 'Accounts', body: () => accountsSection() },
   ], { all: true });
   const bodies = sections.filter(({ id }) => isShown('overview', id)).map(({ body }) => body()).filter(Boolean);
   const accountsLoading = !state.accounts && isShown('overview', 'accounts');
-  const serviceItem = (svc) => ({ id: svc.id, label: svc.name, sub: serviceMachineLabel(svc), icon: serviceIconMarkup(svc) });
+  const serviceItem = (svc) => ({ id: svc.id, label: svc.name, sub: serviceParentSub(svc, serviceMachineLabel(svc)), icon: serviceIconMarkup(svc) });
   return html`
     <header class="hero" data-key="hero">
       <div class="hero-bar">
@@ -4137,7 +4518,7 @@ function listPage(title, body, { back = '', customize = null } = {}) {
     ${body}`;
 }
 const allHiddenNote = html`<p class="overview-section dim" data-key="all-hidden">Everything here is hidden. Use Customize to bring it back.</p>`;
-const serviceLayoutItem = (svc, sub) => ({ id: svc.id, label: svc.name, sub, icon: serviceIconMarkup(svc) });
+const serviceLayoutItem = (svc, sub) => ({ id: svc.id, label: svc.name, sub: serviceParentSub(svc, sub), icon: serviceIconMarkup(svc) });
 /** Services in the order of `surface`. With `showOff` false, those that are off are left out, but never one with a problem or on its way up or down. */
 const arrangedServices = (surface, svcs, showOff) => arranged(surface, svcs)
   .filter((svc) => showOff || svc.running || svc.degraded || svc.alert || serviceTransitionOf(svc, machineById(svc.machineId)));
@@ -4159,7 +4540,7 @@ function servicesPage() {
   const [svcs, network] = splitServices(fleetServices());
   const showOff = layoutOption('services', 'showOff', true);
   const sections = [
-    { id: 'watched', label: 'Watched', all: svcs, body: (list) => html`<div class="overview-section" data-key="services"><div class="group-head"><h2>Watched</h2>${projectsLink}</div><div class="card">${list.map((svc) => fleetServiceRow(svc))}</div></div>` },
+    { id: 'watched', label: 'Watched', all: svcs, body: (list) => html`<div class="overview-section" data-key="services"><div class="group-head"><h2>Watched</h2>${projectsLink}</div><div class="card">${fleetServiceRows(list)}</div></div>` },
     { id: 'network', label: 'Network', all: network, body: networkSection },
   ].filter(({ all }) => all.length > 0);
   const shown = arranged('services', sections)
@@ -4188,7 +4569,7 @@ function projectsPage() {
   const shown = arranged('projects', hosts)
     .map((h) => ({ ...h, list: arrangedServices(`projects:${h.id}`, h.all, showOff) })).filter(({ list }) => list.length > 0);
   return listPage('Projects', shown.length > 0
-    ? html`<div class="projects" data-key="projects">${shown.map(({ id, label, list }) => group(`host-${id}`, label, list.map((svc) => fleetServiceRow(svc, { here: true, pin: true }))))}</div>`
+    ? html`<div class="projects" data-key="projects">${shown.map(({ id, label, list }) => group(`host-${id}`, label, fleetServiceRows(list, { here: true, pin: true })))}</div>`
     : hosts.length > 0 ? allHiddenNote : html`<p class="dim" data-key="empty">No projects.</p>`, {
     back: '#/services',
     customize: { page: 'projects', groups: [
@@ -4914,7 +5295,7 @@ function machinePage(m) {
   const [svcs, network] = splitServices(fleetServices().filter((svc) => svc.machineId === m.id));
   const page = machineSurface(m);
   const own = (part) => machineSurface(m, part);
-  const svcRows = (part, list) => arranged(own(part), list).map((svc) => fleetServiceRow(svc, { here: true }));
+  const svcRows = (part, list) => fleetServiceRows(arranged(own(part), list), { here: true });
   // A machine's only service sits in the app strip, if there is one to sit in.
   const inStrip = svcs.length === 1 && m.apps && isShown(page, 'bench') && isShown(own('bench'), 'apps');
   const svcShown = svcRows('services', svcs);
@@ -5367,6 +5748,37 @@ function withUniqueIds(list, idOf) {
   });
 }
 
+function serviceParentEditor(svc, childSvcs) {
+  const parents = eligibleParentServices(svc);
+  const candidates = eligibleChildServices(svc);
+  if (!parents.length && !candidates.length) return '';
+  return html`<div class="layout-groups" data-key="svc-parent-groups">
+    ${!childSvcs.length && parents.length > 0 && html`<div class="layout-group" data-key="svc-belongs">
+      <h3>Belongs to</h3>
+      <label class="svc-parent-row">
+        <span class="row-main">Parent service<span class="row-sub">Show attached under another service</span></span>
+        <select class="field" data-svc-parent-select="${svc.id}" ${new Safe(state.parentBusy ? 'disabled' : '')}>
+          <option value="" ${new Safe(!svc.parentId ? 'selected' : '')}>None</option>
+          ${parents.map((p) => html`<option value="${p.id}" ${new Safe(svc.parentId === p.id ? 'selected' : '')}>${p.name}</option>`)}
+        </select>
+      </label>
+    </div>`}
+    ${!svc.parentId && candidates.length > 0 && html`<div class="layout-group" data-key="svc-subs">
+      <h3>Sub-services</h3>
+      ${candidates.map((cand) => {
+        const attached = cand.parentId === svc.id;
+        const otherParent = !attached && cand.parentId ? serviceById(cand.parentId) : null;
+        const sub = [otherParent && `Currently under ${otherParent.name}`, serviceMachineLabel(cand)].filter(Boolean).join(' · ');
+        return html`<div class="layout-row ${attached ? '' : 'is-off'}" data-key="sub-${cand.id}">
+          <span class="layout-icon" data-key="icon">${serviceIconMarkup(cand)}</span>
+          <span class="row-main" data-key="label">${cand.name}${sub && html`<span class="row-sub">${sub}</span>`}</span>
+          <button type="button" class="layout-switch" role="switch" data-key="toggle" data-act="svc-parent-toggle" data-id="${cand.id}" data-arg="${attached ? '' : svc.id}" aria-checked="${attached ? 'true' : 'false'}" aria-label="${attached ? `Remove ${cand.name} from ${svc.name}` : `Add ${cand.name} under ${svc.name}`}" ${new Safe(state.parentBusy ? 'disabled' : '')}><span class="switch"></span></button>
+        </div>`;
+      })}
+    </div>`}
+  </div>`;
+}
+
 function servicePage(svc) {
   const m = machineById(svc.machineId);
   const transition = serviceTransitionOf(svc, m);
@@ -5443,19 +5855,21 @@ function servicePage(svc) {
     const openKey = s.collapsed && /^[\w-]{1,35}$/.test(id) && `open-${id}`;
     return { id, label: s.title, locked: s.id === 'error', openKey, body: () => renderServiceSection({ ...s, id }, svc, m, Boolean(openKey && layoutOption(surface, openKey, false))) };
   });
+  const parentSvc = svc.parentId ? serviceById(svc.parentId) : null;
+  const childSvcs = allServices().filter((s) => s.parentId === svc.id);
   const blocks = [
     usage ? { id: FACTS_ID, label: usage.label, sub: hiddenWarning(surface, FACTS_ID, toneClass(usage.tone)), body: () => html`<div class="card svc-usage" data-key="svc-usage" data-hue="${serviceHue(svc)}">
       <div class="svc-usage-line"><strong>${usage.value}</strong>${usage.note && html`<span class="${toneClass(usage.tone)}">${usage.note}</span>`}</div>${meter(usage.pct, toneClass(usage.tone))}
       ${shownFacts.length > 0 && html`<dl class="svc-facts" data-key="svc-facts">${shownFacts.map((f) => f.body)}</dl>`}
     </div>` }
     : facts.length > 0 && { id: FACTS_ID, label: 'Key facts', sub: hiddenWarning(surface, FACTS_ID, factItems.some((f) => f.warn)), body: () => html`<dl class="card svc-facts" data-key="svc-facts">${shownFacts.map((f) => f.body)}</dl>` },
+    childSvcs.length > 0 && { id: 'svc-children', label: `Part of ${svc.name}`, body: () => group('svc-children', `Part of ${svc.name}`, childSvcs.map((child) => fleetServiceRow(child)), { action: button('layout-edit', surface, 'Edit', { cls: 'btn-ghost' }) }) },
     ...sectionItems,
   ].filter(Boolean);
   const shownBlocks = arranged(surface, blocks, { all: true }).filter((b) => b.id === FACTS_ID ? usageShown || shownFacts.length > 0 : b.locked || isShown(surface, b.id));
   const openOptions = sectionItems.filter((s) => s.openKey).map((s) => ({ key: s.openKey, label: `Open ${s.label} by default`, value: false }));
-  // An id the Hub wouldn't accept in a layout name just can't be customized. A saved layout can always be reset.
-  const canCustomize = /^[a-z0-9:_-]{1,106}$/i.test(svc.id)
-    && (usage || facts.length > 0 || sections.length > 1 || openOptions.length > 0 || [surface, factSurface].some((s) => layoutOf(s) !== NO_LAYOUT));
+  // An id the Hub wouldn't accept in a layout name just can't be customized. Every valid service can also be grouped.
+  const canCustomize = /^[a-z0-9:_-]{1,106}$/i.test(svc.id);
 
   return html`
     <header class="head svc-head" data-key="head-svc-${svc.id}" data-hue="${serviceHue(svc)}">
@@ -5468,6 +5882,7 @@ function servicePage(svc) {
             <ul class="facts">
               ${statusInHead && html`<li><span class="dot ${statusDot}"></span>${statusLabel}</li>`}
               <li>${m ? html`<a class="fact-link" href="#/${encodeURIComponent(m.id)}">${machineLabel(m)}</a>` : svc.machineName}</li>
+              ${parentSvc && html`<li>Part of <a class="fact-link" href="${serviceHref(parentSvc)}">${parentSvc.name}</a></li>`}
               ${url && html`<li><button type="button" class="fact-link" data-key="svc-copy" data-act="copy-text" data-arg="${url}" title="Copy address" aria-label="Copy address ${hostDisplay}">${hostDisplay}</button></li>`}
               ${svc.description && html`<li>${svc.description}</li>`}
             </ul>
@@ -5484,7 +5899,7 @@ function servicePage(svc) {
     ${layoutEditor(surface, [
       { surface, title: 'Sections', items: blocks, options: openOptions },
       { surface: factSurface, title: 'Key facts', items: factItems },
-    ])}
+    ], serviceParentEditor(svc, childSvcs))}
     ${(alert || shownBlocks.length > 0) && html`<div class="svc-body" data-key="body-svc-${svc.id}">
       ${alert && html`<div class="svc-alert ${toneClass(alert.tone)}" data-key="svc-alert" role="status">
         <div><strong>${alert.title}</strong>${alert.text && html`<p>${alert.text}</p>`}</div>
@@ -5597,7 +6012,7 @@ function navMachineRow(m, active) {
   </div>`;
 }
 
-function navServiceRow(svc, active) {
+function navServiceRow(svc, active, { isChild = false, isLastChild = false } = {}) {
   const m = machineById(svc.machineId);
   const transition = serviceTransitionOf(svc, m);
   const startAct = svc.startAction;
@@ -5627,7 +6042,7 @@ function navServiceRow(svc, active) {
   const tip = [svc.name, svc.statusText, chosen?.label, serviceMachineLabel(svc)].filter(Boolean).join(' · ');
   const href = serviceHref(svc);
 
-  return html`<div class="nav-row nav-service-row ${canQuickStart ? 'has-quick' : ''}" data-key="nav-svc-${svc.id}">
+  return html`<div class="nav-row nav-service-row ${canQuickStart ? 'has-quick' : ''} ${isChild ? 'is-child' : ''} ${isLastChild ? 'is-last-child' : ''}" data-key="nav-svc-${svc.id}" data-svc-ctx="${svc.id}">
     <button type="button" class="nav-item nav-svc ${stateClass}" data-key="nav-${href}" data-href="${href}" title="${tip}" ${new Safe(active ? 'aria-current="page"' : '')}>
       ${svcGlyph}<span class="nav-label">${svc.name}</span><span class="nav-meta">${meta}</span>
     </button>
@@ -5749,7 +6164,7 @@ function renderNav(current, tab, currentSvc) {
     const m = machineById(svc.machineId);
     const tr = serviceTransitionOf(svc, m);
     const startBusy = m && svc.startAction && isBusy(m.id, svc.startAction.action);
-    return `${svc.id}:${svc.name}:${svc.icon || ''}:${svc.category || ''}:${svc.running ? 1 : 0}:${svc.streaming ? 1 : 0}:${svc.degraded ? 1 : 0}:${tr || ''}:${svc.busy || startBusy ? 1 : 0}:${svc.startAction?.action || ''}:${svc.startAction?.label || ''}:${svc.statusText || ''}:${svc.choice?.value || ''}`;
+    return `${svc.id}:${svc.name}:${svc.icon || ''}:${svc.category || ''}:${svc.parentId || ''}:${svc.running ? 1 : 0}:${svc.streaming ? 1 : 0}:${svc.degraded ? 1 : 0}:${tr || ''}:${svc.busy || startBusy ? 1 : 0}:${svc.startAction?.action || ''}:${svc.startAction?.label || ''}:${svc.statusText || ''}:${svc.choice?.value || ''}`;
   }).join(',');
   const warnSig = allWarnings.map((n) => `${n.id}:${n.bad ? 1 : 0}:${n.text}`).join('|');
   const structKey = `${hubName}|d:${dropCount}|err:${state.error ? 1 : 0}|has:${state.data ? 1 : 0}|m:${machineSig}|s:${svcSig}|w:${warnSig}|u:${state.updates.allowed ? 1 : 0}${updateRunning() ? 1 : 0}|l:${layoutSig}|c:${tab === 'customize' ? 1 : 0}`;
@@ -5758,7 +6173,9 @@ function renderNav(current, tab, currentSvc) {
   if (structKey !== lastNavStructKey) {
     const navItem = ({ href, glyph, label }, cls, note) => html`<button type="button" class="nav-item ${cls}" data-key="${cls}-${href}" data-href="${href}" ${new Safe(href === tabHref ? 'aria-current="page"' : '')}>${icon(glyph)}<span class="nav-label">${label}</span>${note && html`<span class="nav-note">${note}</span>`}</button>`;
     const navBlock = ({ id, label, rows }) => html`<div class="nav-section" data-key="nav-sec-${id}"><span>${label}</span>${id === 'machines' && html`<span class="nav-section-count">${rows.filter((m) => m.online).length}/${rows.length}</span>`}</div>
-      ${rows.map((row) => id === 'machines' ? navMachineRow(row, row === current) : navServiceRow(row, row === currentSvc))}`;
+      ${id === 'machines'
+        ? rows.map((row) => navMachineRow(row, row === current))
+        : groupServicesByParent(rows).map(({ item, isChild, isLastChild }) => navServiceRow(item, item === currentSvc, { isChild, isLastChild }))}`;
     const anyBad = allWarnings.some((n) => n.bad);
     const alertIds = new Set(allWarnings.map((n) => n.id));
     const alertHref = alertIds.size === 1 ? `#/${encodeURIComponent([...alertIds][0])}` : '#/';
@@ -5808,7 +6225,7 @@ function customizePage() {
   const blocks = sidebarItems();
   const rowItems = (id) => (blocks.find((it) => it.id === id)?.rows || []).map((row) => id === 'machines'
     ? { id: row.id, label: machineLabel(row), icon: icon(isPc(row) ? 'windows' : 'mac') }
-    : { id: row.id, label: row.name, sub: serviceMachineLabel(row), icon: serviceIconMarkup(row) });
+    : { id: row.id, label: row.name, sub: serviceParentSub(row, serviceMachineLabel(row)), icon: serviceIconMarkup(row) });
   const editors = [
     ['Sidebar', [
       { surface: 'sidebar', title: 'Sections', items: blocks.map(withIcon), options: [
@@ -5920,8 +6337,99 @@ function render() {
   if (document.title !== nextTitle) document.title = nextTitle;
   if (isDrop) syncDropSelect();
   renderLightbox();
+  renderSvcMenu();
   renderUpdateDialog();
   syncTerm();
+}
+
+let lastSvcMenuHtml = '';
+function renderSvcMenu() {
+  const menu = state.svcMenu;
+  const svc = menu && serviceById(menu.id);
+  if (!menu || !svc) {
+    if (!$ctxMenu.hidden) {
+      $ctxMenu.hidden = true;
+      $ctxMenu.innerHTML = '';
+      lastSvcMenuHtml = '';
+    }
+    return;
+  }
+  const parent = svc.parentId ? serviceById(svc.parentId) : null;
+  const children = allServices().filter((s) => s.parentId === svc.id);
+  const addable = eligibleChildServices(svc).filter((s) => s.parentId !== svc.id);
+  const parents = eligibleParentServices(svc).filter((s) => s.id !== svc.parentId);
+  const svcItemIcon = (s) => html`<span class="nav-svc-icon" data-hue="${serviceHue(s)}">${serviceIconMarkup(s)}</span>`;
+
+  let body;
+  if (menu.mode === 'add') {
+    body = html`
+      <button type="button" data-key="back" data-act="svc-menu-mode" data-id="">${icon('back', 'icon-sm')}<span class="ctx-label">Add under ${svc.name}</span></button>
+      <div class="ctx-menu-sep" data-key="sep"></div>
+      ${addable.length > 0
+        ? addable.map((c) => html`<button type="button" data-key="add-${c.id}" data-act="svc-parent-set" data-id="${c.id}" data-arg="${svc.id}">${svcItemIcon(c)}<span class="ctx-label">${c.name}</span></button>`)
+        : html`<div class="ctx-menu-head">No other services available</div>`}`;
+  } else if (menu.mode === 'parent') {
+    body = html`
+      <button type="button" data-key="back" data-act="svc-menu-mode" data-id="">${icon('back', 'icon-sm')}<span class="ctx-label">${parent ? 'Move' : 'Put'} ${svc.name} under</span></button>
+      <div class="ctx-menu-sep" data-key="sep"></div>
+      ${parents.length > 0
+        ? parents.map((p) => html`<button type="button" data-key="par-${p.id}" data-act="svc-parent-set" data-id="${svc.id}" data-arg="${p.id}">${svcItemIcon(p)}<span class="ctx-label">${p.name}</span></button>`)
+        : html`<div class="ctx-menu-head">No top-level services available</div>`}`;
+  } else {
+    body = html`
+      <div class="ctx-menu-head" data-key="head">${svc.name}</div>
+      ${parent && html`<button type="button" data-key="detach" data-act="svc-parent-set" data-id="${svc.id}" data-arg="">${icon('close', 'icon-sm')}<span class="ctx-label">Remove from ${parent.name}</span></button>`}
+      ${parent && parents.length > 0 && html`<button type="button" data-key="move" data-act="svc-menu-mode" data-id="parent">${icon('layers', 'icon-sm')}<span class="ctx-label">Move under…</span>${icon('right', 'icon-sm')}</button>`}
+      ${!parent && addable.length > 0 && html`<button type="button" data-key="add" data-act="svc-menu-mode" data-id="add">${icon('plus', 'icon-sm')}<span class="ctx-label">Add sub-service…</span>${icon('right', 'icon-sm')}</button>`}
+      ${!parent && !children.length && parents.length > 0 && html`<button type="button" data-key="put" data-act="svc-menu-mode" data-id="parent">${icon('layers', 'icon-sm')}<span class="ctx-label">Put under…</span>${icon('right', 'icon-sm')}</button>`}
+      ${children.length > 0 && html`<div class="ctx-menu-sep" data-key="sep"></div>${children.map((c) => html`<button type="button" data-key="rm-${c.id}" data-act="svc-parent-set" data-id="${c.id}" data-arg="">${icon('close', 'icon-sm')}<span class="ctx-label">Remove ${c.name}</span></button>`)}`}`;
+  }
+
+  if ($ctxMenu.hidden) $ctxMenu.hidden = false;
+  if (body.s !== lastSvcMenuHtml) {
+    patch($ctxMenu, body);
+    lastSvcMenuHtml = body.s;
+  }
+  const rect = $ctxMenu.getBoundingClientRect();
+  const left = Math.max(8, Math.min(menu.x, window.innerWidth - rect.width - 8));
+  const top = Math.max(8, Math.min(menu.y, window.innerHeight - rect.height - 8));
+  $ctxMenu.style.left = `${left}px`;
+  $ctxMenu.style.top = `${top}px`;
+}
+
+async function setServiceParent(childId, parentId, { withUndo = true } = {}) {
+  if (state.parentBusy) return;
+  const child = serviceById(childId);
+  const previousParentId = child?.parentId || null;
+  const nextParentId = parentId || null;
+  if (previousParentId === nextParentId) return;
+  const targetName = nextParentId ? (serviceById(nextParentId)?.name || nextParentId) : null;
+  const prevName = previousParentId ? (serviceById(previousParentId)?.name || previousParentId) : null;
+  state.parentBusy = true;
+  state.svcMenu = null;
+  render();
+  try {
+    const { prefs } = await request('/api/service-parent', { body: { id: childId, parentId: nextParentId } });
+    if (state.data) {
+      state.data.prefs = prefs;
+      const patchList = (list) => Array.isArray(list) ? list.map((s) => {
+        if (s.id !== childId) return s;
+        if (nextParentId) return { ...s, parentId: nextParentId };
+        const copy = { ...s };
+        delete copy.parentId;
+        return copy;
+      }) : list;
+      state.data.fleetServices = patchList(state.data.fleetServices);
+      state.data.projects = patchList(state.data.projects);
+    }
+    const label = child?.name || childId;
+    const msg = targetName ? `${label} is now under ${targetName}.` : prevName ? `Removed ${label} from ${prevName}.` : `${label} is now top-level.`;
+    toast(msg, 'ok', withUndo ? () => void setServiceParent(childId, previousParentId, { withUndo: false }) : null);
+  } catch (err) {
+    toast(err.message, 'bad');
+  }
+  state.parentBusy = false;
+  render();
 }
 
 let toastTimer = 0;
@@ -6113,6 +6621,8 @@ async function refreshAll({ fresh = true } = {}) {
     connectDropEvents();
   }
   const tasks = [poll({ fresh }), fetchDrop()];
+  if (!state.terminalAllowed) tasks.push(checkTerminalAllowed());
+  if (term && !document.hidden) connectTerm(term, { fresh });
   if (isOverviewRoute()) tasks.push(fetchAccounts({ force: fresh }));
   await Promise.allSettled(tasks);
   state.reloading = false;
@@ -6602,6 +7112,13 @@ const actions = {
     state.quickBusy = false;
     render();
   },
+  'svc-menu-mode': (mode) => {
+    if (!state.svcMenu) return;
+    state.svcMenu = { ...state.svcMenu, mode: mode || null };
+    renderSvcMenu();
+  },
+  'svc-parent-set': (childId, parentId) => { void setServiceParent(childId, parentId || null); },
+  'svc-parent-toggle': (childId, parentId) => { void setServiceParent(childId, parentId || null); },
   'layout-edit': (page) => { state.layoutEdit = state.layoutEdit === page ? null : page; render(); },
   'layout-done': () => { state.layoutEdit = null; render(); },
   'layout-toggle': (surface, id) => {
@@ -6645,6 +7162,8 @@ const actions = {
     state.terminalFocus = id;
     render();
   } }),
+  'terminal-refresh': (id) => void refreshTerminal(id),
+  'terminal-restart': (id) => askRestartTerminal(id),
   'terminal-full': (id) => {
     if (term?.id !== id) return;
     openTermFull(term);
@@ -8130,6 +8649,7 @@ if (usesNativeGlass) {
   }, { passive: true });
 }
 const $lightbox = document.getElementById('lightbox');
+const $ctxMenu = document.getElementById('ctxMenu');
 const $toast = document.getElementById('toast');
 
 function onRouteChange() {
@@ -8201,6 +8721,10 @@ document.addEventListener('click', (e) => {
     state.dropMenuId = null;
     dirty = true;
   }
+  if (state.svcMenu && !e.target.closest('#ctxMenu')) {
+    state.svcMenu = null;
+    dirty = true;
+  }
   if (state.dropDeviceOpen && act !== 'drop-device-toggle' && !e.target.closest('#dropDevicePanel')) {
     state.dropDeviceOpen = false;
     state.dropDeviceEditId = null;
@@ -8218,6 +8742,9 @@ document.addEventListener('click', (e) => {
   if (state.confirm && !e.target.closest('[data-pop="power"]') && !e.target.closest('[data-confirm-scope]') && !(act && act.startsWith('ask-'))) {
     state.confirm = null;
     dirty = true;
+  }
+  if (state.terminalRestartConfirm && act !== 'terminal-restart' && !e.target.closest('[data-term-restart]')) {
+    clearTermRestartConfirm();
   }
   if (dirty) scheduleRender();
   if (el && !el.disabled) actions[act]?.(el.dataset.id, el.dataset.arg, el.dataset.svc, e);
@@ -8241,7 +8768,25 @@ document.addEventListener('input', (e) => {
     if (hasText !== state.dropHasText) { state.dropHasText = hasText; scheduleRender(); }
   }
 });
+document.addEventListener('contextmenu', (e) => {
+  const row = e.target.closest?.('[data-svc-ctx]');
+  if (!row || !state.data) return;
+  const svc = serviceById(row.dataset.svcCtx);
+  if (!svc) return;
+  const hasMenu = Boolean(svc.parentId || eligibleChildServices(svc).some((s) => s.parentId !== svc.id) || eligibleParentServices(svc).length || serviceHasChildren(svc.id));
+  if (!hasMenu) return;
+  e.preventDefault();
+  state.svcMenu = { id: svc.id, x: e.clientX, y: e.clientY, mode: null };
+  renderSvcMenu();
+});
+document.addEventListener('scroll', (e) => {
+  if (state.svcMenu && !e.target?.closest?.('#ctxMenu')) { state.svcMenu = null; renderSvcMenu(); }
+}, true);
 document.addEventListener('change', (e) => {
+  if (e.target.dataset.svcParentSelect) {
+    void setServiceParent(e.target.dataset.svcParentSelect, e.target.value || null);
+    return;
+  }
   if (e.target.id === 'shrinkKeepLocation') { state.shrinkKeepLocation = e.target.checked; render(); }
   if (e.target.id === 'dropTargetSelect') {
     if (e.target.value && isShrinking()) state.shrinkTarget = e.target.value;
@@ -8330,6 +8875,7 @@ document.addEventListener('keydown', (e) => {
     if (next) { e.preventDefault(); actions['drop-preview'](next.id); }
     return;
   }
+  if (e.key === 'Escape' && state.svcMenu) { state.svcMenu = null; renderSvcMenu(); return; }
   if (e.key === 'Escape' && state.dropMenuId) {
     const id = state.dropMenuId;
     actions['drop-menu'](id);
@@ -8545,18 +9091,33 @@ void checkFilesAllowed();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     // Keep a full view and its unsent state; only the stream stops.
+    if (term) clearTermTimers(term);
     term?.es?.close();
-  } else if (term) connectTerm(term);
-  else syncTerm();
+  } else {
+    if (!state.terminalAllowed) void checkTerminalAllowed();
+    if (term) connectTerm(term);
+    else syncTerm();
+  }
+});
+window.addEventListener('online', () => {
+  if (!state.terminalAllowed) void checkTerminalAllowed();
+  if (!document.hidden && term && (!term.es || term.es.readyState !== EventSource.OPEN || !term.loaded)) {
+    connectTerm(term, { fresh: true });
+  }
 });
 window.addEventListener('resize', fitTermSoon);
 window.visualViewport?.addEventListener('resize', placeTermFull);
 window.visualViewport?.addEventListener('scroll', placeTermFull);
 window.visualViewport?.addEventListener('resize', placePhoneScreen);
 window.visualViewport?.addEventListener('scroll', placePhoneScreen);
-window.addEventListener('pageshow', () => {
+window.addEventListener('pageshow', (e) => {
   requestAnimationFrame(settleViewport);
   setTimeout(settleViewport, 300);
+  if (e.persisted && !document.hidden) {
+    if (!state.terminalAllowed) void checkTerminalAllowed();
+    if (term) connectTerm(term, { fresh: true });
+    else syncTerm();
+  }
 });
 connectFleetEvents();
 fleetBootFallbackTimer = setTimeout(() => {

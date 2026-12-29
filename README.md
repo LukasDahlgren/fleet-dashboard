@@ -122,7 +122,7 @@ Railway apps and Cloudflare Workers show up under Services by themselves, checke
 
 - Only a Railway project's main environment is shown. Its databases, disks and buckets are listed under *Runs on* on the project's app pages, with how much space they use.
 - Cloudflare doesn't know about failed deploys. For Workers deployed by GitHub Actions, list the repo and workflow under `cloudflare.workers`, and the Hub reads the result with the GitHub CLI (`gh`).
-- To keep an app out of Services and get no alerts about it, add its id (the last part of its page's address, like `railway-my-app`) to `hidden`. It's still listed under Projects. To give one a logo, list its id under `icons` with an icon name from `ALLOWED_ICONS` in `hub/services/schema.mjs`.
+- To keep an app out of Services and get no alerts about it, add its id (the last part of its page's address, like `railway-my-app`) to `hidden`. It's still listed under Projects. To give one a logo, list its id under `icons` with an icon name from `ALLOWED_ICONS` in `hub/services/schema.mjs`. To show a companion app attached under another service (like Lumex Sync under Lumex), right-click it in Fleet (or open **Customize** on either service's page), or set a default under `parents`.
 - Devices with Drop notifications on are told when a deploy fails, when an app goes down for two checks in a row, and when it's back. Apps that sleep when idle are never contacted, since that would wake them.
 
 ### Projects and quick access
