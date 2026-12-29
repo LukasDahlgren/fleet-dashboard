@@ -516,6 +516,20 @@ export function sanitizeFacts(raw) {
   }).filter(Boolean).slice(0, 3);
 }
 
+/** How full something is, as a bar at the top of the page: `value` ("3 of 5 TB"), `note` ("2 TB free") and `pct` from 0 to 100. */
+function sanitizeUsage(raw) {
+  if (!isPlainObject(raw) || !Number.isFinite(raw.pct)) return null;
+  const text = (value) => String(value || '').trim().slice(0, 40);
+  if (!text(raw.value)) return null;
+  return {
+    label: text(raw.label) || 'Usage',
+    value: text(raw.value),
+    note: text(raw.note) || null,
+    pct: Math.min(100, Math.max(0, raw.pct)),
+    tone: ['warn', 'bad'].includes(raw.tone) ? raw.tone : null,
+  };
+}
+
 function sanitizeLink(raw) {
   const url = isPlainObject(raw) ? sanitizeSafeWebUrl(raw.url) : null;
   const label = url && String(raw.label || '').trim().slice(0, 40);
@@ -611,6 +625,7 @@ export function sanitizeServiceOutput(raw) {
     link: sanitizeLink(raw.link),
     alert: sanitizeAlert(raw.alert),
     facts: sanitizeFacts(raw.facts),
+    usage: sanitizeUsage(raw.usage),
     sections,
   };
 }

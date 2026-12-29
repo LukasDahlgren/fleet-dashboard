@@ -67,7 +67,7 @@ Do not guess what the user wants on the dashboard or silently enable lifecycle c
   If the user asked for custom telemetry (e.g., parsing logs, combining multi-endpoint stats, detecting active work) or custom actions, copy [services/ADAPTER_TEMPLATE.mjs](../services/ADAPTER_TEMPLATE.mjs) to `hub/services/adapters/<name>.mjs` and reference `"adapter": "<name>"` in `config.json`.
   - Use [hub/services/adapters/lumex.mjs](../hub/services/adapters/lumex.mjs) as a real-world reference.
   - Return custom detail cards via `sections` using only the 4 safe UI primitives: `status`, `kv`, `time`, and `action`. Give rows an `icon` where one fits.
-  - Put the two or three most important signals in `facts`, which sit next to the status at the top of the page, and set `alert` when something is wrong. Don't repeat either in `sections`.
+  - Put the two or three most important signals in `facts`, which sit next to the status at the top of the page, and set `alert` when something is wrong. For something that fills up, like storage, use `usage` instead (`{ label, value, note, pct, tone }`), which shows a bar, as in `hub/cloud/gdrive.mjs`. Don't repeat any of them in `sections`.
 
 ### 4. Validate Before Going Live
 
@@ -96,7 +96,7 @@ Show the user the validated service summary (and dry-run probe output), and only
 
 These are enforced in [hub/services/schema.mjs](../hub/services/schema.mjs) and [scripts/validate-service.mjs](../scripts/validate-service.mjs):
 
-1. **No per-service UI code:** Never add `if (svc.id === ...)` branches to `hub/public/index.html` or `macos-app/`. All custom details flow through `facts`, `alert`, `choice` (one setting with two or three options, as in `adapters/lumex.mjs`), and `sections` (`status`, `kv`, `time`, `action`). The one exception is an app's remote panel (see *What Belongs in Fleet*): it lives in its own files, only when the user asks for one.
+1. **No per-service UI code:** Never add `if (svc.id === ...)` branches to `hub/public/index.html` or `macos-app/`. All custom details flow through `facts`, `usage`, `alert`, `choice` (one setting with two or three options, as in `adapters/lumex.mjs`), and `sections` (`status`, `kv`, `time`, `action`). The one exception is an app's remote panel (see *What Belongs in Fleet*): it lives in its own files, only when the user asks for one.
 2. **No arbitrary shell commands:** Config entries cannot contain raw shell strings (`command`, `exec`, `shell`, `startCmd`, `stopCmd`). Controls use whitelisted drivers or reviewed `execFile` calls inside a checked-in adapter.
 3. **No npm dependencies:** Adapters and Hub code use Node.js built-ins only.
 4. **Network safety:** Local services bind to `127.0.0.1` or the Tailscale IP (never `0.0.0.0` on the LAN). Service `url` fields only allow `http://` and `https://` with no embedded credentials.

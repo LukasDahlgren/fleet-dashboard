@@ -3101,13 +3101,13 @@ test('cloud: Google Drive shows total and used storage without a token', async (
   const show = async () => { await cloud.refresh(); return cloud.services()[0]; };
   let svc = await show();
   assert.deepEqual([svc.icon, svc.running, svc.degraded, svc.statusText, svc.alert], ['gdrive', true, false, '3 TB of 5 TB used', null]);
-  assert.deepEqual(svc.facts, [{ label: 'Free', value: '2 TB' }, { label: 'Total', value: '5 TB' }]);
+  assert.deepEqual([svc.facts, svc.usage], [[], { label: 'Storage', value: '3 TB of 5 TB', note: '2 TB free', pct: 60, tone: null }]);
   about = { ...about, used: 4.2 * TB };
   svc = await show();
-  assert.deepEqual([svc.degraded, svc.alert.title], [true, 'Storage is almost full']);
+  assert.deepEqual([svc.degraded, svc.alert.title, svc.usage.tone], [true, 'Storage is almost full', 'warn']);
   about = { used: 2 * TB }; // no limit
   svc = await show();
-  assert.deepEqual([svc.statusText, svc.facts], ['2 TB used', []]);
+  assert.deepEqual([svc.statusText, svc.facts, svc.usage], ['2 TB used', [], null]);
   const [app] = await gdrive.load({ options: {}, rcloneAbout: async () => ({ used: 1 }) });
   assert.equal(gdrive.service({ ...app, id: 'x' }, { stale: true }).statusText, 'Status unknown');
   assert.throws(() => validateCloudConfig({ gdrive: {} }), /rclone remote/);

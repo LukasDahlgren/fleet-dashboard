@@ -604,7 +604,7 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
 .hero h1, .head h1 { font-size: 24px; font-weight: 650; letter-spacing: -0.018em; line-height: 1.2; text-wrap: balance; }
 .hero-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .head-actions, .drop-head-right { display: flex; align-items: center; gap: 8px; flex: none; }
-.action-capsule { display: contents; }
+.action-capsule, .head-tools { display: contents; }
 .back-btn { display: none; }
 .mobile-refresh-btn {
   display: none;
@@ -646,8 +646,7 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
 }
 .machine[data-hue]:not(.is-offline) .machine-art .icon { color: var(--hue); }
 .machine.is-pop-open { z-index: 30; }
-.machine-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
-.machine-top .dot { width: 8px; height: 8px; }
+.machine-top { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 28px; }
 .dot.is-busy { background: var(--yellow); animation: dot-pulse 1.4s ease-in-out infinite; }
 @keyframes dot-pulse { 50% { opacity: 0.35; } }
 .machine-art { display: grid; place-content: center; height: 140px; margin: 2px 4px 10px 0; pointer-events: none; }
@@ -664,7 +663,8 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
 .machine h2 a::after { content: ""; position: absolute; inset: 0; border-radius: var(--tile-radius); }
 .machine:has(h2 a:active) { background-color: var(--surface-hover); }
 body.keyboard-nav .machine:has(h2 a:focus-visible) { background-color: var(--surface-hover); border-color: var(--border-strong); }
-.machine-sub { margin-top: 1px; color: var(--text-2); font-size: 12px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.machine-sub { display: flex; align-items: center; gap: 7px; margin-top: 1px; color: var(--text-2); font-size: 12px; line-height: 1.35; }
+.machine-sub > :last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .machine-sub.is-warn { color: var(--yellow); }
 .machine-sub.is-bad { color: var(--red); }
 .machine-top-right, .machine-actions { display: flex; align-items: center; gap: 4px; flex: none; }
@@ -783,7 +783,7 @@ body.keyboard-nav .mode-btn:focus-visible { background: var(--surface-active); }
 .svc-icon.is-lg .icon { width: 22px; height: 22px; }
 .svc-letter { font-weight: 600; }
 .svc-name { display: block; font-weight: 500; line-height: 1.3; }
-.svc-name-link { color: inherit; text-decoration: none; }
+.svc-name-link { padding: 0; color: inherit; text-align: left; text-decoration: none; }
 /* The name's link covers the whole row; the action buttons sit above it. */
 .svc-row { position: relative; transition: background 0.14s ease; }
 .svc-name-link::after { content: ""; position: absolute; inset: 0; }
@@ -796,7 +796,7 @@ body.keyboard-nav .svc-row:has(.svc-name-link:focus-visible) { background: var(-
 .svc-busy { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 12px; padding-right: 4px; }
 .head-title { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .row-menu { position: relative; flex: none; margin-right: -8px; }
-.row-menu .drop-menu button { display: flex; align-items: center; gap: 10px; }
+.row-menu .drop-menu :is(button, a) { display: flex; align-items: center; gap: 10px; }
 .row-menu .drop-menu .icon { width: 16px; height: 16px; color: var(--text-2); }
 .row.has-menu .row-main, .row.has-menu .row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Lets the open menu reach past the card's edge and over the next card. */
@@ -863,6 +863,15 @@ body.keyboard-nav :is(.layout-grip, .layout-switch):focus-visible { background: 
 .svc-facts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; }
 .svc-facts > div { padding: 13px 14px; }
 .svc-facts > div + div { border-left: 1px solid var(--divider); }
+.svc-usage { padding: 14px 14px 16px; }
+.svc-usage-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; font-variant-numeric: tabular-nums; }
+.svc-usage-line strong { font-size: 17px; font-weight: 600; }
+.svc-usage-line span { color: var(--text-2); }
+.svc-usage-line .is-warn { color: var(--yellow); }
+.svc-usage-line .is-bad { color: var(--red); }
+.svc-usage .meter { height: 6px; margin-top: 11px; border-radius: 3px; }
+.svc-usage .meter i { border-radius: 3px; }
+.svc-usage .svc-facts { margin: 14px -14px -16px; border-top: 1px solid var(--divider); }
 .svc-facts dt { color: var(--text-2); font-size: 12px; }
 .svc-facts dd { margin: 2px 0 0; font-size: 17px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .svc-facts dd .dot { display: inline-block; margin-right: 8px; vertical-align: 2px; }
@@ -877,7 +886,7 @@ body.keyboard-nav :is(.layout-grip, .layout-switch):focus-visible { background: 
 /* White, because many logos are dark on a transparent background. */
 .svc-icon.acc-logo { background: #fff; border: 0; }
 .svc-icon.acc-logo img { object-fit: contain; }
-.acc-actions { gap: 0; margin-right: -8px; }
+.acc-links { display: flex; flex-wrap: wrap; gap: 8px; }
 .acc-cat { padding: 10px 14px 6px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
 .row + .acc-cat { border-top: 1px solid var(--divider); }
 .acc-more { justify-content: center; color: var(--text-2); font-size: 12.5px; }
@@ -1018,6 +1027,8 @@ body.keyboard-nav :is(.layout-grip, .layout-switch):focus-visible { background: 
 .fleet-app .term-full .term-bar { padding-left: 84px; }
 .app-strip.card { overflow: visible; }
 .app-strip:has(.drop-menu) { position: relative; z-index: 20; }
+.app-strip-none { display: grid; gap: 10px; }
+.app-strip-none > .btn { justify-self: start; }
 .strip-line { display: flex; align-items: stretch; }
 .app-chips { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 8px; }
 .app-chip { position: relative; min-width: 0; }
@@ -1038,6 +1049,12 @@ body.keyboard-nav .app-chip-btn:focus-visible, body.keyboard-nav .term-sessions 
 .control-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .control-line > :last-child { color: var(--text-2); font-size: 12px; text-align: right; }
 .control .seg { margin-top: 10px; }
+.control-toggle { position: relative; align-items: center; width: 100%; padding: 0; text-align: left; }
+.control-toggle::after { content: ""; position: absolute; inset: -12px -14px -14px; }
+.control-toggle[aria-expanded="true"]::after { bottom: -6px; }
+.control-toggle > :last-child { display: inline-flex; align-items: center; gap: 8px; }
+.control-toggle .icon { transition: transform 0.18s var(--ease); }
+.control-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
 .wsl-vitals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; padding: 4px 14px 5px; border-top: 1px solid var(--divider); }
 .wsl-vitals + .row { border-top: 1px solid var(--divider); }
 .wsl-value { display: flex; align-items: center; gap: 8px; }
@@ -1419,9 +1436,9 @@ body.keyboard-nav .switch-row:focus-visible { background: var(--surface-hover); 
 }
 .drop-menu.is-up { top: auto; bottom: calc(100% - 4px); }
 .drop-menu-info { padding: 6px 9px 8px; color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
-.drop-menu button { display: block; width: 100%; min-height: 32px; padding: 0 9px; border-radius: var(--radius-sm); color: var(--text); font-size: 13px; text-align: left; }
+.drop-menu :is(button, a) { display: block; width: 100%; min-height: 32px; padding: 0 9px; border-radius: var(--radius-sm); color: var(--text); font-size: 13px; text-align: left; text-decoration: none; }
 .drop-menu .is-danger { color: var(--red); }
-body.keyboard-nav .drop-menu button:focus-visible { background: var(--surface-active); }
+body.keyboard-nav .drop-menu :is(button, a):focus-visible { background: var(--surface-active); }
 .drop-empty { margin-top: 22px; text-align: center; color: var(--muted); }
 
 /* ---------- Lightbox ---------- */
@@ -1597,7 +1614,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .pill:not([aria-pressed="true"]):hover { background: var(--fill-hover); color: var(--text); }
   .drop-to:hover { background: rgba(255, 255, 255, 0.06); }
   .drop-preview:hover { border-color: rgba(255, 255, 255, 0.24); }
-  .drop-menu button:hover { background: var(--surface-active); }
+  .drop-menu :is(button, a):hover { background: var(--surface-active); }
   .pop-menu-item:hover { background: var(--surface-active); }
   .pop-menu-item.is-danger:hover { background: color-mix(in srgb, var(--red) 14%, transparent); }
   .lightbox-close:hover { background: var(--fill-hover); color: var(--text); }
@@ -1633,6 +1650,20 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
 @media (max-width: 760px) {
   .bench.has-screen { grid-template-columns: minmax(0, 1fr); }
   .bench.has-screen > .term-tile { min-height: 164px; }
+  /* Until it runs there is nothing to see in it, so it's one line with its button. */
+  .bench .term-tile.is-idle, .bench.has-screen > .term-tile.is-idle { flex-flow: row wrap; align-items: center; min-height: 60px; }
+  .term-tile.is-idle .term-bar { flex: none; min-height: 0; padding: 0 0 0 14px; background: none; border: 0; }
+  .term-tile.is-idle :is(.term-dots, .term-prompt) { display: none; }
+  .term-tile.is-idle .term-foot { flex: 1; order: 1; margin: 0; }
+  .term-tile.is-idle .term-sessions { flex: 1 0 100%; order: 2; }
+  /* One line too, taller while you type. The + stays put meanwhile, so it can't move away under a finger. */
+  .bench-drop .drop-box { flex-flow: row wrap; align-items: flex-start; gap: 0 4px; padding: 7px; }
+  .bench-drop .drop-bar { display: contents; }
+  .bench-drop .drop-bar > span { display: none; }
+  .bench-drop .drop-bar > .btn { order: 2; align-self: flex-end; }
+  .bench-drop .drop-box .drop-area { flex: 1; order: 1; width: 0; min-width: 0; height: 44px; min-height: 44px; padding: 11px 4px; line-height: 22px; text-align: left; }
+  .bench-drop .drop-box :is(.drop-area:focus, .drop-area:not(:placeholder-shown)) { height: 104px; }
+  .bench-drop .drop-upload-status { flex: 1 0 100%; }
   .screen-tile { min-height: 210px; }
   .strip-line { flex-direction: column; }
   .sys-vitals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1803,8 +1834,6 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .machines.is-compact { gap: 10px; }
   .is-compact .machine { --tile-radius: 20px; display: grid; grid-template: "art text top" auto "art text acts" auto / 56px minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; min-height: 100px; padding: 10px 10px 10px 12px; }
   .is-compact :is(.machine-top, .machine-foot) { display: contents; }
-  .is-compact .machine-top > .dot { grid-area: art; place-self: end; z-index: 1; margin: 0 2px 4px 0; box-shadow: 0 0 0 3px #161616; }
-  .is-compact .machine-top > .dot.is-off { background: #161616; box-shadow: inset 0 0 0 1.5px var(--muted), 0 0 0 3px #161616; }
   .is-compact .machine-top-right { grid-area: top; justify-content: flex-end; gap: 6px; }
   .is-compact .machine-top-right :is(.power-btn, .timer-btn) { min-width: 40px; height: 40px; padding: 0 8px; }
   .is-compact .machine-top-right .power-btn .icon { width: 19px; height: 19px; }
@@ -1818,12 +1847,14 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .is-compact .machine-actions :is(.power-btn, a.power-btn) { min-width: 38px; height: 34px; padding: 0 8px; }
   .is-compact .machine-actions :is(.power-btn, a.power-btn) .icon { width: 18px; height: 18px; }
   .is-compact .is-offline .machine-top-right { grid-row: 1 / -1; }
-  .is-compact.is-none .machine { grid-template-columns: 12px minmax(0, 1fr) auto; }
-  .is-compact.is-none .machine-top > .dot { place-self: center start; margin: 0; }
+  .is-compact.is-none .machine { grid-template: "text top" auto "text acts" auto / minmax(0, 1fr) auto; }
   /* With every button of one row hidden, the other row takes the whole height. */
   .is-compact .machine:not(:has(.machine-top-right > *)) .machine-actions { grid-row: 1 / -1; }
   .is-compact .machine:not(:has(.machine-actions > *)) .machine-top-right { grid-row: 1 / -1; }
   .is-compact .machine-top-right:not(:has(> *)) { display: none; }
+  /* With few enough buttons they all fit on one line. */
+  .is-compact .machine:has(.machine-top-right > :only-child):has(.machine-actions > *):not(:has(.machine-actions > :nth-child(3))) { grid-template: "art text acts top" auto / 56px minmax(0, 1fr) auto auto; gap: 6px 8px; min-height: 84px; }
+  .is-compact.is-none .machine:has(.machine-top-right > :only-child):has(.machine-actions > *):not(:has(.machine-actions > :nth-child(3))) { grid-template: "text acts top" auto / minmax(0, 1fr) auto auto; min-height: 68px; }
   .mode-btn {
     height: 36px;
     padding: 0 11px 0 13px;
@@ -1907,6 +1938,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .svc-head .head-bar { flex-wrap: wrap; }
   .svc-head .head-title { flex: 1 1 100%; }
   .svc-head .head-actions { flex: 1; flex-wrap: wrap; }
+  .svc-head .head-actions:not(:has(> :not(.head-tools))) { display: contents; }
   .head-actions .seg-btn { min-height: 40px; padding: 0 15px; font-size: 14px; }
   .head.is-bench .head-bar { gap: 8px; }
   .head.is-bench .head-title { gap: 10px; }
@@ -1915,9 +1947,12 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .head.is-bench .bench-status { font-size: 12.5px; }
   .head.is-bench .head-art { width: 42px; height: 42px; margin: 0; }
   .head.is-bench .head-actions { gap: 8px; }
-  /* Level with the back button: next to the others it would cover the machine's name. */
-  .head.is-bench .head-actions > [data-key="customize"] { position: absolute; top: 0; right: 0; width: 44px; height: 44px; background: var(--phone-btn-bg); border: 1px solid var(--phone-btn-border); color: var(--text); }
-  .head.is-bench .head-actions > [data-key="customize"] .icon { width: 19px; height: 19px; }
+  /* Level with the back button, so the row below is left to what the page is about. */
+  .head-tools { position: absolute; top: 0; right: 0; display: flex; gap: 8px; }
+  :is(.head-tools, .hero-bar, .drop-head-right) > .icon-btn { width: 44px; height: 44px; background: var(--phone-btn-bg); border: 1px solid var(--phone-btn-border); }
+  :is(.head-tools, .hero-bar, .drop-head-right) > .icon-btn:not(.is-active) { color: var(--text); }
+  :is(.head-tools, .hero-bar, .drop-head-right) > .icon-btn.is-open { background: var(--phone-btn-active); }
+  :is(.head-tools, .hero-bar, .drop-head-right) > .icon-btn .icon { width: 19px; height: 19px; }
   .term-bar { gap: 6px; padding: 6px 8px 6px 10px; min-height: 48px; }
   .term-tool {
     min-width: 36px;
@@ -1944,10 +1979,6 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .sys-vitals .vital-line { font-size: 13px; gap: 6px; }
   .sys-vitals .mono { font-size: 12px; }
   .sys-more { padding: 9px 14px 10px; gap: 4px 14px; }
-  /* With only the refresh button, or Customize before it, there's room next to the title. */
-  .svc-head .head-bar:has(.head-actions > :is(:only-child, [data-key="customize"]:first-child)) { flex-wrap: nowrap; }
-  .svc-head .head-bar:has(.head-actions > :is(:only-child, [data-key="customize"]:first-child)) .head-title { flex: 1 1 auto; }
-  .svc-head .head-bar:has(.head-actions > :is(:only-child, [data-key="customize"]:first-child)) .head-actions { flex: none; }
   .section-toggle { min-height: 44px; }
   .wsl-vitals { grid-template-columns: minmax(0, 1fr); }
   .svc-facts { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1973,7 +2004,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .drop-preview { margin: 4px 0 14px 0; max-width: 100%; }
   .drop-preview img { max-height: 240px; }
   .drop-menu { width: 220px; }
-  .drop-menu button { min-height: 44px; font-size: 15px; }
+  .drop-menu :is(button, a) { min-height: 44px; font-size: 15px; }
   .pop-menu { min-width: 204px; }
   .pop-menu-item { min-height: 44px; padding: 0 12px; font-size: 15px; }
   .pop-menu-item .icon { width: 17px; height: 17px; }
@@ -2197,6 +2228,10 @@ const BRANDS = {
   bitwarden: ['#175ddc', 'M3.75 0A3.75 3.75 0 000 3.75v16.5A3.75 3.75 0 003.75 24h16.5A3.75 3.75 0 0024 20.25V3.75A3.75 3.75 0 0020.25 0zm1.36 2.92h13.8c.208 0 .388.076.54.228a.737.737 0 01.227.539v9.2c0 .687-.134 1.367-.401 2.042a7.618 7.618 0 01-.995 1.797 11.097 11.097 0 01-1.413 1.528c-.547.495-1.052.906-1.515 1.234-.464.327-.947.636-1.45.928-.503.291-.86.489-1.072.593-.212.104-.381.184-.51.24a.687.687 0 01-.31.071.688.688 0 01-.312-.072 13.784 13.784 0 01-.51-.24 20.61 20.61 0 01-1.071-.592 19.133 19.133 0 01-1.45-.928 16.457 16.457 0 01-1.515-1.234 11.11 11.11 0 01-1.414-1.528 7.617 7.617 0 01-.994-1.797 5.502 5.502 0 01-.401-2.042v-9.2c0-.208.076-.387.227-.54a.737.737 0 01.54-.227zm6.9 2.3v13.62c.95-.502 1.801-1.05 2.552-1.64 1.877-1.47 2.815-2.907 2.815-4.313V5.22Z'],
 };
 
+// Loaded with the page and kept, so a page that shows it never waits for it.
+const LUMEX_ICON = new Image();
+LUMEX_ICON.src = '/lumex-icon.png';
+
 function serviceIconMarkup(svc) {
   if (Object.hasOwn(BRANDS, svc.icon)) {
     const [color, d, faint] = BRANDS[svc.icon];
@@ -2204,7 +2239,7 @@ function serviceIconMarkup(svc) {
   }
   // A website without a logo of its own gets its first letter.
   if (svc.icon === 'globe' && svc.url) return html`<span class="svc-letter">${[...svc.name][0]?.toUpperCase()}</span>`;
-  if (svc.icon === 'lumex') return html`<img src="/lumex-icon.png" alt="" width="30" height="30" loading="lazy" decoding="async">`;
+  if (svc.icon === 'lumex') return html`<img src="${LUMEX_ICON.src}" alt="" width="30" height="30" decoding="sync">`;
   if (typeof svc.icon === 'string' && /^\/icons\/[a-z0-9][a-z0-9_-]{0,47}\.(png|svg)$/i.test(svc.icon)) {
     return html`<img src="${svc.icon}" alt="" width="30" height="30" loading="lazy" decoding="async">`;
   }
@@ -2940,7 +2975,7 @@ function terminalTile(m) {
   // An open terminal stays through a missed status check. Its own stream says when it's really gone.
   const live = (term?.id === m.id && !term.refused) || (here && own);
   const starting = isBusy(m.id, 'terminal-open') || queued;
-  return html`<section class="term-tile" data-key="terminal" aria-label="Terminal">
+  return html`<section class="term-tile ${live ? '' : 'is-idle'}" data-key="terminal" aria-label="Terminal">
     <div class="term-bar" data-key="bar"><span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Terminal</span>
       ${live && html`<span class="term-enh-slot" data-live data-key="enh"></span>${own && html`<a class="term-tool" data-key="rex" href="${own.url}" title="Open in Rex">Rex</a>`}<button type="button" class="term-tool" data-key="full" data-act="terminal-full" data-id="${m.id}" aria-label="Expand terminal" title="Expand">${icon('expand', 'icon-sm')}</button>`}</div>
     ${live ? html`<div class="term-live" data-live data-key="live-${m.id}" data-term="${m.id}"></div>`
@@ -3267,13 +3302,14 @@ function placePhoneScreen() {
 function screenTile(m) {
   if (!isScreenLink(m.remote?.url) || (!m.online && !m.macAddress)) return '';
   const queued = Boolean(state.screenWake[m.id]);
+  const off = m.online && phoneScreenUrl(m) && m.screenShare?.on === false;
   const controls = !m.online ? button('screen-wake', m.id, 'Wake & open', { cls: 'btn-primary', busy: queued, busyLabel: 'Waking…' })
-    : html`${phoneScreenUrl(m) && m.screenShare?.on === false ? button('screen-on', m.id, 'Turn on & open', { cls: 'btn-primary', busy: isBusy(m.id, 'screen-share'), busyLabel: 'Turning on…' })
+    : html`${off ? button('screen-on', m.id, 'Turn on & open', { cls: 'btn-primary', busy: isBusy(m.id, 'screen-share'), busyLabel: 'Turning on…' })
       : phoneScreenUrl(m) ? button('screen-open', m.id, 'Open screen', { cls: 'btn-primary' })
       : html`<a class="btn btn-primary" data-key="open" href="${m.remote.url}" ${new Safe(isTouchDevice() ? '' : 'target="_blank" rel="noopener"')} aria-label="Open the screen of ${m.name}">Open screen</a>`}
       ${isWindowsAppLink(m.remote.appUrl) && html`<a class="btn" data-key="app" href="${m.remote.appUrl}" aria-label="Open ${m.name} in Windows App">Windows App</a>`}`;
   return html`<section class="screen-tile ${m.online ? '' : 'is-asleep'}" data-key="screen" aria-label="Screen">
-    <div class="screen-label" data-key="label"><span class="dot ${m.online ? '' : 'is-off'}"></span>${m.online ? 'Live screen' : queued ? 'Opens when awake' : 'Screen offline'}</div>
+    <div class="screen-label" data-key="label"><span class="dot ${m.online && !off ? '' : 'is-off'}"></span>${off ? 'Screen off' : m.online ? 'Live screen' : queued ? 'Opens when awake' : 'Screen offline'}</div>
     ${isPc(m) ? html`<svg class="screen-mark" data-key="mark" data-icon="mark-pc" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M2 2h7.500v7.500H2zM10.500 2H18v7.500h-7.500zM2 10.500h7.500V18H2zM10.500 10.500H18V18h-7.500z"/></svg>`
       : html`<span class="screen-mark" data-key="mark">${icon('mac')}</span>`}
     <div class="screen-actions" data-key="actions">${controls}</div>
@@ -3346,6 +3382,7 @@ function powerControl(m) {
   </div>`;
 }
 
+const timerSection = (id) => `timer:${id}`; // in state.openSections
 const timerActive = (m) => Boolean(m.autoShutdown && m.autoShutdown.mode !== 'off');
 function timerButton(m, open = false) {
   if (!m.online) return '';
@@ -3443,8 +3480,9 @@ document.addEventListener('error', (e) => {
   setTimeout(() => { state.noArtwork.delete(id); scheduleRender(); }, 60_000);
 }, true);
 
-/** The dot and the line under the name on a machine's card: what it's busy with, else what's wrong, else how it's doing. */
-function machineStatus(m) {
+/** The dot and the line under the name on a machine's card: what it's busy with, else what's wrong, else how it's doing.
+    `mode`: also say the energy mode, for cards without its button. */
+function machineStatus(m, { mode = false } = {}) {
   const wakePhase = wakePhaseOf(m);
   const busy = wakePhase ? (wakePhase === 'waking' ? 'Waking…' : 'Starting…')
     : isBusy(m.id, 'restart') || state.restarting[m.id] || m.restarting ? 'Restarting…'
@@ -3456,8 +3494,7 @@ function machineStatus(m) {
   const alert = alerts.find((n) => n.bad) || alerts[0];
   if (alert) return { tone: alert.bad ? 'is-bad' : 'is-warn', text: noticeText(m, alert) };
   if (isPc(m)) {
-    const mode = MODES.find((x) => x.id === m.mode)?.name || 'Online';
-    return { tone: '', text: `${mode} · ${isMachineStreaming(m) ? 'Streaming' : 'Awake'}` };
+    return { tone: '', text: [isMachineStreaming(m) ? 'Streaming' : 'Awake', mode && MODES.find((x) => x.id === m.mode)?.short].filter(Boolean).join(' · ') };
   }
   const detail = m.battery?.present && !m.battery.onAc ? `Battery ${num(m.battery.pct, '%')}` : m.services?.Tailscale ? 'Tailscale' : m.sshReachable ? 'SSH' : '';
   return { tone: '', text: ['Online', detail].filter(Boolean).join(' · ') };
@@ -3490,10 +3527,9 @@ function machineCard(m, { art = true, shows = () => true } = {}) {
   const timerOpen = shows('timer') && isPc(m) && m.online && state.timerOpen === m.id && !confirmingPower;
   const modeOpen = shows('mode') && isPc(m) && m.online && state.modeOpen === m.id && !confirmingPower && !timerOpen;
   const popOpen = confirmingPower || timerOpen || modeOpen;
-  const { tone, text } = machineStatus(m);
+  const { tone, text } = machineStatus(m, { mode: !shows('mode') });
   return html`<article class="machine ${m.online ? '' : 'is-offline'} ${popOpen ? 'is-pop-open' : ''}" data-key="m-${m.id}" data-hue="${machineHue(m)}">
     <div class="machine-top" data-key="top">
-      <span class="dot ${tone}" data-key="dot" title="${text}"></span>
       <div class="machine-top-right" data-key="controls">
         ${shows('mode') && modeControl(m)}
         ${!isPc(m) && m.online && m.keepAwake && html`<span class="machine-tag" data-key="awake" title="Kept awake">Awake</span>`}
@@ -3505,7 +3541,7 @@ function machineCard(m, { art = true, shows = () => true } = {}) {
     <div class="machine-foot" data-key="foot">
       <div class="machine-text" data-key="text">
         <h2><a href="#/${encodeURIComponent(m.id)}">${machineLabel(m)}</a></h2>
-        <p class="machine-sub ${tone === 'is-warn' || tone === 'is-bad' ? tone : ''}" title="${text}">${text}</p>
+        <p class="machine-sub ${tone === 'is-warn' || tone === 'is-bad' ? tone : ''}" title="${text}"><span class="dot ${tone}" data-key="dot"></span><span data-key="text">${text}</span></p>
       </div>
       <div class="machine-actions" data-key="actions">
         ${shows('screen') && screenButton(m)}
@@ -3654,17 +3690,20 @@ const CARD_CONTROLS = [
   { id: 'chat', label: 'Ask in T3 Code' },
   { id: 'files', label: 'Files' },
 ];
+/** On a phone, Overview's small cards leave these to the Machines tab and the machine's page until they're turned on. */
+const LEFT_OUT_ON_PHONE = ['mode', 'chat', 'files'];
+const cardControlDefault = (surface, id) => !(surface === 'overview-cards' && isPhone() && LEFT_OUT_ON_PHONE.includes(id));
 
 /** `surface` holds what the cards show; see machineCardsGroup. `compact`: whether an automatic picture is the small one on a phone. */
 function machineCards(list, surface, compact) {
   const picture = layoutOption(surface, 'picture', 'auto');
-  const card = { art: picture !== 'none', shows: (id) => layoutOption(surface, id, true) };
+  const card = { art: picture !== 'none', shows: (id) => layoutOption(surface, id, cardControlDefault(surface, id)) };
   const size = picture === 'auto' ? (compact ? 'is-compact' : '') : picture === 'large' ? '' : `is-compact is-${picture}`;
   return list.length > 0 && html`<section class="machines ${size} ${list.length === 4 ? 'is-even' : ''}" data-key="machines" aria-label="Machines">${list.map((m) => machineCard(m, card))}</section>`;
 }
 const machineCardsGroup = (surface, list, sub) => ({ surface, title: 'Machine cards', items: [], options: list.length ? [
   { key: 'picture', label: 'Picture', sub, value: 'auto', choices: PICTURE_SIZES },
-  ...CARD_CONTROLS.filter((c) => !c.pc || list.some(isPc)).map(({ id, label, sub: note }) => ({ key: id, label, sub: note, value: true })),
+  ...CARD_CONTROLS.filter((c) => !c.pc || list.some(isPc)).map(({ id, label, sub: note }) => ({ key: id, label, sub: note, value: cardControlDefault(surface, id) })),
 ] : [] });
 
 function overview() {
@@ -3734,13 +3773,9 @@ function accountRow(a) {
   const extra = state.accountsAll && [a.login, a.projects.join(', '), a.note].filter(Boolean).join(' · ');
   return html`<div class="row is-tall svc-row" data-key="acc-${a.id}">
     ${a.logo ? html`<span class="svc-icon acc-logo" data-key="logo" aria-hidden="true"><img src="/api/accounts/logo/${a.logo}" alt="" width="30" height="30" loading="lazy" decoding="async"></span>` : appTile(a.name)}
-    <span class="row-main"><span class="svc-name">${a.url ? html`<a class="svc-name-link" href="${webUrl(a.url)}" target="_blank" rel="noopener noreferrer">${a.name}</a>` : a.name}</span>
+    <span class="row-main"><span class="svc-name"><button type="button" class="svc-name-link" data-key="edit" data-act="account-edit" data-id="${a.id}" aria-label="Edit ${a.name}">${a.name}</button></span>
       <span class="svc-status">${a.due?.soon && html`<span class="dot is-warn"></span>`}<span>${[accountDueText(a), accountCost(a)].filter(Boolean).join(' · ') || 'No billing details'}</span></span>
       ${extra && html`<span class="acc-extra">${extra}</span>`}</span>
-    <div class="svc-actions acc-actions">
-      ${a.billingUrl && html`<a class="icon-btn" data-key="billing" href="${webUrl(a.billingUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Billing for ${a.name}" title="Billing">${icon('card', 'icon-sm')}</a>`}
-      <button type="button" class="icon-btn" data-key="edit" data-act="account-edit" data-id="${a.id}" aria-label="Edit ${a.name}" title="Edit">${icon('edit', 'icon-sm')}</button>
-    </div>
   </div>`;
 }
 
@@ -3749,6 +3784,10 @@ function accountForm(a) {
   const input = (name, label, value, attrs = '', cls = '') => html`<label class="${cls}" data-key="${name}"><span>${label}</span><input class="field" name="${name}" value="${value ?? ''}" autocomplete="off" ${new Safe(attrs)}></label>`;
   const select = (name, label, options, value) => html`<label data-key="${name}"><span>${label}</span><select class="field" name="${name}">${options.map(([id, text]) => html`<option value="${id}" ${new Safe((value ?? '') === id ? 'selected' : '')}>${text}</option>`)}</select></label>`;
   return html`<form class="acc-form" data-key="form-${a?.id || 'new'}" data-account-form="${a?.id || 'new'}" novalidate>
+    ${(a?.url || a?.billingUrl) && html`<div class="is-wide acc-links" data-key="links">
+      ${a.url && html`<a class="btn" data-key="open" href="${webUrl(a.url)}" target="_blank" rel="noopener noreferrer">${icon('external', 'icon-sm')}Open website</a>`}
+      ${a.billingUrl && html`<a class="btn" data-key="billing" href="${webUrl(a.billingUrl)}" target="_blank" rel="noopener noreferrer">${icon('card', 'icon-sm')}Billing</a>`}
+    </div>`}
     ${input('name', 'Name', v.name, 'maxlength="80"')}
     ${select('category', 'Category', ACCOUNT_CATEGORIES, v.category)}
     ${input('url', 'Link', v.url, 'inputmode="url" autocapitalize="off" spellcheck="false" placeholder="example.com/dashboard"')}
@@ -3806,7 +3845,11 @@ function accountsSection() {
     total && `About ${total} per month.`,
     accounts.length > 0 && !reminderDevices && 'To get renewal reminders, turn on notifications in Drop on your phone.',
   ].filter(Boolean).join(' ');
-  const action = html`<div class="group-actions"><a class="btn btn-ghost" data-key="bitwarden" href="bitwarden://" title="Open the Bitwarden app">${serviceIconMarkup({ icon: 'bitwarden' })}Bitwarden</a>${button('account-import', '', 'Import', { cls: 'btn-ghost' })}${button('account-new', '', 'Add', { cls: 'btn-ghost' })}</div>`;
+  const menuOpen = state.dropMenuId === 'accounts';
+  const action = html`<div class="group-actions">${button('account-new', '', 'Add', { cls: 'btn-ghost' })}<div class="row-menu" data-key="menu-wrap">
+    <button type="button" class="icon-btn" data-key="more" data-act="drop-menu" data-id="accounts" aria-expanded="${menuOpen ? 'true' : 'false'}" aria-label="More for Accounts">${icon('more', 'icon-sm')}</button>
+    ${menuOpen && html`<div class="drop-menu ${state.dropMenuUp ? 'is-up' : ''}" data-key="menu"><a data-key="bitwarden" href="bitwarden://">${serviceIconMarkup({ icon: 'bitwarden' })}Open Bitwarden</a><button type="button" data-key="import" data-act="account-import">${icon('upload')}Import</button></div>`}
+  </div></div>`;
   return html`<div class="overview-section" data-key="accounts">${group('accounts-group', 'Accounts', body, { action, note })}</div>`;
 }
 
@@ -4223,13 +4266,6 @@ function needsBiometricSetup() {
   return canOfferBrowserWebAuthn() && !state.drop?.webauthn?.enrolled;
 }
 
-function biometricButton() {
-  if (!canOfferBrowserWebAuthn()) return '';
-  const enrolled = Boolean(state.drop?.webauthn?.enrolled);
-  const label = enrolled ? 'Biometric unlock on for secrets' : 'Set up biometric unlock for secrets';
-  return html`<button type="button" class="icon-btn ${enrolled ? 'is-active' : ''}" id="dropBioBtn" data-key="drop-bio" data-act="drop-device-toggle" aria-pressed="${enrolled ? 'true' : 'false'}" aria-label="${label}" title="${label}">${icon('lock')}</button>`;
-}
-
 function dropDevicePanel() {
   const devices = dropDevices();
   const me = resolvedThisDeviceId();
@@ -4258,6 +4294,7 @@ function dropDevicePanel() {
         </div>`;
       })}
     </div>
+    ${pushSetting()}
     ${showBio && html`<div class="device-bio" data-key="drop-bio-section">
       <div class="device-bio-info">
         <div class="device-bio-title">Biometric unlock for secrets</div>
@@ -4294,18 +4331,18 @@ function dropDevicePanel() {
   </section>`;
 }
 
-function pushButton() {
-  if (document.documentElement.classList.contains('fleet-app')) return '';
-  if (state.pushStatus === 'unsupported') return '';
+/** Drop notifications on this device, as a row in the Devices panel. */
+function pushSetting() {
+  if (document.documentElement.classList.contains('fleet-app') || state.pushStatus === 'unsupported') return '';
   const isOn = state.pushStatus === 'on';
   const isDenied = state.pushStatus === 'denied';
-  const label = isOn
-    ? 'Drop notifications on. Click to turn off'
-    : isDenied
-      ? 'Notifications blocked in Settings'
-      : 'Enable Drop notifications';
-  const title = isOn ? 'Notifications on' : isDenied ? 'Notifications blocked' : 'Enable notifications';
-  return html`<button type="button" class="icon-btn ${isOn ? 'is-active' : ''}" id="dropPushBtn" data-key="drop-push" data-act="drop-push-toggle" aria-pressed="${isOn ? 'true' : 'false'}" aria-label="${label}" title="${title}" ${new Safe(state.pushBusy ? 'disabled' : '')}>${state.pushBusy ? spinner() : icon(isDenied ? 'bellOff' : 'bell')}</button>`;
+  return html`<div class="device-bio" data-key="drop-push-section">
+    <div class="device-bio-info">
+      <div class="device-bio-title">Notifications</div>
+      <div class="device-bio-sub">${isDenied ? "Blocked in this device's settings." : isOn ? 'On for this device.' : 'Tell this device when something is sent to it.'}</div>
+    </div>
+    <button type="button" class="btn ${isOn || isDenied ? '' : 'btn-primary'}" id="dropPushBtn" data-key="drop-push" data-act="drop-push-toggle" aria-label="${isOn ? 'Turn off' : 'Turn on'} Drop notifications" ${new Safe(state.pushBusy ? 'disabled' : '')}>${state.pushBusy ? spinner() : isOn ? 'Turn off' : 'Turn on'}</button>
+  </div>`;
 }
 
 function shrinkPills(kind, list) {
@@ -4399,7 +4436,7 @@ function dropPage() {
       </header>
       <div class="drop-empty" data-key="drop-locked">
         <p>This device isn’t authorized for Drop.</p>
-        <p>To add it, open Drop on an authorized device and choose the device button.</p>
+        <p>To add it, open Drop on an authorized device and choose Devices.</p>
         ${identity && html`<p class="mono">${identity}</p>`}
       </div>`;
   }
@@ -4507,9 +4544,7 @@ function dropPage() {
       <div class="drop-head ${state.dropDeviceOpen ? 'is-open' : ''}">
         <h1>Drop</h1>
         <div class="drop-head-right">
-          ${meObj && biometricButton()}
-          ${meObj && pushButton()}
-          ${meObj && html`<button type="button" class="icon-btn ${state.dropDeviceOpen ? 'is-open' : ''}" id="dropDeviceBtn" data-key="drop-device" data-act="drop-device-toggle" aria-haspopup="dialog" aria-expanded="${state.dropDeviceOpen ? 'true' : 'false'}" aria-label="Devices. This is ${meObj.name}" title="Devices">${icon(deviceIconName(meObj.kind))}</button>`}
+          ${meObj && html`<button type="button" class="btn ${state.dropDeviceOpen ? 'is-open' : ''}" id="dropDeviceBtn" data-key="drop-device" data-act="drop-device-toggle" aria-haspopup="dialog" aria-expanded="${state.dropDeviceOpen ? 'true' : 'false'}" aria-label="Devices. This is ${meObj.name}" title="Devices, notifications and biometric unlock">${icon(deviceIconName(meObj.kind), 'icon-sm')}Devices</button>`}
           ${state.data && customizeButton('drop')}
           ${mobileRefreshButton()}
         </div>
@@ -4736,8 +4771,10 @@ function machinePage(m) {
   const controlsShown = m.online ? arranged(own('controls'), controls) : [];
   const wsl = wslSections(m);
   const hasWsl = isPc(m) && (!m.online || m.wsl);
+  const controlsSection = { id: 'controls', label: 'Controls', fits: controls.length, body: controlsShown.length > 0 && group('controls', 'Controls', controlsShown.map((it) => it.body())) };
   const sections = [
     { id: 'system', label: 'System stats', fits: true, body: machineVitals(m, stats) },
+    ...(isPc(m) ? [controlsSection] : []), // the energy mode is used daily; a Mac's switches rarely
     { id: 'bench', label: 'Tiles', sub: tiles.map((t) => t.label).join(', '), fits: tiles.length, body: machineBench(m, tiles) },
     { id: 'services', label: 'Services', sub: inStrip && 'Beside the apps', fits: svcs.length, body: !inStrip && svcShown.length > 0 && group('services', 'Services', svcShown) },
     { id: 'wsl', label: 'WSL', fits: hasWsl, body: wsl.main, alert: wsl.alert },
@@ -4746,7 +4783,7 @@ function machinePage(m) {
     { id: 'wsl-images', label: 'Docker images', fits: hasWsl, body: wsl.images },
     { id: 'drops', label: 'Recent drops', fits: showsDrops(m), body: machineRecentDrops(m) },
     { id: 'network', label: 'Network', fits: network.length, body: networkShown.length > 0 && group('network', 'Network', networkShown) },
-    { id: 'controls', label: 'Controls', fits: controls.length, body: controlsShown.length > 0 && group('controls', 'Controls', controlsShown.map((it) => it.body())) },
+    ...(isPc(m) ? [] : [controlsSection]),
   ].filter((it) => it.fits);
   const svcItems = (list) => list.map((svc) => ({ id: svc.id, label: svc.name, icon: serviceIconMarkup(svc) }));
   // One thing on its own is already covered by its section, unless it was hidden here while there were more.
@@ -4776,8 +4813,8 @@ function machinePage(m) {
       <div class="head-bar">
         <div class="head-title"><span class="head-art ${m.online ? '' : 'is-offline'}" data-key="art">${machineArt(m, 52)}</span><div class="head-copy"><h1>${machineLabel(m)}</h1><span class="bench-status"><span class="dot ${m.online ? '' : 'is-off'}"></span>${status}</span></div></div>
         <div class="head-actions">
-          <div class="action-capsule" data-key="head-cap">${chatButton(m)}${filesButton(m)}${mobileRefreshButton()}</div>
-          ${customizeButton(page)}
+          <div class="action-capsule" data-key="head-cap">${chatButton(m)}${filesButton(m)}</div>
+          <div class="head-tools" data-key="head-tools">${customizeButton(page)}${mobileRefreshButton()}</div>
           ${powerControl(m)}
         </div>
       </div>
@@ -4823,7 +4860,7 @@ function wslContainerMenu(m, c) {
   const ops = ['running', 'restarting', 'paused'].includes(c.state) ? ['restart', 'stop'] : ['start'];
   return html`<div class="row-menu" data-key="menu-wrap">
     <button type="button" class="icon-btn" data-key="more" data-act="drop-menu" data-id="${key}" aria-expanded="${open ? 'true' : 'false'}" aria-label="More for ${c.name}" ${new Safe(busy ? 'disabled' : '')}>${busy ? spinner() : icon('more', 'icon-sm')}</button>
-    ${open && html`<div class="drop-menu ${state.dropMenuUp ? 'is-up' : ''}" data-key="menu">${ops.map((op) => html`<button type="button" data-key="${op}" data-act="wsl-container" data-id="${m.id}" data-arg="${op}:${c.name}">${icon(CONTAINER_OPS[op][0])}${CONTAINER_OPS[op][1]}</button>`)}</div>`}
+    ${open && html`<div class="drop-menu ${state.dropMenuUp ? 'is-up' : ''}" data-key="menu"><p class="drop-menu-info" data-key="info">${[c.project !== c.name && c.project, c.image].filter(Boolean).join(' · ')}</p>${ops.map((op) => html`<button type="button" data-key="${op}" data-act="wsl-container" data-id="${m.id}" data-arg="${op}:${c.name}">${icon(CONTAINER_OPS[op][0])}${CONTAINER_OPS[op][1]}</button>`)}</div>`}
   </div>`;
 }
 
@@ -4833,7 +4870,7 @@ function wslContainerRow(m, c) {
   return wslRow(m, {
     key: `ctr-${c.name}`,
     name: c.name,
-    sub: [c.project !== c.name && c.project, c.image, c.status].filter(Boolean).join(' · '),
+    sub: c.status,
     ports: c.ports,
     on,
     tone: unhealthy ? 'is-warn' : '',
@@ -4882,6 +4919,18 @@ function wslSections(m) {
   };
 }
 
+/** One line while the timer is off. Its choices show once that is pressed, and for as long as a timer runs. */
+function timerSetting(m) {
+  const id = timerSection(m.id);
+  const active = timerActive(m);
+  const open = active || Boolean(state.openSections[id]);
+  return html`<div class="control" data-key="timer">
+    ${active ? html`<div class="control-line" data-key="line"><span>Auto-shutdown</span><span>${timerStatusText(m.autoShutdown)}</span></div>`
+      : html`<button type="button" class="control-line control-toggle" data-key="toggle" data-act="toggle-section" data-id="${id}" aria-expanded="${open ? 'true' : 'false'}"><span>Auto-shutdown</span><span>${!open && 'Off'}${icon('down', 'icon-sm')}</span></button>`}
+    ${open && timerSegments(m)}
+  </div>`;
+}
+
 /** The controls this machine has. Those it can't report on while it's offline are listed too, for the editor. */
 function machineControls(m) {
   if (!isPc(m)) {
@@ -4900,10 +4949,7 @@ function machineControls(m) {
       <div class="control-line"><span>Energy mode</span><span>${pendingModeOf(m) ? 'Switching…' : MODES.find((x) => x.id === m.mode)?.about || m.mode}</span></div>
       ${modeSegments(m)}
     </div>` },
-    { id: 'timer', label: 'Auto-shutdown', body: () => html`<div class="control" data-key="timer">
-      <div class="control-line"><span>Auto-shutdown</span><span>${timerStatusText(m.autoShutdown)}</span></div>
-      ${timerSegments(m)}
-    </div>` },
+    { id: 'timer', label: 'Auto-shutdown', body: () => timerSetting(m) },
   ];
 }
 
@@ -4924,8 +4970,14 @@ const machineApps = (m) => arranged(machineSurface(m, 'apps'), m.apps);
 function appStrip(m, service) {
   if (!m.apps) return '';
   const editing = state.appEdit?.id === m.id;
-  const toggle = editing || !m.apps.length
-    ? button(editing ? 'apps-done' : 'apps-edit', m.id, editing ? 'Done' : 'Add apps', { cls: 'btn-ghost' })
+  if (!m.apps.length && !editing) {
+    return html`<div class="app-strip-none" data-key="apps">
+      ${service?.length > 0 && html`<div class="card" data-key="service">${service}</div>`}
+      ${button('apps-edit', m.id, 'Add apps')}
+    </div>`;
+  }
+  const toggle = editing
+    ? button('apps-done', m.id, 'Done', { cls: 'btn-ghost' })
     : html`<button type="button" class="icon-btn" data-key="apps-edit" data-act="apps-edit" data-id="${m.id}" aria-label="Edit apps" title="Edit apps">${icon('edit', 'icon-sm')}</button>`;
   return html`<section class="app-strip card" data-key="apps" aria-label="Apps">
     <div class="strip-line" data-key="line">
@@ -4998,7 +5050,7 @@ function machineDropBox(m) {
   const hasText = text.trim() !== '';
   return html`<section class="bench-drop" data-key="drop" aria-label="Drop to ${m.name}">
     <div class="drop-box ${state.dropDrag ? 'is-dragover' : ''} ${hasText ? 'has-text' : ''}" data-key="box">
-      <textarea class="drop-area" id="machineText-${m.id}" data-machine-text="${m.id}" data-key="text" aria-label="Text or link to send to ${m.name}" placeholder="${isTouchDevice() ? 'Paste or type' : 'Drop, paste or type'}">${text}</textarea>
+      <textarea class="drop-area" id="machineText-${m.id}" data-machine-text="${m.id}" data-key="text" aria-label="Text or link to send to ${m.name}" placeholder="Send to ${m.name}">${text}</textarea>
       ${state.dropUpload && html`<div class="drop-upload-status" data-key="progress"><span>Uploading ${state.dropUpload.name} · ${state.dropUpload.pct}%</span>${meter(state.dropUpload.pct)}</div>`}
       <div class="drop-bar" data-key="bar">
         <div class="drop-bar-left">
@@ -5215,23 +5267,29 @@ function servicePage(svc) {
       body: html`<div><dt>${f.label}</dt><dd class="${toneClass(f.tone)}">${f.at ? ago(f.at) : f.value}</dd></div>`,
     })),
   ] : [];
+  const usage = svc.usage;
   let shownFacts = arranged(factSurface, factItems, { all: true }).filter((f) => f.warn || (isShown(surface, FACTS_ID) && isShown(factSurface, f.id)));
   if (shownFacts.every((f) => f.id === STATUS_ID)) shownFacts = []; // the header shows it, like on pages without facts
-  const statusInHead = !shownFacts.some((f) => f.id === STATUS_ID);
+  const usageShown = Boolean(usage) && (Boolean(toneClass(usage.tone)) || isShown(surface, FACTS_ID));
+  const statusInHead = !shownFacts.some((f) => f.id === STATUS_ID) && !(usageShown && svc.running);
   // Sections without an id are numbered by the Hub, which changes when one before them is gone. The title doesn't.
   const sectionItems = withUniqueIds(sections, (s) => /^sec-\d+$/.test(s.id) ? s.title : s.id).map(([id, s]) => {
     const openKey = s.collapsed && /^[\w-]{1,35}$/.test(id) && `open-${id}`;
     return { id, label: s.title, locked: s.id === 'error', openKey, body: () => renderServiceSection({ ...s, id }, svc, m, Boolean(openKey && layoutOption(surface, openKey, false))) };
   });
   const blocks = [
-    facts.length > 0 && { id: FACTS_ID, label: 'Key facts', sub: hiddenWarning(surface, FACTS_ID, factItems.some((f) => f.warn)), body: () => html`<dl class="card svc-facts" data-key="svc-facts">${shownFacts.map((f) => f.body)}</dl>` },
+    usage ? { id: FACTS_ID, label: usage.label, sub: hiddenWarning(surface, FACTS_ID, toneClass(usage.tone)), body: () => html`<div class="card svc-usage" data-key="svc-usage" data-hue="${serviceHue(svc)}">
+      <div class="svc-usage-line"><strong>${usage.value}</strong>${usage.note && html`<span class="${toneClass(usage.tone)}">${usage.note}</span>`}</div>${meter(usage.pct, toneClass(usage.tone))}
+      ${shownFacts.length > 0 && html`<dl class="svc-facts" data-key="svc-facts">${shownFacts.map((f) => f.body)}</dl>`}
+    </div>` }
+    : facts.length > 0 && { id: FACTS_ID, label: 'Key facts', sub: hiddenWarning(surface, FACTS_ID, factItems.some((f) => f.warn)), body: () => html`<dl class="card svc-facts" data-key="svc-facts">${shownFacts.map((f) => f.body)}</dl>` },
     ...sectionItems,
   ].filter(Boolean);
-  const shownBlocks = arranged(surface, blocks, { all: true }).filter((b) => b.id === FACTS_ID ? shownFacts.length > 0 : b.locked || isShown(surface, b.id));
+  const shownBlocks = arranged(surface, blocks, { all: true }).filter((b) => b.id === FACTS_ID ? usageShown || shownFacts.length > 0 : b.locked || isShown(surface, b.id));
   const openOptions = sectionItems.filter((s) => s.openKey).map((s) => ({ key: s.openKey, label: `Open ${s.label} by default`, value: false }));
   // An id the Hub wouldn't accept in a layout name just can't be customized. A saved layout can always be reset.
   const canCustomize = /^[a-z0-9:_-]{1,106}$/i.test(svc.id)
-    && (facts.length > 0 || sections.length > 1 || openOptions.length > 0 || [surface, factSurface].some((s) => layoutOf(s) !== NO_LAYOUT));
+    && (usage || facts.length > 0 || sections.length > 1 || openOptions.length > 0 || [surface, factSurface].some((s) => layoutOf(s) !== NO_LAYOUT));
   const external = (link, key) => link && webUrl(link.url) && html`<a class="btn" data-key="${key}" href="${webUrl(link.url)}" target="_blank" rel="noopener">${link.label}</a>`;
 
   return html`
@@ -5255,9 +5313,7 @@ function servicePage(svc) {
           ${state.confirm !== `remove:${svc.id}` && headControls}
           ${removeControl(svc)}
           ${svc.panel && html`<button type="button" class="btn" data-key="svc-panel" data-act="svc-panel" data-id="${svc.id}" aria-haspopup="dialog">${svc.panel.label}</button>`}
-          ${pinButton(svc)}
-          ${canCustomize && customizeButton(surface)}
-          ${mobileRefreshButton()}
+          <div class="head-tools" data-key="head-tools">${pinButton(svc)}${canCustomize && customizeButton(surface)}${mobileRefreshButton()}</div>
         </div>
       </div>
       ${connectionNotice()}
@@ -6192,7 +6248,10 @@ const actions = {
     if (!preset) return;
     state.timerOpen = null;
     return run(id, 'auto-shutdown', { mode: preset.mode, minutes: preset.minutes }, {
-      onDone: (res) => toast(res?.message || 'Auto-shutdown updated.'),
+      onDone: (res) => {
+        delete state.openSections[timerSection(id)]; // stays open by itself while a timer runs
+        toast(res?.message || 'Auto-shutdown updated.');
+      },
     });
   },
   'toggle-timer': (id) => {

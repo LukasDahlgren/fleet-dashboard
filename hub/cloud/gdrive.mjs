@@ -40,10 +40,13 @@ export default {
         : almostFull ? { tone: 'warn', title: 'Storage is almost full', text: `${storageSize(Math.max(0, total - used))} left. Gmail stops receiving mail when it runs out.`, link: manage }
         : null,
       // Without a limit there is no total.
-      facts: total ? [
-        { label: 'Free', value: storageSize(Math.max(0, total - used)), ...(almostFull && { tone: 'warn' }) },
-        { label: 'Total', value: storageSize(total) },
-      ] : [],
+      usage: total ? {
+        label: 'Storage',
+        value: `${storageSize(used)} of ${storageSize(total)}`,
+        note: `${storageSize(Math.max(0, total - used))} free`,
+        pct: used / total * 100,
+        ...(almostFull && { tone: 'warn' }),
+      } : null,
       sections: [{
         id: 'storage',
         title: 'Used by',
