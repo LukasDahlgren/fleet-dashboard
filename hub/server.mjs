@@ -1810,11 +1810,11 @@ function createServer() {
           return result ? sendJson(res, 200, result) : sendJson(res, 404, { error: 'Unknown app.' });
         }
         if (target === 'sources') {
-          const sources = await updates.sources(app, { fresh: true });
-          return sources ? sendJson(res, 200, { sources }) : sendJson(res, 404, { error: 'Unknown app.' });
+          const data = await updates.sourcesWithStatus(app, { fresh: true });
+          return data ? sendJson(res, 200, data) : sendJson(res, 404, { error: 'Unknown app.' });
         }
-        const { source = null } = (await readJsonBody(req)) || {};
-        const started = await updates.start(app, target, source);
+        const { source = null, noLaunch = false, ifNeeded = false } = (await readJsonBody(req)) || {};
+        const started = await updates.start(app, target, source, { noLaunch: noLaunch === true, ifNeeded: ifNeeded === true });
         return sendJson(res, started.status, started.error ? { error: started.error } : { ok: true });
       } catch (err) {
         return sendJson(res, 500, { error: String(err?.message || err) });

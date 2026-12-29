@@ -11,6 +11,7 @@ import { REPO_RE, draftLink } from './t3.mjs';
 
 const exec = promisify(execFile);
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const HASH_RE = /^[0-9a-f]{40}$/;
 // As in T3Link.swift: only a draft, never pairing or another link.
 const DRAFT_RE = /^t3code:\/\/new\?repo=[A-Za-z0-9.\-_%]+&prompt=[^&#\s]+$/;
 const LIST_MS = 60_000;
@@ -57,22 +58,41 @@ export function cleanApps(raw) {
       needs: (Array.isArray(t.needs) ? t.needs : []).filter((id) => ID_RE.test(id)),
       steps: Object.entries(t.steps || {}).filter(([match, name]) => match && text(name, 40)).map(([match, name]) => [match, text(name, 40)]),
     }));
-    return ID_RE.test(app?.id) && targets.length ? { id: app.id, name: text(app.name, 60) || app.id, check: app.check === true, sources: app.sources === true, parallel: app.parallel === true, commitUrl: commitLink(app), targets } : null;
+    return ID_RE.test(app?.id) && targets.length ? { id: app.id, name: text(app.name, 60) || app.id, check: app.check === true, sources: app.sources === true, status: app.status === true, noLaunch: app.noLaunch === true, parallel: app.parallel === true, commitUrl: commitLink(app), targets } : null;
   }).filter(Boolean);
 }
 
-/** The versions in `update-app <app> --sources --json`. */
+/** The versions in `update-app <app> --sources --json` (or `--status --json`). */
 export function cleanSources(raw) {
   return (Array.isArray(raw) ? raw : []).filter((s) => ID_RE.test(s?.id)).slice(0, 30).map((s) => ({
     id: s.id,
     name: text(s.name, 100) || s.id,
     where: ['github', 'air', 'latest'].includes(s.where) ? s.where : 'pc',
+    commit: text(s.commit, 40) || null,
     committedAt: Number.isNaN(Date.parse(s.committedAt)) ? null : s.committedAt,
     ahead: count(s.ahead),
     behind: count(s.behind),
     dirty: count(s.dirty),
     targets: (Array.isArray(s.targets) ? s.targets : []).filter((id) => ID_RE.test(id)),
+    installed: (Array.isArray(s.installed) ? s.installed : []).filter((id) => ID_RE.test(id)),
+    tree: HASH_RE.test(s.tree || '') ? s.tree : null,
   }));
+}
+
+/** Which version each target currently has, from `update-app <app> --status --json`. */
+export function cleanInstalled(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [target, info] of Object.entries(raw)) {
+    if (!ID_RE.test(target) || !info || typeof info !== 'object') continue;
+    if (!['known', 'unknown', 'none', 'away'].includes(info.state)) continue;
+    const name = text(info.name, 100);
+    const commit = text(info.commit, 40);
+    const dirty = count(info.dirty);
+    const at = Number.isNaN(Date.parse(info.at)) ? null : info.at;
+    out[target] = { state: info.state, ...(name ? { name } : {}), ...(commit ? { commit } : {}), ...(dirty ? { dirty } : {}), ...(at ? { at } : {}) };
+  }
+  return out;
 }
 
 /** A line of the log without what npm and temporary folders add to it. */
@@ -90,9 +110,15 @@ export function currentStep(log, steps = []) {
 
 function cleanResult(raw) {
   const version = text(raw?.version?.name, 100);
+  const trees = raw?.trees && typeof raw.trees === 'object' && !Array.isArray(raw.trees)
+    ? Object.fromEntries(Object.entries(raw.trees).filter(([k, v]) => ID_RE.test(k) && HASH_RE.test(v || '')))
+    : null;
   return {
     ok: raw?.ok === true,
     ...(raw?.current === true ? { current: true } : {}), // a check found nothing newer
+    ...(raw?.already === true ? { already: true } : {}), // --if-needed skipped an install
+    ...(HASH_RE.test(raw?.installed || '') ? { installed: raw.installed } : {}),
+    ...(trees && Object.keys(trees).length ? { trees } : {}),
     ...(version ? { version: { name: version, github: raw.version.id === 'github', dirty: count(raw.version.dirty) } } : {}),
     summary: text(raw?.summary, 300),
     error: text(raw?.error, 1000) || null,
@@ -167,28 +193,45 @@ export function createUpdates({ command, dir }) {
     return app && (targetId === undefined || app.targets.some((t) => t.id === targetId)) ? app : null;
   };
 
-  /** The versions of an app that can be installed right now, or null when there is no choice. */
-  async function sources(id, { fresh = false } = {}) {
-    if (!(await find(id))?.sources) return null;
+  /** The versions of an app that can be installed right now, plus installed status when supported, or null when there is no choice. */
+  async function sourcesWithStatus(id, { fresh = false } = {}) {
+    const app = await find(id);
+    if (!app?.sources) return null;
     const known = sourced.get(id);
     if (known?.busy) return known.busy;
-    if (!fresh && known && Date.now() - known.at < SOURCES_MS) return known.list;
-    const busy = exec(command, [id, '--sources', '--json'], { timeout: 60_000 })
-      .then(({ stdout }) => cleanSources(JSON.parse(stdout)))
-      .then((list) => { sourced.set(id, { at: Date.now(), list }); return list; })
+    if (!fresh && known && Date.now() - known.at < SOURCES_MS) return known.data;
+    const flag = app.status ? '--status' : '--sources';
+    const busy = exec(command, [id, flag, '--json'], { timeout: 60_000 })
+      .then(({ stdout }) => {
+        const parsed = JSON.parse(stdout);
+        return app.status && parsed && !Array.isArray(parsed)
+          ? { sources: cleanSources(parsed.sources), installed: cleanInstalled(parsed.installed) }
+          : { sources: cleanSources(parsed), installed: {} };
+      })
+      .then((data) => { sourced.set(id, { at: Date.now(), data }); return data; })
       .catch((err) => { sourced.delete(id); throw new Error(`Could not list the versions: ${text(err.stderr, 200) || err.message}`); });
     sourced.set(id, { busy });
     return busy;
   }
 
-  async function launch(id, target, source) {
+  async function sources(id, opts) {
+    const data = await sourcesWithStatus(id, opts);
+    return data ? data.sources : null;
+  }
+
+  async function launch(id, target, source, { noLaunch = false, ifNeeded = false } = {}) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = files(id, target);
     keepInstalled(file);
     fs.rmSync(file.result, { force: true });
     const log = fs.openSync(file.log, 'w', 0o600);
     try {
-      const args = [id, '--on', target, '--result', file.result, ...(source ? ['--from', source] : [])];
+      const args = [
+        id, '--on', target, '--result', file.result,
+        ...(source ? ['--from', source] : []),
+        ...(noLaunch ? ['--no-launch'] : []),
+        ...(ifNeeded ? ['--if-needed'] : []),
+      ];
       const child = spawn(command, args, { detached: true, stdio: ['ignore', log, log], cwd: dir });
       const failed = await new Promise((resolve) => { child.once('spawn', () => resolve(null)); child.once('error', resolve); });
       if (failed) return { status: 500, error: `Could not start the update: ${failed.message}` };
@@ -202,6 +245,7 @@ export function createUpdates({ command, dir }) {
 
   return {
     sources,
+    sourcesWithStatus,
 
     async status() {
       const list = await apps();
@@ -212,9 +256,12 @@ export function createUpdates({ command, dir }) {
      * Starts one update. Only one runs at a time, because several could restart the same things, except on the
      * different machines of an app that says it can (`parallel`). `source` is one of `sources()`.
      */
-    async start(id, target, source = null) {
+    async start(id, target, source = null, options = {}) {
       const app = await find(id, target);
       if (!app) return { status: 404, error: 'Unknown app.' };
+      const noLaunch = options?.noLaunch === true;
+      const ifNeeded = options?.ifNeeded === true;
+      if (noLaunch && !app.noLaunch) return { status: 400, error: 'This app does not support installing without opening.' };
       if (source !== null) {
         const wanted = (list) => list?.find((s) => s.id === source && s.targets.includes(target));
         if (!wanted(await sources(id)) && !wanted(await sources(id, { fresh: true }))) return { status: 400, error: 'That version is not available any more.' };
@@ -224,7 +271,7 @@ export function createUpdates({ command, dir }) {
       if (jobs(list).some((j) => j.running && !(app.parallel && j.app === id && j.target !== target))) return { status: 409, error: 'Another update is still running.' };
       starting.add(`${id}.${target}`);
       try {
-        return await launch(id, target, source);
+        return await launch(id, target, source, { noLaunch, ifNeeded });
       } finally {
         starting.delete(`${id}.${target}`);
       }

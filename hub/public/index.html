@@ -823,7 +823,12 @@ body.keyboard-nav .section-toggle:focus-visible { color: var(--text); }
 .update-more { padding: 0 14px 14px; font-size: 12.5px; line-height: 1.5; }
 .update-more p { margin: 0; color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; }
 .update-more p.is-bad { color: var(--red); }
-.update-more p + :is(.btn, .update-choice) { margin-top: 12px; }
+.update-more p + :is(.btn, .update-choice, .update-opt) { margin-top: 12px; }
+.update-opt { display: inline-flex; align-items: center; gap: 8px; padding: 4px 0; color: var(--text-2); font-size: 12.5px; }
+.update-opt + .update-choice { margin-top: 10px; }
+.update-opt .icon { width: 15px; height: 15px; padding: 2px; border: 1px solid var(--border-strong); border-radius: 4px; color: transparent; background: rgba(255, 255, 255, 0.03); transition: background 0.14s var(--ease), border-color 0.14s var(--ease), color 0.14s var(--ease); }
+.update-opt[aria-checked="true"] { color: var(--text); }
+.update-opt[aria-checked="true"] .icon { border-color: var(--accent); background: var(--accent); color: #fff; }
 .update-choice { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
 .update-choice .btn { min-width: 0; padding-inline: 8px; }
 .update-both { width: 100%; }
@@ -842,6 +847,9 @@ body.keyboard-nav .update-term:focus-visible { background: #1a1a1c; }
 .update-version .row-main, .update-version .row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .update-version .icon { flex: none; width: 16px; height: 16px; color: var(--text-2); }
 .update-version .update-tick { flex: none; width: 16px; }
+.update-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.update-tag { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: var(--text-2); font-size: 11px; font-weight: 500; line-height: 1.5; }
+.update-tag.is-ok { background: rgba(48, 209, 88, 0.14); color: var(--green); }
 .update-foot { display: flex; align-items: center; justify-content: space-between; padding: 4px 2px; color: var(--text-2); font-size: 12.5px; text-decoration: none; }
 .update-foot .icon { width: 14px; height: 14px; }
 .svc-body .update-foot { margin-top: 12px; }
@@ -2624,7 +2632,7 @@ const state = {
   lumexPending: {},  // machine id -> { kind: 'waking' | 'starting' | 'closing', at }
   servicePending: {}, // service id -> { kind, at }
   screenWake: {},    // machine id -> timestamp, to open its screen once it's awake
-  updates: { allowed: false, apps: [], jobs: [], setup: {}, checks: {}, starting: new Set(), open: null, sources: {}, source: null, picking: false, log: null }, // from the Hub; `checks` and `sources` from asking it. `open`: the service whose popup is open, or `app-<id>` for an app that is not a service, `source`: the version picked there, `log`: the update whose log is open
+  updates: { allowed: false, apps: [], jobs: [], setup: {}, checks: {}, starting: new Set(), open: null, sources: {}, source: null, picking: false, noLaunch: false, log: null }, // from the Hub; `checks` and `sources` from asking it. `open`: the service whose popup is open, or `app-<id>` for an app that is not a service, `source`: the version picked there, `log`: the update whose log is open
   terminalAllowed: false, // this device may use terminals inside Fleet
   terminalFocus: null,    // machine id whose terminal gets the keyboard once it's there
   terminalWake: {},  // machine id -> timestamp, to open a terminal once it's awake
@@ -6231,7 +6239,8 @@ async function fetchUpdates() {
       if (now.ok && app === 'fleet') return location.reload(); // this page is the old version
       const { name, targets } = updateApp(app) || { name: app, targets: [] };
       const where = targets.length > 1 ? `${name} on the ${targets.find((t) => t.id === target)?.name}` : name;
-      toast(now.ok ? `${where} is updated.` : `${where} was not updated.`, now.ok ? 'ok' : 'bad');
+      toast(now.ok ? (now.already ? `${where} is already on this version.` : `${where} is updated.`) : `${where} was not updated.`, now.ok ? 'ok' : 'bad');
+      if (now.ok && state.updates.sources[app]) state.updates.sources[app].at = 0;
       void poll({ fresh: true });
     }
     maybeCheckUpdates();
@@ -6245,14 +6254,17 @@ async function fetchUpdates() {
 async function startUpdate(id, targets) {
   const app = updateApp(id);
   const source = chosenSource(app)?.id;
+  const noLaunch = Boolean(app.noLaunch && state.updates.noLaunch);
   const wanted = app.targets.filter((t) => targets.split(',').includes(t.id) && !updateBlocked(app, t));
   state.confirm = null;
+  state.updates.noLaunch = false;
   state.updates.log = null;
   for (const t of wanted) state.updates.starting.add(updateKey(id, t.id));
   render();
+  const body = { ...(source && { source }), ...(noLaunch && { noLaunch: true }) };
   await Promise.all(wanted.map(async ({ id: target }) => {
     try {
-      await request(`/api/updates/${id}/${target}`, { method: 'POST', timeoutMs: 70_000, ...(source && { body: { source } }) });
+      await request(`/api/updates/${id}/${target}`, { method: 'POST', timeoutMs: 70_000, ...(Object.keys(body).length && { body }) });
       state.updates.jobs = [...state.updates.jobs.filter((j) => j.app !== id || j.target !== target), { app: id, target, running: true, elapsedMs: 0, line: '' }];
       delete state.updates.checks[id];
     } catch (err) {
@@ -6265,15 +6277,18 @@ async function startUpdate(id, targets) {
   updateTimer = setTimeout(fetchUpdates, UPDATE_POLL_MS);
 }
 
-/** Asks which versions of an app can be installed. Reading them on the PC takes a few seconds. */
+/** Asks which versions of an app can be installed (and which one is installed, when supported). Reading them on the PC takes a few seconds. */
 function loadSources(app) {
   const last = state.updates.sources[app?.id];
   if (!app?.sources || last?.busy) return;
   state.updates.sources[app.id] = { ...last, busy: true };
   request(`/api/updates/${app.id}/sources`, { method: 'POST', timeoutMs: 65_000 })
-    .then((res) => ({ list: res.sources }), (err) => ({ list: last?.list, error: err.message }))
+    .then((res) => ({ list: res.sources, installed: res.installed || {} }), (err) => ({ list: last?.list, installed: last?.installed, error: err.message }))
     .then((res) => { state.updates.sources[app.id] = { ...res, at: Date.now() }; scheduleRender(); });
 }
+
+/** The apps shown together in one update dialog: Fleet includes its PC agent so one version choice covers both. */
+const dialogApps = (app) => (app?.id === 'fleet' ? FLEET_APPS.map(updateApp).filter(Boolean) : app ? [app] : []);
 
 /** The version that would be installed: the picked one, or else the first. Undefined until the list is there. */
 function chosenSource(app) {
@@ -6292,12 +6307,36 @@ const sourceNotes = (s) => (s.where === 'latest' ? 'Work from the PC, the Mac an
   : s.where === 'github' ? 'Pushed work only'
   : [s.ahead && `${plural(s.ahead, 'commit')} ahead of GitHub`, s.behind && `${s.behind} behind`, s.dirty && plural(s.dirty, 'uncommitted file')].filter(Boolean).join(' · ') || 'Same as GitHub');
 
+/** Git tree hash of a version for Fleet/Agent comparison, using the latest check when it has dirty trees. */
+const sourceTree = (app, source) => (source && (state.updates.checks[app.id]?.trees?.[source.id] ?? source.tree)) || null;
+const isSameAsLatest = (app, source) => {
+  if (!source || source.where === 'latest') return false;
+  const latestTree = state.updates.checks[app.id]?.trees?.latest;
+  const tree = sourceTree(app, source);
+  return Boolean(latestTree && tree && tree === latestTree);
+};
+function isSourceInstalled(app, target, source) {
+  if (app.status) return Boolean(source?.installed?.includes(target.id));
+  if (!app.check) return false;
+  const check = state.updates.checks[app.id];
+  if (!check?.ok) return false;
+  if (!source || source.where === 'latest') return check.current === true;
+  const tree = sourceTree(app, source);
+  if (check.installed && tree) return check.installed === tree;
+  if (check.current && check.trees?.latest && tree) return check.trees.latest === tree;
+  return false;
+}
+
 /** Asks which version would be installed for the apps on the open page. An answer is kept for a minute. */
 function maybeCheckUpdates() {
   const id = routeId();
-  const open = id === 'updates' ? state.updates.apps : [updateApp(updateSubject(state.updates.open)?.updateApp)];
+  const open = id === 'updates' ? state.updates.apps : dialogApps(updateApp(updateSubject(state.updates.open)?.updateApp));
   if (!state.updates.allowed || updateRunning()) return;
   for (const app of open) {
+    if (app?.status) {
+      const last = state.updates.sources[app.id];
+      if (!last || (!last.busy && Date.now() - last.at >= 60_000)) loadSources(app);
+    }
     if (!app?.check) continue;
     const last = state.updates.checks[app.id];
     if (last && (last.busy || Date.now() - last.at < 60_000)) continue;
@@ -6333,12 +6372,18 @@ function updateAbout(app, targets) {
   return [...targets.map((t) => t.about), version].filter(Boolean).join('\n');
 }
 const updateYes = (app, targets, label, cls) => html`<button type="button" class="btn ${cls}" data-key="yes-${targets.length}-${targets[0].id}" data-act="update-app" data-id="${app.id}" data-arg="${targets.map((t) => t.id).join(',')}">${label}</button>`;
+const updateNoLaunch = (app) => app.noLaunch && html`<button type="button" class="update-opt" role="checkbox" aria-checked="${state.updates.noLaunch ? 'true' : 'false'}" data-act="update-nolaunch">${icon('check')}<span>Install without opening</span></button>`;
 
 function updateCard(app, target, { name = target.name } = {}) {
   const key = updateKey(app.id, target.id);
   const job = updateJob(app.id, target.id);
+  const source = chosenSource(app);
   // A check is about the latest version, so it says nothing about another one that was picked.
-  const check = ['latest', undefined].includes(chosenSource(app)?.where) ? state.updates.checks[app.id] : null;
+  const check = ['latest', undefined].includes(source?.where) ? state.updates.checks[app.id] : null;
+  const srcState = state.updates.sources[app.id];
+  const activeSource = source || (app.status ? srcState?.list?.[0] : null);
+  const statusInstalled = app.status ? srcState?.installed?.[target.id] : null;
+  const upToDate = isSourceInstalled(app, target, activeSource);
   const starting = state.updates.starting.has(key);
   const running = starting || job?.running;
   const asleep = !running && sleepingNeed(target);
@@ -6347,11 +6392,11 @@ function updateCard(app, target, { name = target.name } = {}) {
   const problem = running || asleep ? null : job && !job.ok ? job : check && !check.busy && !check.ok ? check : null;
   const confirming = !running && !asleep && state.confirm === `update:${key}`;
   const watching = updateWatched(app, target);
-  const source = chosenSource(app);
   const elsewhere = source && !source.targets.includes(target.id);
   // Such as "Latest fleet: the PC (1ae59902, 15 files differ from GitHub)"
   const next = check?.ok && !check.current && check.summary.replace(/^[^:]*: /, '').replace(/ \([0-9a-f]{8}(?:, )?([^)]*)\)$/, (_, more) => (more ? `, ${more}` : ''));
   const installed = job?.ok ? { version: job.version, at: job.finishedAt } : job?.installed;
+  const knownSummary = statusInstalled?.state === 'known' && [statusInstalled.name, statusInstalled.commit, statusInstalled.dirty && `${statusInstalled.dirty} uncommitted`].filter(Boolean).join(' ');
   const [sub, tone] = running ? [starting ? 'Starting' : `${job.step || 'Updating'} · ${updateElapsed(job)}`]
     : asleep ? [waking ? 'Waking…' : `${asleep.name === target.name ? '' : `${asleep.name} is `}off or asleep`.replace(/^o/, 'O')]
     : confirming && watching ? ['Someone is watching', 'is-warn']
@@ -6360,9 +6405,14 @@ function updateCard(app, target, { name = target.name } = {}) {
     : elsewhere ? ["Can't install from GitHub"]
     : check?.busy ? ['Looking for the latest version…']
     : next ? [`New version from ${next}`]
-    : check?.current ? ['Up to date']
+    : upToDate ? [statusInstalled?.at ? `Up to date · ${ago(statusInstalled.at)}` : 'Up to date']
+    : app.status && srcState?.busy && !statusInstalled ? ['Checking installed version…']
+    : knownSummary ? [`New version · has ${knownSummary}`]
+    : statusInstalled?.state === 'none' ? ['Not installed']
+    : statusInstalled?.state === 'unknown' ? ['Installed version unknown']
     : installed?.at ? [installed.version ? `${versionName(installed.version)} · ${ago(installed.at)}` : `Updated ${ago(installed.at)}`]
     : ['Not updated from Fleet yet'];
+  const verb = upToDate ? 'Reinstall' : 'Update';
   const machine = machineById(target.id);
   const line = running ? job?.line || 'Starting…' : problem?.log && !problem.link ? problem.error || problem.summary : '';
   const log = line && job?.log;
@@ -6374,11 +6424,12 @@ function updateCard(app, target, { name = target.name } = {}) {
       <div data-key="act">${running ? spinner()
         : asleep ? button('wol', asleep.id, `Wake ${asleep.name}`, { busy: waking || isBusy(asleep.id, 'wol'), busyLabel: 'Waking…' })
         : confirming ? ''
-        : html`<button type="button" class="btn" data-key="ask" data-act="ask-update" data-id="${app.id}" data-arg="${target.id}" ${new Safe(updateBlocked(app, target) || elsewhere ? 'disabled' : '')} aria-label="Update ${app.name} on the ${target.name}">${problem === job && job ? 'Try again' : 'Update'}</button>`}</div>
+        : html`<button type="button" class="btn" data-key="ask" data-act="ask-update" data-id="${app.id}" data-arg="${target.id}" ${new Safe(updateBlocked(app, target) || elsewhere ? 'disabled' : '')} aria-label="${verb} ${app.name} on the ${target.name}">${problem === job && job ? 'Try again' : verb}</button>`}</div>
     </div>
     ${confirming && html`<div class="update-more" data-key="confirm" data-confirm-scope>
       <p>${watching ? `Updating restarts ${app.name} and stops the stream.` : updateAbout(app, [target])}</p>
-      <div class="update-choice">${button('cancel', app.id, 'Cancel')}${updateYes(app, [target], watching ? 'Update anyway' : 'Update', watching ? 'btn-danger' : 'btn-primary')}</div>
+      ${updateNoLaunch(app)}
+      <div class="update-choice">${button('cancel', app.id, 'Cancel')}${updateYes(app, [target], watching ? `${verb} anyway` : verb, watching ? 'btn-danger' : 'btn-primary')}</div>
     </div>`}
     ${problem && !line && html`<div class="update-more" data-key="problem">
       <p class="is-bad">${problem.error || problem.summary || 'The update failed.'}</p>
@@ -6394,15 +6445,19 @@ function updateBoth(app) {
   const { targets } = app;
   const source = chosenSource(app);
   if (!app.parallel || targets.length < 2 || targets.some((t) => sleepingNeed(t) || (source && !source.targets.includes(t.id)))) return '';
-  const label = targets.length === 2 ? 'Update both' : 'Update all';
+  const activeSource = source || (app.status ? state.updates.sources[app.id]?.list?.[0] : null);
+  const allUpToDate = targets.every((t) => isSourceInstalled(app, t, activeSource));
+  const verb = allUpToDate ? 'Reinstall' : 'Update';
+  const label = targets.length === 2 ? `${verb} both` : `${verb} all`;
   const blocked = targets.some((t) => updateBlocked(app, t));
   if (blocked || state.confirm !== `update:${updateKey(app.id, '*')}`) {
-    return html`<button type="button" class="btn btn-primary update-both" data-key="both" data-act="ask-update" data-id="${app.id}" data-arg="*" ${new Safe(blocked ? 'disabled' : '')}>${label}</button>`;
+    return html`<button type="button" class="btn ${allUpToDate ? '' : 'btn-primary'} update-both" data-key="both" data-act="ask-update" data-id="${app.id}" data-arg="*" ${new Safe(blocked ? 'disabled' : '')}>${label}</button>`;
   }
   const watched = targets.filter((t) => updateWatched(app, t));
   const others = targets.filter((t) => !watched.includes(t));
   return html`<div class="card update-both-ask" data-key="both-ask"><div class="update-more" data-confirm-scope>
     <p>${watched.length > 0 && `Someone is watching ${app.name} on the ${watched.map((t) => t.name).join(' and the ')}, and the stream will stop.\n`}${updateAbout(app, targets)}</p>
+    ${updateNoLaunch(app)}
     <div class="update-choice">${button('cancel', app.id, 'Cancel')}${watched.length > 0 && others.length > 0 && updateYes(app, others, `${others.map((t) => t.name).join(' and ')} only`, '')}${updateYes(app, targets, label, watched.length > 0 ? 'btn-danger' : 'btn-primary')}</div>
   </div></div>`;
 }
@@ -6419,11 +6474,26 @@ function versionCard(app) {
   </button></div>`);
 }
 
+function versionTags(app, source) {
+  const related = dialogApps(app);
+  const allTargets = related.flatMap((a) => a.targets.map((t) => ({ app: a, target: t })));
+  const installedOn = allTargets.filter(({ app: a, target: t }) => isSourceInstalled(a, t, source));
+  const tags = [];
+  if (installedOn.length > 0) {
+    const text = allTargets.length === 1 ? 'Installed'
+      : installedOn.length === allTargets.length && allTargets.length === 2 ? 'Installed on both'
+      : `Installed on ${installedOn.map(({ target }) => target.name).join(' and ')}`;
+    tags.push(html`<span class="update-tag is-ok">${text}</span>`);
+  }
+  if (isSameAsLatest(app, source)) tags.push(html`<span class="update-tag">Same as Latest</span>`);
+  return tags.length > 0 && html`<span class="update-tags">${tags}</span>`;
+}
+
 function versionList(app) {
   const { list = [], busy, error } = state.updates.sources[app.id] || {};
   const chosen = chosenSource(app);
   const rows = (where) => list.filter((s) => s.where === where).map((s) => html`<button type="button" class="row" data-key="${s.id}" data-act="update-version" data-id="${app.id}" data-arg="${s.id}" aria-pressed="${s === chosen ? 'true' : 'false'}">
-    <span class="update-tick">${s === chosen && icon('check')}</span><span class="row-main">${s.name}<span class="row-sub">${sourceNotes(s)}${s.committedAt && ` · ${ago(s.committedAt)}`}</span></span></button>`);
+    <span class="update-tick">${s === chosen && icon('check')}</span><span class="row-main">${s.name}<span class="row-sub">${sourceNotes(s)}${s.committedAt && ` · ${ago(s.committedAt)}`}</span>${versionTags(app, s)}</span></button>`);
   const [latest, onPc, onMac] = ['latest', 'pc', 'air'].map(rows);
   return html`${latest.length > 0 && updateSection('latest', 'Usual', html`<div class="card update-version">${latest}</div>`)}
     ${updateSection('on-pc', 'On the PC', onPc.length > 0 ? html`<div class="card update-version">${onPc}</div>` : html`<p class="dim">${busy ? 'Looking…' : error || 'The PC is off or asleep, so only GitHub can be used.'}</p>`, busy && onPc.length > 0 && spinner())}
@@ -6452,17 +6522,21 @@ function renderUpdateDialog() {
     return;
   }
   const app = updateApp(svc.updateApp);
+  const related = dialogApps(app);
   const setup = state.updates.setup[svc.id];
   const picking = Boolean(app && state.updates.picking);
   // A machine that has woken up since the list was made can be used now.
-  const sources = app && state.updates.sources[app.id];
-  if (sources?.list && Date.now() - sources.at > 10_000 && app.targets.some((t) => !sleepingNeed(t) && !sources.list.some((s) => s.targets.includes(t.id)))) loadSources(app);
+  for (const a of related) {
+    const sources = state.updates.sources[a.id];
+    if (sources?.list && Date.now() - sources.at > 10_000 && a.targets.some((t) => !sleepingNeed(t) && !sources.list.some((s) => s.targets.includes(t.id)))) loadSources(a);
+  }
+  const targetCards = related.flatMap((a) => a.targets.map((t) => updateCard(a, t, related.length > 1 ? { name: a.name } : {})));
   patch($updateDialog, html`<div class="update-panel" data-key="panel">
     <div class="update-top" data-key="top"><span class="svc-icon" data-key="icon">${serviceIconMarkup(svc)}</span><h2 id="updateTitle" data-key="title">${picking ? 'Choose a version' : `Update ${svc.name}`}</h2>${picking
       ? html`<button type="button" class="btn" data-key="back" data-act="update-versions">Back</button>`
       : html`<button type="button" class="btn" data-key="done" data-act="update-close">Done</button>`}</div>
     <div class="update-scroll" data-key="body-${picking ? 'versions' : 'main'}">${picking ? versionList(app)
-      : app ? html`${versionCard(app)}${updateSection('targets', 'Install on', html`${app.targets.map((t) => updateCard(app, t))}${updateBoth(app)}`)}${commitRow(app)}`
+      : app ? html`${versionCard(app)}${updateSection('targets', 'Install on', html`${targetCards}${updateBoth(app)}`)}${commitRow(app)}`
       : isDraftLink(setup) && html`<div class="card update-card" data-key="setup"><div class="row"><span class="row-main">No update script yet</span></div><div class="update-more">
         <p>Opens a T3 Code draft that works out how ${svc.name} is built and deployed, and adds its update button here. You can change it before you send it.</p>
         <a class="btn" href="${setup}">Set up in T3</a></div></div>`}</div>
@@ -6473,7 +6547,7 @@ function renderUpdateDialog() {
 $updateDialog.addEventListener('close', () => {
   if (!state.updates.open) return;
   state.confirm = null;
-  Object.assign(state.updates, { open: null, source: null, picking: false, log: null });
+  Object.assign(state.updates, { open: null, source: null, picking: false, noLaunch: false, log: null });
   scheduleRender();
 });
 $updateDialog.addEventListener('click', (e) => { if (e.target === $updateDialog) $updateDialog.close(); });
@@ -6742,21 +6816,23 @@ const actions = {
   'machine-send': (id) => void sendMachineText(id),
   'update-open': (id) => {
     state.updates.open = id;
+    state.updates.noLaunch = false;
     state.confirm = null;
-    loadSources(updateApp(updateSubject(id)?.updateApp));
+    dialogApps(updateApp(updateSubject(id)?.updateApp)).forEach(loadSources);
     render();
     void fetchUpdates();
   },
   'update-versions': (id) => {
     state.updates.picking = !state.updates.picking;
     state.confirm = null;
-    if (state.updates.picking) loadSources(updateApp(id));
+    if (state.updates.picking) dialogApps(updateApp(id)).forEach(loadSources);
     render();
   },
   'update-version': (_id, source) => { Object.assign(state.updates, { source, picking: false }); render(); },
+  'update-nolaunch': () => { state.updates.noLaunch = !state.updates.noLaunch; render(); },
   'update-log': (id, target) => { const key = updateKey(id, target); state.updates.log = state.updates.log === key ? null : key; render(); },
   'update-close': () => $updateDialog.close(),
-  'ask-update': (id, target) => { state.confirm = `update:${updateKey(id, target)}`; render(); },
+  'ask-update': (id, target) => { state.confirm = `update:${updateKey(id, target)}`; state.updates.noLaunch = false; render(); },
   'update-app': (id, target) => void startUpdate(id, target),
   undo: () => { const undo = toastUndo; hideToast(); undo?.(); },
   reload: (_id, _arg, _svc, ev) => {
@@ -8057,7 +8133,7 @@ const $lightbox = document.getElementById('lightbox');
 const $toast = document.getElementById('toast');
 
 function onRouteChange() {
-  Object.assign(state.updates, { open: null, source: null, picking: false, log: null });
+  Object.assign(state.updates, { open: null, source: null, picking: false, noLaunch: false, log: null });
   clearAllRevealedSecrets();
   Object.assign(state, { confirm: null, timerOpen: null, modeOpen: null, appEdit: null, accountEdit: null, layoutEdit: null, layoutDrag: null, dropDrag: false, dropPreviewId: null, dropPreviewZoom: false, dropPreviewStatus: 'idle', dropMenuId: null, dropDeviceOpen: false });
   if (routeId() === 'drop') clearAppBadgeSafe();

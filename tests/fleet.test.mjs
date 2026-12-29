@@ -43,7 +43,7 @@ import { createLoginReminders } from '../hub/login-reminders.mjs';
 import { createServiceRegistry } from '../hub/services/registry.mjs';
 import { accountDue, createAccountStore, monthlyTotals, nextCharge, validateAccount } from '../hub/accounts.mjs';
 import { createLogoStore, findLogo, iconLinks, imageType, isPublicAddress, logoHost, publicGet } from '../hub/logos.mjs';
-import { cleanSources, createUpdates, currentStep, setupLink, shortLine } from '../hub/updates.mjs';
+import { cleanInstalled, cleanSources, createUpdates, currentStep, setupLink, shortLine } from '../hub/updates.mjs';
 import { checkSite, cloudAlerts, cloudService, createCloud, validateCloudConfig, withIds } from '../hub/cloud/index.mjs';
 import railway, { railwayApps, railwayState } from '../hub/cloud/railway.mjs';
 import cloudflare from '../hub/cloud/cloudflare.mjs';
@@ -2730,6 +2730,53 @@ test('updates: the log as a step and one short line', () => {
   assert.equal(shortLine('npm notice run tsc -p tsconfig.json'), 'tsc -p tsconfig.json');
   assert.deepEqual(cleanSources('x'), []);
   assert.deepEqual(cleanSources(['latest', 'pc', 'air', 'github', 'elsewhere'].map((where, i) => ({ id: `s${i}`, where }))).map((s) => s.where), ['latest', 'pc', 'air', 'github', 'pc']);
+});
+
+test('updates: status, trees, and noLaunch flags are cleaned and validated', async (t) => {
+  const dir = tempDir(t);
+  const command = path.join(dir, 'update-app');
+  const h1 = 'a'.repeat(40);
+  const h2 = 'b'.repeat(40);
+  const list = JSON.stringify([
+    { id: 'lumex', sources: true, status: true, noLaunch: true, targets: [{ id: 'air', name: 'Mac', needs: [] }, { id: 'pc', name: 'PC', needs: [] }] },
+    { id: 'fleet', check: true, sources: true, targets: [{ id: 'air', name: 'Mac', needs: [] }] },
+  ]);
+  const status = JSON.stringify({
+    sources: [
+      { id: 'pc', name: 'main', where: 'pc', commit: '12345678', targets: ['air', 'pc'], installed: ['air', '../bad'] },
+    ],
+    installed: {
+      air: { state: 'known', name: 'main', commit: '12345678', dirty: 1, at: '2026-01-02T03:04:05+01:00' },
+      pc: { state: 'unknown' },
+      bad: { state: 'bogus' },
+    },
+  });
+  const check = JSON.stringify({ ok: true, summary: 'Up to date', current: true, installed: h1, trees: { latest: h1, pc: h2, '../bad': h1, air: 'short' } });
+  fs.writeFileSync(command, `#!/bin/bash
+if [ "$1" = --list ]; then echo '${list}'; exit; fi
+if [ "$2" = --status ]; then echo '${status}'; exit; fi
+if [ "$2" = --check ]; then echo '${check}' > "$4"; exit 0; fi
+echo "$*" >> '${dir}/calls'
+echo '{"ok":true,"summary":"Updated"}' > "$5"
+`, { mode: 0o755 });
+  const updates = createUpdates({ command, dir: path.join(dir, 'updates') });
+  const until = async (fn) => { for (let i = 0; i < 100 && !await fn(); i++) await new Promise((resolve) => setTimeout(resolve, 25)); };
+
+  const data = await updates.sourcesWithStatus('lumex');
+  assert.deepEqual(data.sources.map((s) => [s.id, s.commit, s.installed]), [['pc', '12345678', ['air']]]);
+  assert.deepEqual(data.installed, {
+    air: { state: 'known', name: 'main', commit: '12345678', dirty: 1, at: '2026-01-02T03:04:05+01:00' },
+    pc: { state: 'unknown' },
+  });
+  assert.deepEqual(cleanInstalled('x'), {});
+
+  const checked = await updates.check('fleet');
+  assert.deepEqual(checked, { ok: true, current: true, installed: h1, trees: { latest: h1, pc: h2 }, summary: 'Up to date', error: null, link: null });
+
+  assert.equal((await updates.start('fleet', 'air', null, { noLaunch: true })).status, 400);
+  assert.equal((await updates.start('lumex', 'pc', 'pc', { noLaunch: true, ifNeeded: true })).status, 200);
+  await until(async () => !(await updates.status()).jobs.some((j) => j.running));
+  assert.match(fs.readFileSync(path.join(dir, 'calls'), 'utf8'), /^lumex --on pc --result \S+ --from pc --no-launch --if-needed$/m);
 });
 
 test('updates: a service without a script links to a draft that makes one', () => {
