@@ -14,8 +14,11 @@ const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 // As in T3Link.swift: only a draft, never pairing or another link.
 const DRAFT_RE = /^t3code:\/\/new\?repo=[A-Za-z0-9.\-_%]+&prompt=[^&#\s]+$/;
 const LIST_MS = 60_000;
+const SOURCES_MS = 60_000;
 const LONGEST_MS = 30 * 60_000;
+const MAX_LOG = 1024 * 1024;
 
+const count = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
 const text = (value, max) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 
 /** The line that says what went wrong: the first compiler error, or else the last line. */
@@ -52,15 +55,45 @@ export function cleanApps(raw) {
       name: text(t.name, 40) || t.id,
       about: text(t.about, 240) || null,
       needs: (Array.isArray(t.needs) ? t.needs : []).filter((id) => ID_RE.test(id)),
+      steps: Object.entries(t.steps || {}).filter(([match, name]) => match && text(name, 40)).map(([match, name]) => [match, text(name, 40)]),
     }));
-    return ID_RE.test(app?.id) && targets.length ? { id: app.id, name: text(app.name, 60) || app.id, check: app.check === true, commitUrl: commitLink(app), targets } : null;
+    return ID_RE.test(app?.id) && targets.length ? { id: app.id, name: text(app.name, 60) || app.id, check: app.check === true, sources: app.sources === true, parallel: app.parallel === true, commitUrl: commitLink(app), targets } : null;
   }).filter(Boolean);
 }
 
+/** The versions in `update-app <app> --sources --json`. */
+export function cleanSources(raw) {
+  return (Array.isArray(raw) ? raw : []).filter((s) => ID_RE.test(s?.id)).slice(0, 30).map((s) => ({
+    id: s.id,
+    name: text(s.name, 100) || s.id,
+    where: ['github', 'air', 'latest'].includes(s.where) ? s.where : 'pc',
+    committedAt: Number.isNaN(Date.parse(s.committedAt)) ? null : s.committedAt,
+    ahead: count(s.ahead),
+    behind: count(s.behind),
+    dirty: count(s.dirty),
+    targets: (Array.isArray(s.targets) ? s.targets : []).filter((id) => ID_RE.test(id)),
+  }));
+}
+
+/** A line of the log without what npm and temporary folders add to it. */
+export const shortLine = (line) => line.replace(/^npm notice run /, '').replace(/(?:\/private)?\/tmp\/[\w.-]+\//g, '').trim().slice(0, 160);
+
+/** What the update is doing: the last of its steps that the log mentions. */
+export function currentStep(log, steps = []) {
+  let last = { at: -1, name: null };
+  for (const [match, name] of steps) {
+    const at = log.lastIndexOf(match);
+    if (at > last.at) last = { at, name };
+  }
+  return last.name;
+}
+
 function cleanResult(raw) {
+  const version = text(raw?.version?.name, 100);
   return {
     ok: raw?.ok === true,
     ...(raw?.current === true ? { current: true } : {}), // a check found nothing newer
+    ...(version ? { version: { name: version, github: raw.version.id === 'github', dirty: count(raw.version.dirty) } } : {}),
     summary: text(raw?.summary, 300),
     error: text(raw?.error, 1000) || null,
     link: DRAFT_RE.test(raw?.link || '') ? raw.link : null,
@@ -71,19 +104,21 @@ const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8
 function isAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
 }
-function logTail(file) {
-  try {
-    const log = fs.readFileSync(file, 'utf8').slice(-6000);
-    return log.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[^\P{Cc}\n]/gu, '').split('\n').filter((line) => line.trim()).slice(-14).join('\n');
-  } catch { return ''; }
+function readLog(file) {
+  try { return fs.readFileSync(file, 'utf8').slice(-MAX_LOG); } catch { return ''; }
+}
+function logTail(log) {
+  return log.slice(-6000).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[^\P{Cc}\n]/gu, '').split('\n').filter((line) => line.trim()).slice(-14).join('\n');
 }
 
 export function createUpdates({ command, dir }) {
   let listed = { at: 0, apps: [] };
   const checks = new Map(); // app id -> the check that is running
+  const sourced = new Map(); // app id -> { at, list, busy }
+  const starting = new Set(); // `app.target`, until its job file is there
   const files = (app, target) => {
     const base = path.join(dir, `${app}.${target}`);
-    return { job: `${base}.job.json`, result: `${base}.result.json`, log: `${base}.log` };
+    return { job: `${base}.job.json`, result: `${base}.result.json`, log: `${base}.log`, installed: `${base}.installed.json` };
   };
 
   async function apps() {
@@ -98,51 +133,101 @@ export function createUpdates({ command, dir }) {
     return found;
   }
 
-  function job(app, target) {
+  function job(app, target, steps) {
     const file = files(app, target);
+    if (starting.has(`${app}.${target}`)) return { app, target, startedAt: new Date().toISOString(), elapsedMs: 0, running: true, step: null, line: '', log: '' };
     const started = readJson(file.job);
     if (!started) return null;
     const result = readJson(file.result);
     const base = { app, target, startedAt: started.startedAt };
-    if (result) return { ...base, running: false, finishedAt: fs.statSync(file.result).mtime.toISOString(), ...cleanResult(result), ...(result.ok ? {} : { log: logTail(file.log) }) };
-    if (Date.now() - Date.parse(started.startedAt) < LONGEST_MS && isAlive(started.pid)) {
-      return { ...base, running: true, line: logTail(file.log).split('\n').at(-1).slice(0, 160) };
+    const installed = readJson(file.installed); // what was there before this update
+    const full = result?.ok ? '' : readLog(file.log);
+    if (result) {
+      const done = { ...base, running: false, finishedAt: fs.statSync(file.result).mtime.toISOString(), ...cleanResult(result) };
+      return result.ok ? done : { ...done, installed, step: currentStep(full, steps), log: logTail(full) };
     }
-    const log = logTail(file.log);
-    return { ...base, running: false, finishedAt: null, ok: false, summary: '', error: failureLine(log), link: null, log };
+    const log = logTail(full);
+    if (Date.now() - Date.parse(started.startedAt) < LONGEST_MS && isAlive(started.pid)) {
+      return { ...base, elapsedMs: Date.now() - Date.parse(started.startedAt), running: true, installed, step: currentStep(full, steps), line: shortLine(log.split('\n').at(-1)), log };
+    }
+    return { ...base, running: false, finishedAt: null, ok: false, summary: '', error: failureLine(log), link: null, installed, step: currentStep(full, steps), log };
   }
 
-  const jobs = (list) => list.flatMap((app) => app.targets.map((target) => job(app.id, target.id))).filter(Boolean);
+  /** Keeps which version a finished update installed, before the next one replaces its result. */
+  function keepInstalled(file) {
+    const result = readJson(file.result);
+    if (!result?.ok) return;
+    const { version = null } = cleanResult(result);
+    fs.writeFileSync(file.installed, JSON.stringify({ version, at: fs.statSync(file.result).mtime.toISOString() }));
+  }
+
+  const jobs = (list) => list.flatMap((app) => app.targets.map((target) => job(app.id, target.id, target.steps))).filter(Boolean);
   const find = async (id, targetId) => {
     const app = (await apps()).find((a) => a.id === id);
     return app && (targetId === undefined || app.targets.some((t) => t.id === targetId)) ? app : null;
   };
 
+  /** The versions of an app that can be installed right now, or null when there is no choice. */
+  async function sources(id, { fresh = false } = {}) {
+    if (!(await find(id))?.sources) return null;
+    const known = sourced.get(id);
+    if (known?.busy) return known.busy;
+    if (!fresh && known && Date.now() - known.at < SOURCES_MS) return known.list;
+    const busy = exec(command, [id, '--sources', '--json'], { timeout: 60_000 })
+      .then(({ stdout }) => cleanSources(JSON.parse(stdout)))
+      .then((list) => { sourced.set(id, { at: Date.now(), list }); return list; })
+      .catch((err) => { sourced.delete(id); throw new Error(`Could not list the versions: ${text(err.stderr, 200) || err.message}`); });
+    sourced.set(id, { busy });
+    return busy;
+  }
+
+  async function launch(id, target, source) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = files(id, target);
+    keepInstalled(file);
+    fs.rmSync(file.result, { force: true });
+    const log = fs.openSync(file.log, 'w', 0o600);
+    try {
+      const args = [id, '--on', target, '--result', file.result, ...(source ? ['--from', source] : [])];
+      const child = spawn(command, args, { detached: true, stdio: ['ignore', log, log], cwd: dir });
+      const failed = await new Promise((resolve) => { child.once('spawn', () => resolve(null)); child.once('error', resolve); });
+      if (failed) return { status: 500, error: `Could not start the update: ${failed.message}` };
+      fs.writeFileSync(file.job, JSON.stringify({ startedAt: new Date().toISOString(), pid: child.pid }));
+      child.unref();
+    } finally {
+      fs.closeSync(log);
+    }
+    return { status: 200 };
+  }
+
   return {
+    sources,
+
     async status() {
       const list = await apps();
-      return { apps: list, jobs: jobs(list) };
+      return { apps: list.map((app) => ({ ...app, targets: app.targets.map(({ steps, ...target }) => target) })), jobs: jobs(list) };
     },
 
-    /** Starts one update. Only one runs at a time, because several could restart the same things. */
-    async start(id, target) {
-      if (!await find(id, target)) return { status: 404, error: 'Unknown app.' };
-      const running = jobs(await apps()).find((j) => j.running);
-      if (running) return { status: 409, error: 'Another update is still running.' };
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const file = files(id, target);
-      fs.rmSync(file.result, { force: true });
-      const log = fs.openSync(file.log, 'w', 0o600);
-      try {
-        const child = spawn(command, [id, '--on', target, '--result', file.result], { detached: true, stdio: ['ignore', log, log], cwd: dir });
-        const failed = await new Promise((resolve) => { child.once('spawn', () => resolve(null)); child.once('error', resolve); });
-        if (failed) return { status: 500, error: `Could not start the update: ${failed.message}` };
-        fs.writeFileSync(file.job, JSON.stringify({ startedAt: new Date().toISOString(), pid: child.pid }));
-        child.unref();
-      } finally {
-        fs.closeSync(log);
+    /**
+     * Starts one update. Only one runs at a time, because several could restart the same things, except on the
+     * different machines of an app that says it can (`parallel`). `source` is one of `sources()`.
+     */
+    async start(id, target, source = null) {
+      const app = await find(id, target);
+      if (!app) return { status: 404, error: 'Unknown app.' };
+      if (source !== null) {
+        const wanted = (list) => list?.find((s) => s.id === source && s.targets.includes(target));
+        if (!wanted(await sources(id)) && !wanted(await sources(id, { fresh: true }))) return { status: 400, error: 'That version is not available any more.' };
       }
-      return { status: 200 };
+      // Nothing may wait between this check and `starting`, or two could start at once.
+      const list = listed.apps;
+      if (jobs(list).some((j) => j.running && !(app.parallel && j.app === id && j.target !== target))) return { status: 409, error: 'Another update is still running.' };
+      starting.add(`${id}.${target}`);
+      try {
+        return await launch(id, target, source);
+      } finally {
+        starting.delete(`${id}.${target}`);
+      }
     },
 
     /** Which version would be installed, without installing it. */

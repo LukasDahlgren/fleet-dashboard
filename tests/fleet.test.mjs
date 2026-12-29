@@ -43,7 +43,7 @@ import { createLoginReminders } from '../hub/login-reminders.mjs';
 import { createServiceRegistry } from '../hub/services/registry.mjs';
 import { accountDue, createAccountStore, monthlyTotals, nextCharge, validateAccount } from '../hub/accounts.mjs';
 import { createLogoStore, findLogo, iconLinks, imageType, isPublicAddress, logoHost, publicGet } from '../hub/logos.mjs';
-import { setupLink } from '../hub/updates.mjs';
+import { cleanSources, createUpdates, currentStep, setupLink, shortLine } from '../hub/updates.mjs';
 import { checkSite, cloudAlerts, cloudService, createCloud, validateCloudConfig, withIds } from '../hub/cloud/index.mjs';
 import railway, { railwayApps, railwayState } from '../hub/cloud/railway.mjs';
 import cloudflare from '../hub/cloud/cloudflare.mjs';
@@ -2663,6 +2663,73 @@ echo '{"ok":true,"summary":"Updated","link":"t3code://pair?pairingUrl=x"}' > "$5
   const failed = await finished('pc');
   assert.deepEqual([failed.ok, failed.error], [false, 'a.swift:1:2: error: broken']);
   assert.match(failed.log, /^args: lumex --on pc --result .*lumex\.pc\.result\.json\n/);
+});
+
+test('updates: an app that can updates its machines at the same time, from a version on its list', async (t) => {
+  const dir = tempDir(t);
+  const command = path.join(dir, 'update-app');
+  const target = (id) => ({ id, name: id, needs: [], steps: { 'Patching': 'Building', 'Launching': 'Restarting' } });
+  const list = JSON.stringify([
+    { id: 'lumex', sources: true, parallel: true, targets: [target('air'), target('pc')] },
+    { id: 'fleet', targets: [target('air'), target('pc')] },
+  ]);
+  const sources = JSON.stringify([
+    { id: 'pc', name: 'main', where: 'pc', dirty: 2, ahead: -1, targets: ['air', 'pc'], path: 'C:/secret' },
+    { id: 'wt-1', name: 'fix/player', where: 'pc', ahead: 5, committedAt: '2026-01-02T03:04:05+01:00', targets: ['air', 'pc'] },
+    { id: 'github', name: 'main', where: 'github', targets: ['air'] },
+    { id: '../x', name: 'bad' },
+  ]);
+  fs.writeFileSync(command, `#!/bin/bash
+if [ "$1" = --list ]; then echo '${list}'; exit; fi
+if [ "$2" = --sources ]; then echo '${sources}'; exit; fi
+echo "$*" >> '${dir}/calls'
+echo 'npm notice run Patching /private/tmp/lumex-patch.a1/app'
+for _ in $(seq 200); do [ -f '${dir}/go' ] && break; sleep 0.05; done
+[ "$7" = github ] && exit 1
+echo '{"ok":true,"summary":"Updated","version":{"id":"'"$7"'","name":"fix/player","dirty":1}}' > "$5"
+`, { mode: 0o755 });
+  const updates = createUpdates({ command, dir: path.join(dir, 'updates') });
+  const job = async (id) => (await updates.status()).jobs.find((j) => j.target === id);
+  const until = async (check) => { for (let i = 0; i < 100 && !await check(); i++) await new Promise((resolve) => setTimeout(resolve, 50)); };
+
+  assert.equal(await updates.sources('fleet'), null);
+  assert.deepEqual((await updates.sources('lumex')).map((s) => [s.id, s.dirty, s.ahead, s.path]), [['pc', 2, 0, undefined], ['wt-1', 0, 5, undefined], ['github', 0, 0, undefined]]);
+  for (const [target, source] of [['air', 'wt-2'], ['pc', 'github'], ['air', '--from'], ['air', 7]]) assert.equal((await updates.start('lumex', target, source)).status, 400);
+  assert.equal((await updates.start('fleet', 'air', 'pc')).status, 400);
+  assert.equal(fs.existsSync(path.join(dir, 'calls')), false);
+
+  // Both machines, but the second press on one of them and any other app have to wait.
+  assert.deepEqual((await Promise.all([updates.start('lumex', 'air', 'wt-1'), updates.start('lumex', 'pc', 'wt-1'), updates.start('lumex', 'pc', 'wt-1')])).map((r) => r.status), [200, 200, 409]);
+  assert.equal((await updates.start('fleet', 'air')).status, 409);
+  await until(async () => (await job('air')).step);
+  const running = await job('air');
+  assert.deepEqual([running.running, running.step, running.line, running.elapsedMs >= 0], [true, 'Building', 'Patching app', true]);
+  assert.match(fs.readFileSync(path.join(dir, 'calls'), 'utf8'), /^lumex --on air --result \S+ --from wt-1$/m);
+  fs.writeFileSync(path.join(dir, 'go'), '');
+  await until(async () => !(await job('air')).running && !(await job('pc')).running);
+  assert.deepEqual((await job('pc')).version, { name: 'fix/player', github: false, dirty: 1 });
+
+  // What is installed is still known after an update that failed.
+  assert.equal((await updates.start('lumex', 'air', 'github')).status, 200);
+  await until(async () => !(await job('air')).running);
+  const failed = await job('air');
+  assert.deepEqual([failed.ok, failed.step, failed.installed.version.name], [false, 'Building', 'fix/player']);
+
+  // One that can't runs alone.
+  fs.rmSync(path.join(dir, 'go'));
+  assert.deepEqual((await Promise.all([updates.start('fleet', 'air'), updates.start('fleet', 'pc')])).map((r) => r.status), [200, 409]);
+  fs.writeFileSync(path.join(dir, 'go'), '');
+  await until(async () => !(await updates.status()).jobs.some((j) => j.running));
+});
+
+test('updates: the log as a step and one short line', () => {
+  const steps = [['Building', 'Building'], ['Launching', 'Restarting']];
+  assert.equal(currentStep('', steps), null);
+  assert.equal(currentStep('Building\nLaunching\nx', steps), 'Restarting');
+  assert.equal(shortLine('--validated:/private/tmp/lumex-patch.sJdNnG/app/release/Lumex.app'), '--validated:app/release/Lumex.app');
+  assert.equal(shortLine('npm notice run tsc -p tsconfig.json'), 'tsc -p tsconfig.json');
+  assert.deepEqual(cleanSources('x'), []);
+  assert.deepEqual(cleanSources(['latest', 'pc', 'air', 'github', 'elsewhere'].map((where, i) => ({ id: `s${i}`, where }))).map((s) => s.where), ['latest', 'pc', 'air', 'github', 'pc']);
 });
 
 test('updates: a service without a script links to a draft that makes one', () => {

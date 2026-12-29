@@ -33,7 +33,7 @@ Start from [services/TEMPLATE.service.json](../services/TEMPLATE.service.json). 
 - `description` *(optional)* — short one-liner for the service page header
 - `probes` (or `adapter`) — how Fleet determines `Running`, `Degraded`, or `Stopped`
 - `control` *(optional, defaults to `null` / read-only)* — how Fleet starts, stops, or restarts it
-- `updateApp` *(optional)* — the app's name in `update-app --list`, which puts its update buttons on its page. Add the app to `APPS` in `scripts/update-app` in the `root` repo first. A Railway or Cloudflare app gets it from `cloud.updateApps` instead, as in `config.example.json`. Without either, its **Update** button opens a T3 Code draft that sets it up
+- `updateApp` *(optional)* — the app's name in `update-app --list`, which puts its update buttons on its page. Add the app to `APPS` in `scripts/update-app` in the `root` repo first; `steps`, `sources` and `parallel` there are optional and give it named steps, a choice of version and **Update both**. A Railway or Cloudflare app gets it from `cloud.updateApps` instead, as in `config.example.json`. Without either, its **Update** button opens a T3 Code draft that sets it up
 - `blocksAutoShutdown` *(optional)* — if `true` and the service reports active work, pauses PC idle auto-shutdown
 
 ---
