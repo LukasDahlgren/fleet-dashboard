@@ -29,30 +29,31 @@ When the user says one of these names (with or without the `@`), they mean that 
 - `hub/machine-icons.mjs`: resolves each machine's hardware type (auto-detecting Macs via `hw.model` and rendering Apple icons from `CoreTypes.bundle` on macOS, with built-in SVGs for PC/fallbacks).
 - `hub/files.mjs`: allowlist-guarded remote file browser and upload/download handler (shares root-jail logic with `agent-win/files.js`). The window is `hub/public/files-ui.*`, the preview pages are `files-preview.js`, and `files-formats.js` parses Markdown, code, CSV and ZIP without touching the page. Files are untrusted: add their content as text, never as markup.
 - `hub/terminal-live.mjs`: the terminal inside Fleet, typed into and read over an open connection to the Rex server (`hub/rex-connection.mjs`), or the Rex CLI for this Mac and when connecting fails. It gives a shell, so `terminalRefusal()` must guard every route that reaches it.
+- `hub/updates.mjs`: the Updates page and the update buttons on services with `updateApp`. It runs `update-app` from the `root` repo, which keeps the list of apps, and only starts what is on that list. It installs software, so `terminalRefusal()` guards its routes. An update can restart the Hub, so its state is in `data/updates/`.
 - `hub/t3.mjs`: the `t3code://new` link behind each machine's chat button. `Fleet.app` opens only that shape (`T3Link.swift`), so change both together.
 - `hub/public/lumex-panel.js` and `.css`: Lumex's remote panel, opened from its service page. It follows Lumex's menu bar panel. The adapter's `panel()` and `agent-win/lumex-control.js` only carry its requests: Lumex checks every action and keeps the settings.
 - `services/`: baseline service manifest (`TEMPLATE.service.json`) and adapter (`ADAPTER_TEMPLATE.mjs`) templates.
 - `macos-app/`: `Fleet.app`, Swift 6 built with `swiftc` (no Xcode project). It talks to the Hub over HTTP.
-- `agent-win/`: the PC agent, port 8787. It runs from `C:\Users\lukas\Scripts\pc-dashboard` on the PC, so edits here do nothing until copied there with `scripts/deploy-agent.sh`. It answers only the PC itself and the devices in its `files.json`.
+- `agent-win/`: the PC agent, port 8787. It runs from `C:\Users\lukas\Scripts\pc-dashboard` on the PC, so edits here do nothing until installed with `update-app agent`. It answers only the PC itself and the devices in its `files.json`.
 - `tests/`: Hub tests. They start their own Hub on a free port.
 
 ## Commands
 
 ```bash
-build-fleet         # build, install and restart Fleet.app
-build-fleet --hub   # same, and restart the Hub
+update-app fleet           # install the latest Fleet.app and Hub on the Hub's Mac, and restart both
+update-app agent           # install the latest agent on the PC
+update-app fleet --check   # only show which version is the latest
 node --test tests/fleet.test.mjs
 node scripts/validate-service.mjs --probe
 ```
 
 | Changed | To see it live |
 | --- | --- |
-| `macos-app/` | `build-fleet` |
-| `hub/*.mjs` or `config.json` | `build-fleet --hub` |
-| `hub/public/` | Reload the page |
-| `agent-win/` | `scripts/deploy-agent.sh`, in WSL on the PC |
+| `macos-app/` or `hub/`, including `hub/public/` | `update-app fleet`, then reload the page |
+| `config.json` on the Hub's Mac | `launchctl kickstart -k gui/$(id -u)/com.lukasdahlgren.fleet-dashboard` there |
+| `agent-win/` | `update-app agent` |
 
-`build-fleet` replaces and restarts the running app, so agents should only run it when asked. To check a Swift change without touching the installed app:
+The Hub runs from its own copy in `~/.local/share/fleet/app`, not from a checkout, and reads `config.json`, `prefs.json` and `data/` in `~/code/fleet-dashboard` on that Mac. `update-app` (in the `root` repo) compares the checkouts on the PC and the Mac, uncommitted work included, and installs the latest. Inside a worktree it installs that worktree. It replaces and restarts what is running, so agents should only run it when asked, except with `--check`. To check a Swift change without touching the installed app:
 
 ```bash
 ./macos-app/build.sh && macos-app/build/Fleet.app/Contents/MacOS/Fleet --self-test

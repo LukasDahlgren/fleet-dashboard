@@ -1,6 +1,7 @@
 import http from 'node:http';
 import net from 'node:net';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
@@ -41,7 +42,7 @@ import { allRemoteLinks } from './remote.mjs';
 import { t3Link, t3Repo } from './t3.mjs';
 import { startScreenProxies } from './screen-proxy.mjs';
 import { createScreenFirewall, createScreenShare } from './screen-firewall.mjs';
-import { createUpdater } from './update.mjs';
+import { createUpdates, setupLink } from './updates.mjs';
 import { createMachineIcons } from './machine-icons.mjs';
 import { createFilesHandler, filesAccess } from './files.mjs';
 import { addressRefusal, listenOnTailscale } from './address.mjs';
@@ -124,10 +125,17 @@ const allowedTerminals = (() => {
     return null;
   }
 })();
-const updater = createUpdater({
-  script: process.env.FLEET_UPDATE_SCRIPT || path.join(ROOT_DIR, 'scripts', 'build-fleet.sh'),
-  logPath: path.join(path.dirname(DROP_DIR), 'update.log'),
+const updates = createUpdates({
+  command: process.env.FLEET_UPDATE_APP || path.join(os.homedir(), '.local', 'bin', 'update-app'),
+  dir: path.join(path.dirname(DROP_DIR), 'updates'),
 });
+/** Services that could have an update button but don't yet, with a T3 Code draft that adds it. */
+async function updateSetupLinks() {
+  const { fleetServices, projects } = fleetCache.data || await getFleetCached();
+  // Only cloud apps have `launch`: the rest there are accounts, like Google Drive. Network is what the machines connect through.
+  const apps = [...fleetServices, ...projects].filter((svc) => !svc.updateApp && svc.category !== 'network' && (svc.machineId !== 'cloud' || svc.launch !== undefined));
+  return Object.fromEntries(apps.map((svc) => [svc.id, setupLink(chatRepo, svc)]).filter(([, link]) => link));
+}
 const hubHosts = config.machines.filter((m) => m.type === 'local-mac' && m.dnsName).map((m) => m.dnsName.toLowerCase());
 const allowedFiles = (() => {
   try {
@@ -1783,18 +1791,23 @@ function createServer() {
       }
     }
 
-    // Builds and restarts Fleet, so only for this Mac itself, whatever config.json lists for the terminal.
-    if (urlPath === '/api/update' && (req.method === 'GET' || req.method === 'POST')) {
-      const refused = terminalRefusal(req, { devices: [] }, { hosts: hubHosts });
-      if (req.method === 'GET') return sendJson(res, 200, refused ? { allowed: false } : { allowed: true, ...updater.status() });
-      if (refused) return sendJson(res, 403, { error: 'Fleet can only be updated from the Mac it runs on.' });
-      const guardErr = verifyMutationRequest(req);
-      if (guardErr) return sendJson(res, 403, { error: guardErr });
+    // Installs and restarts apps, so only for devices that may use the terminal, where they could do the same.
+    const updateMatch = urlPath.match(/^\/api\/updates(?:\/([a-z0-9-]{1,32})\/([a-z0-9-]{1,32}))?$/);
+    if (updateMatch && req.method === (updateMatch[1] ? 'POST' : 'GET')) {
+      const refused = terminalRefusal(req, allowedTerminals || { devices: [] }, { hosts: hubHosts });
+      const [, app, target] = updateMatch;
       try {
-        if (!updater.start()) return sendJson(res, 409, { error: 'Already updating.' });
-        return sendJson(res, 200, { ok: true });
+        if (!app) return sendJson(res, 200, refused ? { allowed: false } : { allowed: true, ...await updates.status(), setup: await updateSetupLinks() });
+        const error = refused ? 'This device may not update apps.' : verifyMutationRequest(req);
+        if (error) return sendJson(res, 403, { error });
+        if (target === 'check') {
+          const result = await updates.check(app);
+          return result ? sendJson(res, 200, result) : sendJson(res, 404, { error: 'Unknown app.' });
+        }
+        const started = await updates.start(app, target);
+        return sendJson(res, started.status, started.error ? { error: started.error } : { ok: true });
       } catch (err) {
-        return sendJson(res, 500, { error: `Could not start the update: ${err.message}` });
+        return sendJson(res, 500, { error: String(err?.message || err) });
       }
     }
 

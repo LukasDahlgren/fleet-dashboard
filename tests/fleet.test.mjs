@@ -43,6 +43,7 @@ import { createLoginReminders } from '../hub/login-reminders.mjs';
 import { createServiceRegistry } from '../hub/services/registry.mjs';
 import { accountDue, createAccountStore, monthlyTotals, nextCharge, validateAccount } from '../hub/accounts.mjs';
 import { createLogoStore, findLogo, iconLinks, imageType, isPublicAddress, logoHost, publicGet } from '../hub/logos.mjs';
+import { setupLink } from '../hub/updates.mjs';
 import { checkSite, cloudAlerts, cloudService, createCloud, validateCloudConfig, withIds } from '../hub/cloud/index.mjs';
 import railway, { railwayApps, railwayState } from '../hub/cloud/railway.mjs';
 import cloudflare from '../hub/cloud/cloudflare.mjs';
@@ -2516,51 +2517,91 @@ esac
   assert.match(fs.readFileSync(log, 'utf8'), new RegExp(`new fleet --cwd ${os.homedir()} --json\\n$`));
 });
 
-test('update: runs the build script once at a time, only for this Mac, and reports why it failed', async (t) => {
+test('updates: only listed apps, one at a time, for devices that may use the terminal, and a new Hub still knows', async (t) => {
   const dir = tempDir(t);
-  const script = path.join(dir, 'build.sh');
+  const command = path.join(dir, 'update-app');
   const go = path.join(dir, 'go');
-  fs.writeFileSync(script, `#!/bin/sh
+  const link = 't3code://new?repo=owner%2Fapp&prompt=Combine%20them';
+  const app = (id, targets, extra = { repo: 'owner/app; x' }) => ({ id, name: id, targets: targets.map((target) => ({ id: target, name: target, needs: ['pc'] })), ...extra });
+  const list = JSON.stringify([app('fleet', ['air'], { check: true, repo: 'owner/fleet', checkout: '~/code/fleet' }), app('lumex', ['air', 'pc']), app('Bad;id', ['pc']), app('empty', [])]);
+  fs.writeFileSync(command, `#!/bin/bash
+if [ "$1" = --list ]; then echo '${list}'; exit; fi
+echo "$*" >> '${dir}/calls'
+if [ "$2" = --check ]; then echo '{"ok":false,"summary":"x","error":"Same lines","link":"${link}"}' > "$4"; exit 1; fi
 echo "args: $*"
-for _ in $(seq 100); do [ -f '${go}' ] && break; sleep 0.05; done
-echo "a.swift:1:2: error: broken"
-echo "last line"
-exit 1
+for _ in $(seq 200); do [ -f '${go}' ] && break; sleep 0.05; done
+if [ "$3" = pc ]; then printf 'a.swift:1:2: error: broken\nlast line\n'; exit 1; fi
+echo '{"ok":true,"summary":"Updated","link":"t3code://pair?pairingUrl=x"}' > "$5"
 `, { mode: 0o755 });
   const configPath = path.join(dir, 'config.json');
-  fs.writeFileSync(configPath, JSON.stringify({ machines: [{ id: 'mac', type: 'local-mac', name: 'Mac' }] }));
-  const port = await freePort();
-  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
-    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_UPDATE_SCRIPT: script, FLEET_PORT: String(port) },
-    stdio: ['ignore', 'pipe', 'ignore'],
-  });
-  t.after(() => hub.kill());
-  await once(hub.stdout, 'data');
-
-  const ask = async (headers, method = 'POST') => {
-    const res = await fetch(`http://127.0.0.1:${port}/api/update`, { method, headers });
-    return { status: res.status, body: await res.json() };
+  fs.writeFileSync(configPath, JSON.stringify({ machines: [{ id: 'mac', type: 'local-mac', name: 'Mac' }], terminal: { devices: ['100.64.0.2'] } }));
+  const boot = async () => {
+    const port = await freePort();
+    const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+      env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_UPDATE_APP: command, FLEET_PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    t.after(() => hub.kill());
+    await once(hub.stdout, 'data');
+    return { hub, ask: async (route = '', headers = {}, method = route ? 'POST' : 'GET') => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/updates${route}`, { method, headers });
+      return { status: res.status, body: await res.json() };
+    } };
   };
+  let { hub, ask } = await boot();
   const ok = { 'X-Fleet-Action': '1' };
-  const phone = { 'X-Forwarded-For': '100.64.0.9' };
-  assert.equal((await ask({})).status, 403);
-  assert.equal((await ask({ ...ok, Origin: 'https://evil.example' })).status, 403);
-  assert.equal((await ask({ ...ok, ...phone })).status, 403);
-  assert.deepEqual((await ask(phone, 'GET')).body, { allowed: false });
-  assert.deepEqual((await ask({}, 'GET')).body, { allowed: true, running: false, error: null });
-
-  assert.equal((await ask(ok)).status, 200);
-  assert.equal((await ask(ok)).status, 409);
-  assert.equal((await ask({}, 'GET')).body.running, true);
-  fs.writeFileSync(go, '');
-  let state;
-  for (let i = 0; i < 100; i++) {
-    state = (await ask({}, 'GET')).body;
-    if (!state.running) break;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+  const stranger = { 'X-Forwarded-For': '100.64.0.9' };
+  const phone = { 'X-Forwarded-For': '100.64.0.2' };
+  assert.deepEqual((await ask('', stranger)).body, { allowed: false });
+  for (const headers of [{}, { ...ok, ...stranger }, { ...ok, Origin: 'https://evil.example' }]) {
+    assert.equal((await ask('/lumex/air', headers)).status, 403);
+    assert.equal((await ask('/fleet/check', headers)).status, 403);
   }
-  assert.deepEqual(state, { allowed: true, running: false, error: 'a.swift:1:2: error: broken' });
-  assert.match(fs.readFileSync(path.join(dir, 'update.log'), 'utf8'), /^args: --hub\n/);
+  const first = (await ask('', phone)).body;
+  assert.deepEqual(first.apps.map((a) => [a.id, a.check, a.targets.map((x) => x.id)]), [['fleet', true, ['air']], ['lumex', false, ['air', 'pc']]]);
+  assert.match(decodeURIComponent(first.apps[0].commitUrl), /^t3code:\/\/new\?repo=owner\/fleet&prompt=Commit .*~\/code\/fleet/);
+  assert.equal(first.apps[1].commitUrl, null); // not a repository
+  assert.deepEqual(first.setup, {}); // no `t3` in config.json
+  assert.deepEqual(first.jobs, []);
+  assert.equal((await ask('/other/pc', ok)).status, 404);
+  assert.equal((await ask('/fleet/pc', ok)).status, 404);
+  assert.equal((await ask('/lumex/check', ok)).status, 404);
+  assert.equal(fs.existsSync(path.join(dir, 'calls')), false);
+  assert.deepEqual((await ask('/fleet/check', { ...ok, ...phone })).body, { ok: false, summary: 'x', error: 'Same lines', link });
+
+  assert.equal((await ask('/fleet/air', { ...ok, ...phone })).status, 200);
+  assert.equal((await ask('/lumex/air', ok)).status, 409);
+  assert.equal((await ask()).body.jobs[0].running, true);
+  // The update goes on while the Hub is replaced.
+  hub.kill();
+  ({ hub, ask } = await boot());
+  assert.equal((await ask()).body.jobs[0].running, true);
+  const finished = async (target) => {
+    for (let i = 0; i < 100; i++) {
+      const job = (await ask()).body.jobs.find((j) => j.target === target);
+      if (job && !job.running) return job;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return null;
+  };
+  fs.writeFileSync(go, '');
+  const done = await finished('air');
+  assert.deepEqual([done.app, done.ok, done.summary, done.link], ['fleet', true, 'Updated', null]); // not a draft link
+  // It stopped without saying how it went.
+  assert.equal((await ask('/lumex/pc', ok)).status, 200);
+  const failed = await finished('pc');
+  assert.deepEqual([failed.ok, failed.error], [false, 'a.swift:1:2: error: broken']);
+  assert.match(failed.log, /^args: lumex --on pc --result .*lumex\.pc\.result\.json\n/);
+});
+
+test('updates: a service without a script links to a draft that makes one', () => {
+  assert.equal(setupLink(null, { id: 'x', name: 'X' }), null);
+  const cloud = setupLink('owner/root', { id: 'railway-golf', name: 'Golf & "tee" #1', machineId: 'cloud', machineName: 'Railway', url: 'https://golf.example/' });
+  assert.match(cloud, /^t3code:\/\/new\?repo=[A-Za-z0-9.\-_%]+&prompt=[^&#\s]+$/); // what Fleet.app opens
+  assert.match(decodeURIComponent(cloud), /Golf & "tee" #1 from Fleet\. It runs on Railway at https:\/\/golf\.example\/.*"updateApps": \{ "railway-golf"/s);
+  assert.match(decodeURIComponent(setupLink('owner/root', { id: 'api', name: 'API', machineId: 'mac' })), /"updateApp": "<app>" on the service "api"/);
+  assert.deepEqual(validateCloudConfig({ updateApps: { 'railway-golf': 'golf' } }).updateApps, { 'railway-golf': 'golf' });
+  assert.throws(() => validateCloudConfig({ updateApps: { 'railway-golf': 'golf; id' } }), /updateApps/);
 });
 
 test('terminal: off without a config block, and only for this Mac and listed devices', () => {

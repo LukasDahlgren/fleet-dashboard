@@ -53,6 +53,7 @@ export function buildEffectiveServiceSpecs(config) {
         adapter: 'lumex',
         adapterConfig: {},
         blocksAutoShutdown: true,
+        updateApp: 'lumex',
         _builtinLumex: true,
       });
     }
@@ -235,7 +236,7 @@ export function createServiceRegistry({
           },
         ],
       });
-    }).map((svc, idx) => ({ ...svc, category: specs[idx].category || 'service' }));
+    }).map((svc, idx) => ({ ...svc, category: specs[idx].category || 'service', ...(specs[idx].updateApp ? { updateApp: specs[idx].updateApp } : {}) }));
   }
 
   /**

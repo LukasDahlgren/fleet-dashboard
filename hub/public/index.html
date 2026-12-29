@@ -808,6 +808,28 @@ body.keyboard-nav .svc-row:has(.svc-name-link:focus-visible) { background: var(-
 .section-toggle[aria-expanded="true"] .icon { transform: rotate(180deg); }
 .section-toggle + .card { margin-top: 6px; }
 body.keyboard-nav .section-toggle:focus-visible { color: var(--text); }
+.update-item + .update-item { border-top: 1px solid var(--divider); }
+.update-sub { overflow-wrap: anywhere; }
+.update-problem { padding: 0 14px 12px; font-size: 12.5px; line-height: 1.5; }
+.update-problem p { margin: 0; color: var(--red); white-space: pre-line; overflow-wrap: anywhere; }
+.update-problem .btn, .update-problem details { margin-top: 10px; }
+.update-problem pre { margin: 8px 0 0; max-height: 240px; overflow: auto; font: 11px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.update-sub { line-height: 1.45; }
+.update-now { margin-top: 3px; color: var(--text); }
+.update-item .btn { flex: none; }
+.update-dialog { width: min(460px, calc(100vw - 48px)); max-width: none; max-height: none; margin: auto; padding: 0; border: 0; background: none; color: var(--text); }
+.update-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+.update-panel { display: flex; flex-direction: column; max-height: min(720px, calc(100dvh - 48px)); overflow: hidden; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: #161618; }
+.update-top { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 12px 12px 14px; border-bottom: 1px solid var(--divider); }
+.update-top h2 { font-size: 15px; font-weight: 600; }
+.update-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.update-dialog .row { padding-block: 12px; }
+@media (max-width: 640px) {
+  .update-dialog { width: 100vw; margin: auto 0 0; }
+  .update-panel { max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px); padding-bottom: env(safe-area-inset-bottom, 0px); border-width: 1px 0 0; border-radius: 22px 22px 0 0; }
+  .update-top h2 { font-size: 17px; }
+}
+.updates-link { margin-top: 18px; color: inherit; text-decoration: none; }
 .svc-empty-note { padding: 12px 14px; color: var(--text-2); font-size: 12.5px; line-height: 1.5; }
 
 /* Customize panel; see layoutEditor. */
@@ -2101,6 +2123,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
 <nav class="nav" id="nav" aria-label="Main"></nav>
 <main class="pane" id="pane" tabindex="-1"><div class="page" id="page"></div></main>
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image preview" hidden></div>
+<dialog class="update-dialog" id="updateDialog" aria-labelledby="updateTitle"></dialog>
 <div class="pull" id="pull" aria-hidden="true"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <noscript>Fleet needs JavaScript.</noscript>
@@ -2554,8 +2577,7 @@ const state = {
   lumexPending: {},  // machine id -> { kind: 'waking' | 'starting' | 'closing', at }
   servicePending: {}, // service id -> { kind, at }
   screenWake: {},    // machine id -> timestamp, to open its screen once it's awake
-  updateAllowed: false, // only the Mac the Hub runs on may update Fleet
-  updating: false,
+  updates: { allowed: false, apps: [], jobs: [], setup: {}, checks: {}, starting: null, open: null }, // from the Hub; `checks` from asking it, `open`: the service whose popup is open
   terminalAllowed: false, // this device may use terminals inside Fleet
   terminalFocus: null,    // machine id whose terminal gets the keyboard once it's there
   terminalWake: {},  // machine id -> timestamp, to open a terminal once it's awake
@@ -4008,11 +4030,13 @@ function servicesPage() {
   ].filter(({ all }) => all.length > 0);
   const shown = arranged('services', sections)
     .map((s) => ({ ...s, list: arrangedServices(`services-${s.id}`, s.all, showOff) })).filter(({ list }) => list.length > 0);
+  // The sidebar has its own button, which the phone doesn't show.
+  const updatesLink = state.updates.allowed && html`<a class="card row is-tall updates-link" data-key="updates-link" href="#/updates"><span class="row-main">Updates<span class="row-sub">Fleet and your apps</span></span>${updateRunning() ? spinner() : icon('right', 'icon-sm')}</a>`;
   const linkAlone = svcs.length > 0 && !shown.some(({ id }) => id === 'watched'); // the way to All projects is in that heading
   return listPage('Services', sections.length > 0
     ? html`${shown.map(({ list, body }) => body(list))}${!shown.length && allHiddenNote}
-      ${linkAlone && html`<div class="overview-section" data-key="projects-link">${projectsLink}</div>`}`
-    : html`<p class="dim" data-key="empty">No services.</p>`, {
+      ${linkAlone && html`<div class="overview-section" data-key="projects-link">${projectsLink}</div>`}${updatesLink}`
+    : html`<p class="dim" data-key="empty">No services.</p>${updatesLink}`, {
     customize: { page: 'services', groups: [
       { surface: 'services', title: 'Sections', items: sections.map(({ id, label }) => ({ id, label })), options: [{ key: 'showOff', label: 'Show services that are off', value: true }] },
       ...sections.map(({ id, label, all }) => ({ surface: `services-${id}`, title: label, items: all.map((svc) => serviceLayoutItem(svc, serviceMachineLabel(svc))) })),
@@ -5313,6 +5337,7 @@ function servicePage(svc) {
           ${state.confirm !== `remove:${svc.id}` && headControls}
           ${removeControl(svc)}
           ${svc.panel && html`<button type="button" class="btn" data-key="svc-panel" data-act="svc-panel" data-id="${svc.id}" aria-haspopup="dialog">${svc.panel.label}</button>`}
+          ${updateButton(svc)}
           <div class="head-tools" data-key="head-tools">${pinButton(svc)}${canCustomize && customizeButton(surface)}${mobileRefreshButton()}</div>
         </div>
       </div>
@@ -5589,7 +5614,7 @@ function renderNav(current, tab, currentSvc) {
     return `${svc.id}:${svc.name}:${svc.icon || ''}:${svc.category || ''}:${svc.running ? 1 : 0}:${svc.streaming ? 1 : 0}:${svc.degraded ? 1 : 0}:${tr || ''}:${svc.busy || startBusy ? 1 : 0}:${svc.startAction?.action || ''}:${svc.startAction?.label || ''}:${svc.statusText || ''}:${svc.choice?.value || ''}`;
   }).join(',');
   const warnSig = allWarnings.map((n) => `${n.id}:${n.bad ? 1 : 0}:${n.text}`).join('|');
-  const structKey = `${hubName}|d:${dropCount}|err:${state.error ? 1 : 0}|has:${state.data ? 1 : 0}|m:${machineSig}|s:${svcSig}|w:${warnSig}|u:${state.updateAllowed ? 1 : 0}${state.updating ? 1 : 0}|l:${layoutSig}|c:${tab === 'customize' ? 1 : 0}`;
+  const structKey = `${hubName}|d:${dropCount}|err:${state.error ? 1 : 0}|has:${state.data ? 1 : 0}|m:${machineSig}|s:${svcSig}|w:${warnSig}|u:${state.updates.allowed ? 1 : 0}${updateRunning() ? 1 : 0}|l:${layoutSig}|c:${tab === 'customize' ? 1 : 0}`;
   const pillKey = `${activeHref}|${layoutSig}|${allWarnings.length > 0 ? 1 : 0}|${glassLayoutQuery.matches ? 1 : 0}`;
 
   if (structKey !== lastNavStructKey) {
@@ -5608,7 +5633,7 @@ function renderNav(current, tab, currentSvc) {
         ? html`<span class="nav-dot" aria-hidden="true"></span><span class="nav-foot-label">Hub</span><span class="nav-foot-time">${footTime}</span>`
         : html`<span class="nav-dot is-off" aria-hidden="true"></span><span class="nav-foot-label">Connecting…</span>`;
 
-    const updateButton = state.updateAllowed && html`<button type="button" class="nav-update" data-key="nav-update" data-act="fleet-update" title="Build and restart Fleet and the Hub" ${new Safe(state.updating ? 'disabled' : '')}>${state.updating && spinner()}${state.updating ? 'Updating…' : 'Update'}</button>`;
+    const updateButton = state.updates.allowed && html`<button type="button" class="nav-update" data-key="nav-update" data-href="#/updates" title="Update Fleet and your apps">${updateRunning() && spinner()}${updateRunning() ? 'Updating…' : 'Updates'}</button>`;
 
     patch($nav, html`
       <div class="nav-brand" data-key="nav-brand">${inFleetApp ? appBrand : hubName}</div>
@@ -5671,6 +5696,7 @@ const LIST_PAGES = {
   services: { title: 'Services', page: servicesPage },
   projects: { title: 'Projects', page: projectsPage },
   customize: { title: 'Customize', page: customizePage },
+  updates: { title: 'Updates', page: updatesPage },
 };
 function render() {
   if (renderRaf) {
@@ -5756,6 +5782,7 @@ function render() {
   if (document.title !== nextTitle) document.title = nextTitle;
   if (isDrop) syncDropSelect();
   renderLightbox();
+  renderUpdateDialog();
   syncTerm();
 }
 
@@ -6049,36 +6076,163 @@ async function run(id, action, body, { key = action, timeoutMs, onStart, onDone,
   render();
 }
 
-/* ==================== Update ==================== */
-async function checkUpdate() {
+/* ==================== Updates ==================== */
+// The Hub starts these with update-app, which also keeps the list of apps. See hub/updates.mjs.
+const UPDATE_POLL_MS = 1500;
+const updateKey = (app, target) => `${app}.${target}`;
+const updateApp = (id) => state.updates.apps.find((a) => a.id === id);
+const updateJob = (app, target) => state.updates.jobs.find((j) => j.app === app && j.target === target);
+const updateRunning = () => Boolean(state.updates.starting) || state.updates.jobs.some((j) => j.running);
+let updateTimer = 0;
+
+async function fetchUpdates() {
+  clearTimeout(updateTimer);
   let res = null;
-  try { res = await request('/api/update'); } catch { /* the Hub restarts near the end of an update */ }
+  try { res = await request('/api/updates'); } catch { /* the Hub restarts near the end of its own update */ }
   if (res) {
-    const wasUpdating = state.updating;
-    state.updateAllowed = res.allowed === true;
-    state.updating = res.running === true;
-    if (wasUpdating && !state.updating) {
-      if (!res.error) return location.reload();
-      toast(`Update failed. ${res.error}`, 'bad');
+    const before = state.updates.jobs.find((j) => j.running);
+    Object.assign(state.updates, { allowed: res.allowed === true, apps: res.apps || [], jobs: res.jobs || [], setup: res.setup || {} });
+    const now = before && updateJob(before.app, before.target);
+    if (now && !now.running) {
+      const { name } = updateApp(now.app);
+      if (now.ok && now.app === 'fleet') return location.reload(); // this page is the old version
+      toast(now.ok ? `${name} is updated.` : `${name} was not updated.`, now.ok ? 'ok' : 'bad');
+      void poll({ fresh: true });
     }
+    maybeCheckUpdates();
     scheduleRender();
   }
-  // Without an answer on page load, the button may still belong here, so ask again.
-  if (state.updating || !res) setTimeout(checkUpdate, state.updating ? 1500 : 5000);
+  // Without an answer on page load, this device may still be allowed, so ask again.
+  if (!res || updateRunning()) updateTimer = setTimeout(fetchUpdates, updateRunning() ? UPDATE_POLL_MS : 5000);
 }
 
-async function startUpdate() {
-  if (state.updating) return;
-  state.updating = true;
+async function startUpdate(app, target) {
+  if (updateRunning()) return;
+  state.confirm = null;
+  state.updates.starting = updateKey(app, target);
   render();
   try {
-    await request('/api/update', { method: 'POST' });
+    await request(`/api/updates/${app}/${target}`, { method: 'POST' });
+    state.updates.jobs = [...state.updates.jobs.filter((j) => j.app !== app || j.target !== target), { app, target, running: true, line: '' }];
+    delete state.updates.checks[app];
   } catch (err) {
-    state.updating = false;
     toast(err.message, 'bad');
-    return render();
   }
-  setTimeout(checkUpdate, 1500);
+  state.updates.starting = null;
+  render();
+  updateTimer = setTimeout(fetchUpdates, UPDATE_POLL_MS);
+}
+
+/** Asks which version would be installed for the apps on the open page. An answer is kept for a minute. */
+function maybeCheckUpdates() {
+  const id = routeId();
+  const open = id === 'updates' ? state.updates.apps : [state.updates.open && updateApp(serviceById(state.updates.open)?.updateApp)];
+  if (!state.updates.allowed || updateRunning()) return;
+  for (const app of open) {
+    if (!app?.check) continue;
+    const last = state.updates.checks[app.id];
+    if (last && (last.busy || Date.now() - last.at < 60_000)) continue;
+    if (app.targets.some((t) => sleepingNeed(t))) continue;
+    state.updates.checks[app.id] = { ...last, busy: true };
+    request(`/api/updates/${app.id}/check`, { method: 'POST', timeoutMs: 95_000 })
+      .catch((err) => ({ ok: false, error: err.message }))
+      .then((res) => { state.updates.checks[app.id] = { ...res, at: Date.now() }; scheduleRender(); });
+  }
+}
+
+/** A machine this update needs that is off or asleep. */
+const sleepingNeed = (target) => target.needs.map(machineById).find((m) => m && !m.online);
+
+function updateRow(app, target, { svc = null } = {}) {
+  const key = updateKey(app.id, target.id);
+  const job = updateJob(app.id, target.id);
+  const check = state.updates.checks[app.id];
+  const running = job?.running || state.updates.starting === key;
+  const asleep = !running && sleepingNeed(target);
+  const waking = asleep && Boolean(wakePhaseOf(asleep));
+  // A check that found a problem says it before anyone presses Update.
+  const problem = running ? null : job && !job.ok ? job : check && !check.busy && !check.ok ? check : null;
+  const name = svc ? `On the ${target.name}` : app.targets.length > 1 ? `${app.name} on the ${target.name}` : app.name;
+  const confirming = !running && !asleep && state.confirm === `update:${key}`;
+  const watching = fleetServices().some((s) => s.updateApp === app.id && s.machineId === target.id && s.streaming);
+  // Such as "Latest fleet: the PC (1ae59902, 15 files differ from GitHub)"
+  const next = check?.ok && !check.current && check.summary.replace(/^[^:]*: /, '').replace(/ \([0-9a-f]{8}(?:, )?([^)]*)\)$/, (_, more) => (more ? `, ${more}` : ''));
+  const sub = running ? job?.line || 'Starting…'
+    : asleep ? `${asleep.name} is ${waking ? 'waking' : 'off or asleep'}, and the update needs it.`
+    : confirming ? (watching ? 'Someone is watching. Updating stops the stream.' : 'Update now?')
+    : check?.busy ? 'Looking for the latest version…'
+    : next ? `New version from ${next}`
+    : check?.current ? 'Up to date'
+    : job?.ok && job.finishedAt ? `Updated ${ago(job.finishedAt)}` : '';
+  return html`<div class="update-item" data-key="update-${key}">
+    <div class="row is-tall" data-key="row">
+      <span class="row-main">${name}${target.about && html`<span class="row-sub update-sub" data-key="about">${target.about}</span>`}${sub && html`<span class="row-sub update-sub update-now" data-key="now">${sub}</span>`}</span>
+      <div class="svc-actions" data-key="act">${running ? html`<span class="svc-busy">${spinner()}<span>Updating…</span></span>`
+        : asleep ? button('wol', asleep.id, `Wake ${asleep.name}`, { busy: waking || isBusy(asleep.id, 'wol'), busyLabel: 'Waking…' })
+        : confirming ? html`<div class="confirm-inline" data-key="confirm" data-confirm-scope>${button('cancel', app.id, 'Cancel', { cls: 'btn-ghost' })}
+          <button type="button" class="btn ${watching ? 'btn-danger' : 'btn-primary'}" data-key="yes" data-act="update-app" data-id="${app.id}" data-arg="${target.id}">${watching ? 'Update anyway' : 'Update'}</button></div>`
+        : html`<button type="button" class="btn" data-key="ask" data-act="ask-update" data-id="${app.id}" data-arg="${target.id}" ${new Safe(updateRunning() ? 'disabled' : '')} aria-label="Update ${name}">Update</button>`}</div>
+    </div>
+    ${problem && !asleep && html`<div class="update-problem" data-key="problem">
+      <p>${problem.error || problem.summary || 'The update failed.'}</p>
+      ${/^t3code:\/\/new\?/.test(problem.link || '') && html`<a class="btn btn-primary" data-key="t3" href="${problem.link}">Combine in T3 Code</a>`}
+      ${problem.log && !problem.link && html`<details data-key="log"><summary>Log</summary><pre>${problem.log}</pre></details>`}
+    </div>`}
+  </div>`;
+}
+
+const isDraftLink = (url) => /^t3code:\/\/new\?/.test(url || '');
+const draftRow = (key, title, about, url, label) => html`<div class="update-item" data-key="${key}"><div class="row is-tall">
+  <span class="row-main">${title}<span class="row-sub update-sub">${about}</span></span>
+  <a class="btn" data-key="link" href="${url}">${label}</a>
+</div></div>`;
+const commitRow = (app) => isDraftLink(app.commitUrl) && draftRow(`commit-${app.id}`, 'Commit changes', 'Not needed for updating. Opens a T3 Code draft that sorts your uncommitted work, suggests commit messages and asks before it commits.', app.commitUrl, 'Open in T3');
+
+/** The button at the top of a service's page. Without an update script it offers to make one. */
+function updateButton(svc) {
+  const { allowed, setup } = state.updates;
+  const app = updateApp(svc.updateApp);
+  if (!allowed || (!app && !isDraftLink(setup[svc.id]))) return '';
+  const running = app && state.updates.jobs.some((j) => j.app === app.id && j.running);
+  return html`<button type="button" class="btn" data-key="svc-update" data-act="update-open" data-id="${svc.id}" aria-haspopup="dialog">${running && spinner()}${running ? 'Updating…' : 'Update'}</button>`;
+}
+
+const $updateDialog = document.getElementById('updateDialog');
+/** Draws the popup of state.updates.open, and opens or closes it. */
+function renderUpdateDialog() {
+  const svc = state.updates.open && serviceById(state.updates.open);
+  if (!svc) {
+    if ($updateDialog.open) $updateDialog.close();
+    return;
+  }
+  const app = updateApp(svc.updateApp);
+  const setup = state.updates.setup[svc.id];
+  patch($updateDialog, html`<div class="update-panel" data-key="panel">
+    <div class="update-top" data-key="top"><h2 id="updateTitle">Update ${svc.name}</h2><button type="button" class="btn" data-key="done" data-act="update-close">Done</button></div>
+    <div class="update-scroll" data-key="body">${app ? html`${app.targets.map((t) => updateRow(app, t, { svc }))}${commitRow(app)}`
+      : isDraftLink(setup) && draftRow('setup', 'No update script yet', `Opens a T3 Code draft that works out how ${svc.name} is built and deployed, and adds its update button here. You can change it before you send it.`, setup, 'Set up in T3')}</div>
+  </div>`);
+  if (!$updateDialog.open) $updateDialog.showModal();
+}
+// Escape, the back gesture and a tap outside.
+$updateDialog.addEventListener('close', () => {
+  if (!state.updates.open) return;
+  Object.assign(state, { confirm: null });
+  state.updates.open = null;
+  scheduleRender();
+});
+$updateDialog.addEventListener('click', (e) => { if (e.target === $updateDialog) $updateDialog.close(); });
+
+const FLEET_APPS = ['fleet', 'agent'];
+function updatesPage() {
+  const { allowed, apps } = state.updates;
+  const rows = (list) => list.flatMap((app) => app.targets.map((t) => updateRow(app, t)));
+  const commit = apps.find((a) => a.id === 'fleet');
+  const own = apps.filter((a) => FLEET_APPS.includes(a.id));
+  const others = apps.filter((a) => !FLEET_APPS.includes(a.id));
+  return listPage('Updates', !allowed ? html`<p class="dim" data-key="refused">This device can't update apps. Only the Hub's Mac and the devices that may use its terminal can.</p>`
+    : !apps.length ? html`<p class="dim" data-key="empty">update-app is not set up on the Hub's Mac.</p>`
+    : html`<div class="svc-body" data-key="updates">${own.length > 0 && group('own', 'Fleet', html`${rows(own)}${commit && commitRow(commit)}`)}${others.length > 0 && group('apps', 'Apps', rows(others))}</div>`, { back: '#/services' });
 }
 
 /* ==================== Actions ==================== */
@@ -6331,7 +6485,10 @@ const actions = {
   },
   'machine-pick': (id) => { document.getElementById(`machineFile-${id}`)?.click(); },
   'machine-send': (id) => void sendMachineText(id),
-  'fleet-update': () => void startUpdate(),
+  'update-open': (id) => { state.updates.open = id; render(); void fetchUpdates(); },
+  'update-close': () => $updateDialog.close(),
+  'ask-update': (id, target) => { state.confirm = `update:${updateKey(id, target)}`; render(); },
+  'update-app': (id, target) => void startUpdate(id, target),
   undo: () => { const undo = toastUndo; hideToast(); undo?.(); },
   reload: (_id, _arg, _svc, ev) => {
     if (ev?.shiftKey) {
@@ -7631,12 +7788,15 @@ const $lightbox = document.getElementById('lightbox');
 const $toast = document.getElementById('toast');
 
 function onRouteChange() {
+  state.updates.open = null;
   clearAllRevealedSecrets();
   Object.assign(state, { confirm: null, timerOpen: null, modeOpen: null, appEdit: null, accountEdit: null, layoutEdit: null, layoutDrag: null, dropDrag: false, dropPreviewId: null, dropPreviewZoom: false, dropPreviewStatus: 'idle', dropMenuId: null, dropDeviceOpen: false });
   if (routeId() === 'drop') clearAppBadgeSafe();
   else state.dropBoxOpen = false;
   render();
   maybeFetchAccounts();
+  // Right after the Hub starts, it doesn't know every service yet, so ask again.
+  if (/^(service\/|updates$)/.test(routeId())) void fetchUpdates();
 }
 
 function navigateToHash(href, { replace = false } = {}) {
@@ -7659,7 +7819,7 @@ document.addEventListener('click', (e) => {
   const launchId = e.target.closest('a[data-launch]')?.dataset.launch;
   if (launchId) void sendLaunch(launchId);
   if (!e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
-    const navBtn = e.target.closest('.nav-item[data-href], .nav-alert[data-href]');
+    const navBtn = e.target.closest('.nav-item[data-href], .nav-alert[data-href], .nav-update[data-href]');
     if (navBtn) {
       navigateToHash(navBtn.dataset.href, { replace: true });
       return;
@@ -8034,7 +8194,7 @@ if ('serviceWorker' in navigator && !document.documentElement.classList.contains
 
 hydrateFromLocalCache();
 render();
-void checkUpdate();
+void fetchUpdates();
 void checkTerminalAllowed();
 void checkFilesAllowed();
 document.addEventListener('visibilitychange', () => {

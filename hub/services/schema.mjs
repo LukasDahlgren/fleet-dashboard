@@ -29,6 +29,8 @@ export const PROBE_TYPES = new Set(['http', 'tcp', 'process', 'launchd', 'docker
 export const CONTROL_TYPES = new Set(['launchd', 'docker']);
 export const ROW_KINDS = new Set(['status', 'kv', 'time', 'action']);
 
+/** An app in `update-app --list`. */
+export const UPDATE_APP_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const SAFE_LABEL_RE = /^[a-zA-Z0-9._-]{1,120}$/;
 const SAFE_DOCKER_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
@@ -53,6 +55,7 @@ const ALLOWED_SERVICE_KEYS = new Set([
   'adapter',
   'adapterConfig',
   'blocksAutoShutdown',
+  'updateApp',
 ]);
 
 const FORBIDDEN_SHELL_KEYS = ['command', 'cmd', 'exec', 'shell', 'startCmd', 'stopCmd', 'script'];
@@ -304,6 +307,12 @@ export function validateServiceConfig(raw, { machineIds = null } = {}) {
   const description = raw.description ? String(raw.description).trim().slice(0, 160) : null;
   const blocksAutoShutdown = raw.blocksAutoShutdown === true;
 
+  // The app's name in `update-app --list`, for the update buttons on its page.
+  const updateApp = raw.updateApp ?? null;
+  if (updateApp !== null && (typeof updateApp !== 'string' || !UPDATE_APP_RE.test(updateApp))) {
+    throw new Error(`Service "${id}".updateApp must be an app in \`update-app --list\`.`);
+  }
+
   let adapter = null;
   if (raw.adapter !== undefined && raw.adapter !== null) {
     if (typeof raw.adapter !== 'string' || !SAFE_ID_RE.test(raw.adapter)) {
@@ -343,6 +352,7 @@ export function validateServiceConfig(raw, { machineIds = null } = {}) {
     adapter,
     adapterConfig,
     blocksAutoShutdown,
+    updateApp,
   };
 }
 
