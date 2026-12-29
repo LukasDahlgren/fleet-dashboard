@@ -245,6 +245,9 @@ export function createWebAuthnStore({
     if (purpose === 'reveal' && rec.secretId !== secretId) {
       throw Object.assign(new Error('WebAuthn challenge is not bound to this secret.'), { status: 403 });
     }
+    if (purpose === 'unlock' && (!secretId || rec.secretId !== secretId)) {
+      throw Object.assign(new Error('WebAuthn challenge is not bound to this machine.'), { status: 403 });
+    }
     // Single-use: burn immediately once device/purpose/secret match.
     challenges.delete(challenge);
     if (rec.origin !== origin || rec.rpId !== rpId) {

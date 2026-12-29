@@ -2,6 +2,7 @@
 // The first three press keys on the page's own picture, so TailRemote sends them like a real keyboard's.
 import { openShortcuts } from './keys.js';
 import { createTrackpad, overviewKeys } from './trackpad.js';
+import { pictureReady, pressEnter, typePin } from './unlock.js';
 
 const stage = document.getElementById('stage');
 const keyboard = document.getElementById('dockKeyboard');
@@ -71,4 +72,60 @@ if (stage && keyboard) {
     after.after(button);
     after = button;
   }
+}
+
+// MARK: Unlocking a PC. Fleet, around this page, checks Face ID and sends a ticket for the PIN.
+
+const HOLD_MS = 15_000;
+let holding = 0;
+
+async function ask(path, body) {
+  const res = await fetch(`/__fleet/${path}`, body ? { method: 'POST', body: JSON.stringify(body), cache: 'no-store' } : { cache: 'no-store' });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || 'The Hub did not answer.');
+  return data;
+}
+
+async function unlocksWithin(ms) {
+  for (const end = Date.now() + ms; Date.now() < end;) {
+    await new Promise((resolve) => { setTimeout(resolve, 1000); });
+    if ((await ask('lock').catch(() => null))?.locked === false) return true;
+  }
+  return false;
+}
+
+/** While this page is open the PC stays unlocked. The PC locks itself soon after this stops. */
+function keepUnlocked() {
+  const renew = () => void ask('hold', {}).catch(() => {});
+  renew();
+  clearInterval(holding);
+  holding = setInterval(renew, HOLD_MS);
+}
+
+async function unlock(ticket) {
+  if (!await pictureReady(15_000)) throw new Error('The screen is not showing yet. Try again in a moment.');
+  const { pin } = await ask('unlock', { ticket });
+  await typePin(pin);
+  if (await unlocksWithin(5000)) return;
+  pressEnter();
+  if (!await unlocksWithin(8000)) throw new Error('The PC is still locked. Check what its screen says.');
+}
+
+if (parent !== window) {
+  addEventListener('message', async (e) => {
+    if (e.source !== parent || e.data?.type !== 'fleet-unlock') return;
+    // Fleet is on the same host, on another port.
+    const from = new URL(e.origin);
+    if (from.protocol !== 'https:' || from.hostname !== location.hostname) return;
+    let error;
+    try {
+      await unlock(e.data.ticket);
+      keepUnlocked();
+    } catch (err) {
+      error = err.message;
+    }
+    parent.postMessage({ type: 'fleet-unlock-done', error }, e.origin);
+  });
+  // The page was loaded again while Fleet's unlock still counts, so it takes over the hold.
+  ask('lock').then((lock) => { if (lock.held && !lock.locked) keepUnlocked(); }).catch(() => {});
 }

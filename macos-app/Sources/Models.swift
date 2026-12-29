@@ -376,6 +376,8 @@ struct Machine: Codable, Equatable, Sendable, Identifiable {
     struct Remote: Codable, Equatable, Sendable {
         var url: String?
         var appUrl: String?
+        /// Whether Fleet may unlock it from its screen.
+        var unlock: Bool?
     }
 
     var id: String

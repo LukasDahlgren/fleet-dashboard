@@ -28,6 +28,7 @@
       "remote": {
         "url": "https://pc.your-tailnet.ts.net:7443",
         "rdp": "pc.your-tailnet.ts.net",
+        "unlock": true,
         "phone": { "url": "https://mac.your-tailnet.ts.net:7444", "port": 8789, "devices": ["100.64.0.2"] }
       }
     }

@@ -207,6 +207,32 @@ struct HubClient: Sendable {
         _ = try await send(actionRequest(action, machineId: machineId))
     }
 
+    struct LockState: Decodable, Equatable, Sendable {
+        var locked: Bool
+        /// Whether the PC locks itself again once nobody renews the hold.
+        var held: Bool
+    }
+
+    func lockRequest(machineId: String, hold: Bool) -> URLRequest {
+        var request = URLRequest(
+            url: baseURL.appending(path: "api/machines").appending(component: machineId).appending(component: hold ? "hold" : "lock"),
+            timeoutInterval: 8
+        )
+        if hold {
+            request.httpMethod = "POST"
+            request.setValue("1", forHTTPHeaderField: "X-Fleet-Action")
+        }
+        return request
+    }
+
+    func lockState(machineId: String) async throws -> LockState {
+        try JSONDecoder().decode(LockState.self, from: await send(lockRequest(machineId: machineId, hold: false)))
+    }
+
+    func holdUnlocked(machineId: String) async throws {
+        _ = try await send(lockRequest(machineId: machineId, hold: true))
+    }
+
     func layoutRequest(surface: String, list: MenuBarLayout.List) throws -> URLRequest {
         struct Payload: Encodable {
             var surface: String

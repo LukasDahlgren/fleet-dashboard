@@ -5,7 +5,7 @@ const RDP_RE = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::\d{1,5})?$/i;
 
 /**
  * A machine's `remote` block as { url, appUrl, phoneUrl }: the TailRemote page, a Windows App link when `rdp` is set,
- * and the page as shown inside Fleet on a phone when `phone` is set.
+ * the page as shown inside Fleet on a phone when `phone` is set, and `unlock` when Fleet may unlock it.
  * Undefined when it isn't set up. Throws when it is wrong.
  */
 export function remoteLinks(machine) {
@@ -19,7 +19,7 @@ export function remoteLinks(machine) {
   }
   if (url.protocol !== 'https:' || url.username || url.password) throw new Error(`${machine.id}: remote.url must start with https:// and hold no sign-in.`);
   const phone = phoneScreen(machine);
-  const links = { url: url.origin, ...(phone && { phoneUrl: phone.origin }) };
+  const links = { url: url.origin, ...(phone && { phoneUrl: phone.origin }), ...(remote.unlock === true && machine.type === 'remote-win' && { unlock: true }) };
   if (remote.rdp === undefined) return links;
   if (typeof remote.rdp !== 'string' || !RDP_RE.test(remote.rdp)) throw new Error(`${machine.id}: remote.rdp must be a host name, with an optional port.`);
   const [host, port = '3389'] = remote.rdp.split(':');

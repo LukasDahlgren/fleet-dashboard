@@ -10,8 +10,9 @@ const { createWslMonitor } = require('./wsl.js');
 const { readAccessMode, setAccessMode } = require('./lumex-access.js');
 const { createLumexControl, summarize } = require('./lumex-control.js');
 const { createAgentFiles, createAgentGuard } = require('./files.js');
+const { createLock } = require('./lock.js');
 
-const AGENT_VERSION = 8;
+const AGENT_VERSION = 9;
 const PORT = Number(process.env.PC_DASH_PORT || 8787);
 const LOCAL_ONLY = process.argv.includes('--local');
 const STATIC_DIR = __dirname;
@@ -29,6 +30,7 @@ const wsl = createWslMonitor();
 const handleFiles = createAgentFiles();
 const refuse = createAgentGuard();
 const lumexControl = createLumexControl({ isRunning: isLumexProcessRunning });
+const lock = createLock({ run });
 
 const CACHE_TTL_MS = 2500;
 const APPS_CACHE_TTL_MS = 60_000;
@@ -600,6 +602,22 @@ async function start() {
       } catch (err) {
         return sendJson(res, 500, { error: String(err.message || err) });
       }
+    }
+
+    // The Hub renews the hold while someone it unlocked the PC for is watching; see lock.js.
+    if (req.method === 'GET' && urlPath === '/api/lock') return sendJson(res, 200, await lock.state());
+    if (req.method === 'POST' && urlPath === '/api/lock') {
+      const guard = req.headers['x-fleet-action'] === '1' ? verifyMutation(req) : 'Missing X-Fleet-Action header.';
+      if (guard) return sendJson(res, 403, { error: guard });
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch {
+        return sendJson(res, 400, { error: 'Invalid JSON body.' });
+      }
+      if (body?.action !== 'hold') return sendJson(res, 400, { error: 'Action must be "hold".' });
+      lock.hold();
+      return sendJson(res, 200, { ok: true });
     }
 
     if (req.method === 'POST' && urlPath === '/api/mode') {

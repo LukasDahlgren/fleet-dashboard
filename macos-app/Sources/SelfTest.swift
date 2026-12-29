@@ -852,6 +852,11 @@ enum SelfTest {
                   && ScreenCodec.h265.url(for: base).absoluteString == "https://pc.example.ts.net:7443?codec=h265"
                   && MainWindowPolicy.isSameOrigin(ScreenCodec.h264.url(for: base), as: base))
         check("screen: connecting screen's files are bundled", ScreenConnect.script(machine: "PC") != nil)
+        check("unlock: the typing script is bundled and has no exports left", ScreenPage.unlockScript.map { $0.contains("function typePin") && !$0.contains("export ") } == true)
+        check("unlock: a PIN is read without its line break", ScreenUnlock.parsePIN(Data("1234\n".utf8)) == "1234")
+        check("unlock: a PIN that can't be typed is refused", ["", "123\n", "pässword\n", "12\t34\n"].allSatisfy { ScreenUnlock.parsePIN(Data($0.utf8)) == nil })
+        let holdRequest = HubClient(baseURL: HubClient.defaultURL).lockRequest(machineId: "pc", hold: true)
+        check("unlock: the hold is a guarded POST", holdRequest.httpMethod == "POST" && holdRequest.url?.path == "/api/machines/pc/hold" && holdRequest.value(forHTTPHeaderField: "X-Fleet-Action") == "1")
         let visible = NSRect(x: 0, y: 0, width: 1440, height: 870)
         let wide = CGSize(width: 3840, height: 2160)
         check("screen: window takes the picture's shape and stays on screen",

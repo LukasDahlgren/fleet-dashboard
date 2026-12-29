@@ -41,6 +41,7 @@ import { createCloud } from './cloud/index.mjs';
 import { allRemoteLinks } from './remote.mjs';
 import { t3Link, t3Repo } from './t3.mjs';
 import { startScreenProxies } from './screen-proxy.mjs';
+import { createUnlock } from './unlock.mjs';
 import { createScreenFirewall, createScreenShare } from './screen-firewall.mjs';
 import { createUpdates, setupLink } from './updates.mjs';
 import { createMachineIcons } from './machine-icons.mjs';
@@ -147,6 +148,10 @@ const allowedFiles = (() => {
 })();
 const handleFiles = createFilesHandler({ access: allowedFiles, hosts: hubHosts, machines: config.machines });
 const remoteLinks = allRemoteLinks(config.machines);
+const unlocker = createUnlock({
+  machines: config.machines,
+  ask: (machine, body) => fetchJson(`${machine.agentUrl.replace(/\/+$/, '')}/api/lock`, body ? { method: 'POST', body, timeoutMs: 6000 } : { timeoutMs: 6000 }),
+});
 const chatRepo = t3Repo(config.t3);
 const machineIcons = createMachineIcons();
 // Only the Hub's own Mac is shown through Direct Network.
@@ -1842,6 +1847,34 @@ function createServer() {
       }
     }
 
+    // Unlocking a PC from its screen. Fleet.app only uses lock and hold, since it has the PIN in its own Keychain.
+    const lockMatch = urlPath.match(/^\/api\/machines\/([a-zA-Z0-9_-]+)\/(lock|hold|unlock\/options|unlock)$/);
+    if (lockMatch) {
+      const [, id, action] = lockMatch;
+      if (req.method !== (action === 'lock' ? 'GET' : 'POST')) return sendJson(res, 405, { error: 'Wrong method.' });
+      const guardErr = action === 'lock' ? null : verifyMutationRequest(req);
+      if (guardErr) return sendJson(res, 403, { error: guardErr });
+      try {
+        if (action === 'hold') {
+          await unlocker.hold(id);
+          return sendJson(res, 200, { ok: true });
+        }
+        const { detectedDeviceId: deviceId } = await resolveDropClient(req);
+        const originInfo = resolveWebAuthnOrigin(req);
+        const biometrics = webAuthnStatusForDevice(deviceId, req, originInfo ? await getHubDnsName() : null);
+        if (action === 'lock') return sendJson(res, 200, { ...await unlocker.state(id), enrolled: biometrics.enrolled });
+        if (!unlocker.has(id)) return sendJson(res, 404, { error: "Fleet isn't set up to unlock this machine." });
+        if (!deviceId || !biometrics.enrolled || !originInfo) return sendJson(res, 403, { error: 'Turn on biometric unlock for this device first.' });
+        const check = { deviceId, purpose: 'unlock', secretId: id, ...originInfo };
+        if (action === 'unlock/options') return sendJson(res, 200, { ok: true, options: webAuthnStore.createAssertionOptions(check) });
+        const body = await readJsonBody(req, 16_384);
+        webAuthnStore.verifyAssertion({ ...check, assertion: body?.assertion });
+        return sendJson(res, 200, { ok: true, ticket: await unlocker.ticket(id) });
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+    }
+
     const actionMatch = urlPath.match(/^\/api\/machines\/([a-zA-Z0-9_-]+)\/action$/);
     if (req.method === 'POST' && actionMatch) {
       markClientActivity();
@@ -2626,7 +2659,7 @@ async function start() {
   await listen('127.0.0.1');
   const tailscaleListener = LOCAL_ONLY ? null : await listenOnTailscale({ getIp: getTailscaleIp, listen });
 
-  servers.push(...(await startScreenProxies(config.machines)).values());
+  servers.push(...(await startScreenProxies(config.machines, unlocker)).values());
 
   // Warm initial sample & keep ring buffer alive with adaptive background polling
   void getFleetCached(true).catch(() => {});

@@ -139,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.onOpenScreen = { [weak self] machine in
             guard let self else { return }
             self.closePopover()
-            self.screens.show(machine, title: self.store.machineLabel(machine))
+            self.screens.show(machine, title: self.store.machineLabel(machine), hub: HubClient(baseURL: self.store.hubURL))
         }
         store.onOpenMainWindow = { [weak self] route in
             self?.closePopover()

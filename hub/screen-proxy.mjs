@@ -15,6 +15,7 @@ const ADDED = {
   '/__fleet/phone.css': { file: new URL('./screen-phone.css', import.meta.url), type: 'text/css; charset=utf-8' },
   '/__fleet/keys.js': { file: new URL('./screen-keys.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
   '/__fleet/trackpad.js': { file: new URL('./screen-trackpad.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
+  '/__fleet/unlock.js': { file: new URL('./screen-unlock.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
   '/__fleet/phone.js': { file: new URL('./screen-phone.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
 };
 const escapeHtml = (text) => String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -22,6 +23,7 @@ const addedTags = (name) => '<link rel="stylesheet" href="/__fleet/connect.css">
   + `<script defer src="/__fleet/connect.js" data-machine="${escapeHtml(name)}"></script><script type="module" src="/__fleet/phone.js"></script>`;
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const MAX_SETTINGS_BYTES = 1024 * 1024;
+const MAX_UNLOCK_BYTES = 1024;
 // The requests where the page picks the picture's size and frame rate.
 const PICTURE_RE = /^\/api\/(?:offer|sessions\/[^/?]+\/(?:stream|display))(?:\?|$)/;
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -113,8 +115,9 @@ function etagMatches(req, etag) {
 /**
  * `own` is for the Hub's own Mac, as { ip, direct }. TailRemote refuses viewers on its own Mac, and through here a phone
  * looks like one, so it goes through Direct Network instead. `ip` tells it where the phone can reach the video.
+ * `unlock` is for a PC Fleet may unlock, as { state, redeem, hold }; see unlock.mjs.
  */
-export function createScreenProxy({ upstream, origin, devices, name = '', own }) {
+export function createScreenProxy({ upstream, origin, devices, name = '', own, unlock }) {
   const tags = addedTags(name);
   const target = own ? new URL('http://127.0.0.1') : new URL(upstream);
   const client = target.protocol === 'https:' ? https : http;
@@ -128,6 +131,33 @@ export function createScreenProxy({ upstream, origin, devices, name = '', own })
     res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': policy });
     res.end(text);
   };
+
+  const json = (res, status, data) => {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(data));
+  };
+
+  /** The page asks for the PIN with a ticket Fleet gave it, and renews the hold while it is open. */
+  async function answerUnlock(req, res) {
+    try {
+      if (req.method === 'GET' && req.url === '/__fleet/lock') return json(res, 200, await unlock.state());
+      if (req.method !== 'POST') return json(res, 405, { error: 'Wrong method.' });
+      let text = '';
+      for await (const part of req) {
+        text += part;
+        if (text.length > MAX_UNLOCK_BYTES) return json(res, 413, { error: 'The request is too large.' });
+      }
+      if (req.url === '/__fleet/hold') {
+        await unlock.hold();
+        return json(res, 200, { ok: true });
+      }
+      let ticket;
+      try { ({ ticket } = JSON.parse(text)); } catch { return json(res, 400, { error: 'Invalid JSON.' }); }
+      return json(res, 200, { pin: await unlock.redeem(ticket) });
+    } catch (err) {
+      if (!res.headersSent) json(res, err.status || 500, { error: err.status ? err.message : 'Something went wrong.' });
+    }
+  }
 
   const server = http.createServer((req, res) => {
     const reason = refusal(req, { origin, devices });
@@ -158,6 +188,7 @@ export function createScreenProxy({ upstream, origin, devices, name = '', own })
       });
       return;
     }
+    if (unlock && ['/__fleet/lock', '/__fleet/hold', '/__fleet/unlock'].includes(req.url)) return void answerUnlock(req, res);
     // A full address here would replace the machine's own.
     if (!req.url.startsWith('/')) return plain(res, 400, 'Bad address.');
 
@@ -225,14 +256,16 @@ export function createScreenProxy({ upstream, origin, devices, name = '', own })
 }
 
 /** Starts one proxy per machine that has `remote.phone`. A wrong block or busy port is logged and left out. */
-export async function startScreenProxies(machines) {
+export async function startScreenProxies(machines, unlocker) {
   const servers = new Map();
   for (const machine of machines) {
     try {
       const phone = phoneScreen(machine);
       if (!phone) continue;
       const own = machine.type === 'local-mac' ? { ip: machine.tailscaleIp, direct: readDirect } : undefined;
-      const server = createScreenProxy({ upstream: new URL(machine.remote.url).origin, name: machine.name ?? machine.id, own, ...phone });
+      const { id } = machine;
+      const unlock = unlocker?.has(id) ? { state: () => unlocker.state(id), redeem: (ticket) => unlocker.redeem(id, ticket), hold: () => unlocker.hold(id) } : undefined;
+      const server = createScreenProxy({ upstream: new URL(machine.remote.url).origin, name: machine.name ?? machine.id, own, unlock, ...phone });
       await new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(phone.port, '127.0.0.1', resolve);

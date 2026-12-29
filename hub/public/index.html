@@ -2104,6 +2104,23 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   transition: transform 0.14s var(--ease);
 }
 .screen-close:active { transform: scale(0.94); }
+.screen-unlock {
+  position: absolute;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 14px 16px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 18px;
+  background: rgba(18, 18, 22, 0.94);
+  color: #f4f4f5;
+  text-align: center;
+  transform: translateX(-50%);
+}
+.screen-unlock[hidden] { display: none; }
+.screen-unlock p { margin: 0 0 12px; }
+.screen-unlock div { display: flex; justify-content: center; gap: 8px; }
 @media (orientation: landscape) and (max-height: 520px) {
   /* Ends above the home bar, which would cover the PC's taskbar. */
   .screen-view { --frame: calc(100vh - env(safe-area-inset-bottom, 0px)); }
@@ -3304,6 +3321,84 @@ function openPhoneScreen(m) {
   close.addEventListener('click', closePhoneScreen);
   view.append(frame, close);
   document.body.append(view);
+  if (m.remote.unlock) offerUnlock(m, view, frame);
+}
+
+/* Fleet can unlock the PC for you: Face ID here, then the page in the frame types the PIN with a one-time ticket. */
+function offerUnlock(m, view, frame) {
+  const card = document.createElement('div');
+  card.className = 'screen-unlock';
+  card.hidden = true;
+  card.innerHTML = '<p role="status"></p><div><button type="button" class="btn">Not now</button><button type="button" class="btn btn-primary"></button></div>';
+  const [later, go] = card.querySelectorAll('button');
+  const text = card.querySelector('p');
+  let enrolled = false;
+  let busy = false;
+  let dismissed = false;
+  let failed = '';
+  const draw = () => {
+    go.textContent = busy ? 'Unlocking…' : enrolled ? 'Unlock with Face ID' : 'Set up Face ID';
+    go.disabled = busy;
+    text.textContent = failed || `${m.name} is locked`;
+  };
+  const check = async () => {
+    if (!view.isConnected) return clearInterval(timer);
+    if (busy || document.hidden) return;
+    try {
+      const lock = await request(`/api/machines/${encodeURIComponent(m.id)}/lock`, { timeoutMs: 8000 });
+      if (busy) return;
+      enrolled = lock.enrolled === true;
+      if (!lock.locked) { dismissed = false; failed = ''; }
+      card.hidden = !lock.locked || dismissed;
+      draw();
+    } catch { /* The screen itself still works. */ }
+  };
+  const timer = setInterval(check, 5000);
+  later.addEventListener('click', () => { dismissed = true; card.hidden = true; });
+  go.addEventListener('click', async () => {
+    if (busy) return;
+    if (!enrolled) {
+      await enableWebAuthn();
+      return check();
+    }
+    busy = true;
+    failed = '';
+    draw();
+    const path = `/api/machines/${encodeURIComponent(m.id)}/unlock`;
+    try {
+      const { options } = await request(`${path}/options`, { body: {}, timeoutMs: 10_000 });
+      const assertion = await performWebAuthnAssertion(options);
+      const { ticket } = await request(path, { body: { assertion }, timeoutMs: 10_000 });
+      const error = await typeInFrame(frame, ticket);
+      if (error) throw new Error(error);
+      card.hidden = true;
+    } catch (err) {
+      if (err?.name !== 'NotAllowedError') failed = err.message || 'Could not unlock.';
+    } finally {
+      busy = false;
+      draw();
+    }
+  });
+  draw();
+  void check();
+}
+
+/* Resolves to what went wrong, or undefined. */
+function typeInFrame(frame, ticket) {
+  const { origin } = new URL(frame.src);
+  return new Promise((resolve) => {
+    const done = (error) => {
+      clearTimeout(timer);
+      window.removeEventListener('message', listen);
+      resolve(error);
+    };
+    const listen = (e) => {
+      if (e.source === frame.contentWindow && e.origin === origin && e.data?.type === 'fleet-unlock-done') done(e.data.error);
+    };
+    const timer = setTimeout(() => done('The screen did not answer. Try again.'), 45_000);
+    window.addEventListener('message', listen);
+    frame.contentWindow.postMessage({ type: 'fleet-unlock', ticket }, origin);
+  });
 }
 
 /* Removing the page ends its session. */

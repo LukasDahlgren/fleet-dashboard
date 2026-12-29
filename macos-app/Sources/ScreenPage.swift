@@ -96,6 +96,29 @@ enum ScreenPage {
         return CGSize(width: numbers[0], height: numbers[1])
     }
 
+    // MARK: Unlocking, with the script phones use too; build.sh copies it from hub/.
+
+    static let unlockScript: String? = Bundle.main.url(forResource: "screen-unlock", withExtension: "js")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        .map { $0.replacingOccurrences(of: "export ", with: "") }
+
+    static func pictureReady(in web: WKWebView) async -> Bool {
+        await unlock("return String(await pictureReady());", in: web) == "true"
+    }
+
+    static func typePIN(_ pin: String, in web: WKWebView) async -> Bool {
+        await unlock("await typePin(pin); return 'typed';", ["pin": pin], in: web) == "typed"
+    }
+
+    static func pressEnter(in web: WKWebView) async {
+        _ = await unlock("pressEnter();", in: web)
+    }
+
+    private static func unlock(_ call: String, _ arguments: [String: Any] = [:], in web: WKWebView) async -> String? {
+        guard let unlockScript else { return nil }
+        return await run(unlockScript + "\n" + call, arguments, in: web)
+    }
+
     private static func click(_ id: String, in web: WKWebView) async {
         _ = await run("document.getElementById(id)?.click()", ["id": id], in: web)
     }

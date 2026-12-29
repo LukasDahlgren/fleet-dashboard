@@ -9,7 +9,7 @@ final class ScreenWindows {
     private var open: [String: ScreenWindowController] = [:]
 
     /// Brings the machine's window to the front if it's open, so there is never a second session.
-    func show(_ machine: Machine, title: String) {
+    func show(_ machine: Machine, title: String, hub: HubClient) {
         guard let url = machine.screenURL else { return }
         if let existing = open[machine.id] {
             if existing.home == url { return existing.show() }
@@ -17,6 +17,7 @@ final class ScreenWindows {
         }
         let id = machine.id
         let controller = ScreenWindowController(id: id, title: title, url: url, isPC: machine.isPC)
+        if machine.remote?.unlock == true { controller.offerUnlock(id: id, name: title, hub: hub) }
         controller.onKeyChange = { [weak self] in self?.onKeyChange?() }
         controller.onClose = { [weak self, weak controller] in
             if let self, self.open[id] === controller { self.open[id] = nil }
@@ -62,6 +63,7 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
     private var retry: Task<Void, Never>?
     private var pictureWatch: Task<Void, Never>?
     private var pictureSize = CGSize.zero
+    private var unlock: ScreenUnlock?
     private(set) var codec: ScreenCodec
 
     private static let retryDelay: Duration = .seconds(4)
@@ -136,6 +138,11 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         if isNew, UserDefaults.standard.bool(forKey: fullScreenKey) { window.toggleFullScreen(nil) }
     }
 
+    func offerUnlock(id: String, name: String, hub: HubClient) {
+        guard let root = window.contentView else { return }
+        unlock = ScreenUnlock(machineId: id, name: name, hub: hub, web: web, in: root)
+    }
+
     func reload() {
         retry?.cancel()
         load()
@@ -204,6 +211,7 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
 
     private func showPicture(_ size: CGSize) {
         titleBar.staysVisible = false
+        unlock?.start()
         Task { await refreshPageState() }
         let known = pictureSize
         pictureSize = size
@@ -273,6 +281,7 @@ final class ScreenWindowController: NSObject, NSWindowDelegate, WKNavigationDele
         UserDefaults.standard.set(isFullScreen, forKey: fullScreenKey)
         if !isFullScreen { window.saveFrame(usingName: frameName) }
         activity.end()
+        unlock?.stop()
         retry?.cancel()
         pictureWatch?.cancel()
         web.stopLoading()

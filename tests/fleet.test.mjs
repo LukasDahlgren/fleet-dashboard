@@ -1975,6 +1975,77 @@ test('Drop WebAuthn enforces ES256 and RS256 verification, rejects attacks, and 
   assert.equal((await revAfterUnenroll.json()).text, 'secret-B-es256');
 });
 
+test('unlocking a PC takes a Face ID check made for that PC', async (t) => {
+  const pc = { locked: true };
+  const agent = http.createServer((req, res) => { req.resume(); res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(req.url === '/api/lock' ? { ...pc, held: false } : {})); }).listen(0, '127.0.0.1');
+  await once(agent, 'listening');
+  t.after(() => { agent.close(); agent.closeAllConnections(); });
+  const dir = tempDir(t);
+  const configPath = path.join(dir, 'config.json');
+  const agentUrl = `http://127.0.0.1:${agent.address().port}`;
+  const remote = { url: 'https://pc.ts.net:7443', unlock: true };
+  fs.writeFileSync(configPath, JSON.stringify({
+    machines: [
+      { id: 'mac', type: 'local-mac', name: 'Mac', tailscaleIp: '100.64.0.1' },
+      { id: 'pc', type: 'remote-win', name: 'PC', agentUrl, remote },
+      { id: 'pc2', type: 'remote-win', name: 'PC 2', agentUrl, remote },
+      { id: 'off', type: 'remote-win', name: 'PC 3', agentUrl },
+    ],
+    drop: { devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.64.0.2' }] },
+  }));
+  const port = await freePort();
+  const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  t.after(() => hub.kill());
+  await once(hub.stdout, 'data');
+
+  const rpId = 'mac.your-tailnet.ts.net';
+  const origin = `https://${rpId}`;
+  const headers = { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', 'X-Forwarded-For': '100.64.0.2', 'X-Forwarded-Host': rpId, 'X-Forwarded-Proto': 'https', Origin: origin };
+  const post = async (url, body = {}, h = headers) => {
+    const res = await fetch(`http://127.0.0.1:${port}${url}`, { method: 'POST', headers: h, body: JSON.stringify(body) });
+    return { status: res.status, data: await res.json() };
+  };
+  const lock = async () => (await fetch(`http://127.0.0.1:${port}/api/machines/pc/lock`, { headers })).json();
+  assert.deepEqual(await lock(), { locked: true, held: false, enrolled: false });
+  assert.equal((await post('/api/machines/pc/unlock/options')).status, 403, 'not set up on this phone');
+  assert.equal((await post('/api/machines/pc/unlock', {}, { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' })).status, 403, 'the Mac gets no ticket');
+
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const idBuf = crypto.randomBytes(32);
+  const credentialId = idBuf.toString('base64url');
+  const { options } = (await post('/api/drop/webauthn/register/options')).data;
+  assert.equal((await post('/api/drop/webauthn/register/verify', { credential: {
+    id: credentialId,
+    clientDataJSON: Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: options.challenge, origin })).toString('base64url'),
+    authenticatorData: makeWebAuthnAuthenticatorData({ rpId, flags: 0x45, signCount: 0, credentialIdBuf: idBuf }).toString('base64url'),
+    publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+    publicKeyAlgorithm: -7,
+  } })).status, 200);
+  assert.equal((await lock()).enrolled, true);
+
+  const sign = async (url, extra) => {
+    const { challenge } = (await post(url)).data.options;
+    return makeWebAuthnAssertion({ credentialId, privateKey, alg: -7, challenge, origin, rpId, ...extra });
+  };
+  assert.equal((await post('/api/machines/pc/unlock')).status, 403, 'no check');
+  assert.equal((await post('/api/machines/pc/unlock', { assertion: await sign('/api/machines/pc/unlock/options', { flags: 0x01 }) })).status, 403, 'present but not verified');
+  assert.equal((await post('/api/machines/pc/unlock', { assertion: await sign('/api/machines/pc2/unlock/options') })).status, 403, 'made for another PC');
+  assert.equal((await post('/api/machines/pc/unlock', { assertion: await sign('/api/drop/webauthn/unenroll/options') })).status, 403, 'made for something else');
+  assert.equal((await post('/api/machines/off/unlock/options')).status, 404);
+  assert.equal((await post('/api/machines/pc/hold', {}, { 'Content-Type': 'application/json' })).status, 403, 'needs the action header');
+
+  const assertion = await sign('/api/machines/pc/unlock/options');
+  const good = await post('/api/machines/pc/unlock', { assertion });
+  assert.equal(good.status, 200);
+  assert.deepEqual(Object.keys(good.data).sort(), ['ok', 'ticket'], 'Fleet itself never gets the PIN');
+  assert.equal((await post('/api/machines/pc/unlock', { assertion })).status, 403, 'only once');
+  pc.locked = false;
+  assert.equal((await post('/api/machines/pc/unlock', { assertion: await sign('/api/machines/pc/unlock/options') })).status, 409);
+});
+
 test('Drop WebAuthn lets a device enroll again only after the Hub is renamed in Tailscale', async (t) => {
   const dir = tempDir(t);
   const configPath = path.join(dir, 'config.json');

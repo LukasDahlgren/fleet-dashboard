@@ -165,6 +165,10 @@ A machine's page has a **Screen** group, and the menu bar a screen button, that 
 - On a Mac, install `TailRemote.app` in `/Applications`, run `/Applications/TailRemote.app/Contents/MacOS/TailRemote start --headless`, and allow it under Screen Recording and Accessibility in System Settings. Run it with `status` to see its address and what is missing. For a Mac without a display, add one with `display add --width 1920 --height 1080 --hidpi`.
 - TailRemote asks for no password: every device your Tailscale rules let reach port 7443 can control the machine.
 - Without TailRemote's Remote Unlock, a machine can't be used while it is locked or signed out.
+- **Unlocking a PC:** set `remote.unlock` to `true` for it, and save its Windows PIN with `security add-generic-password -U -a fleet-dashboard -s fleet-unlock-pc -w` (`pc` is the machine's id) on the Hub's Mac, and on each Mac where you want it in `Fleet.app`. When its screen opens locked, a phone asks for Face ID or its passcode, and `Fleet.app` for Touch ID or the Mac's password. Fleet then types the PIN. Phones need biometric unlock turned on, as for Drop's secrets, and `remote.phone`.
+  - The PC locks again about 90 seconds after you close its screen, unless someone has used it since. The agent on the PC does that (`agent-win/lock.js`), so it also works when the Hub goes to sleep.
+  - Fleet stops after two tries that didn't unlock it, because Windows blocks the PIN after a few wrong ones.
+  - The PIN passes through the page that shows the screen, since TailRemote takes typing from there. Use a PIN and not your password, because a PIN only works on that PC.
 
 ## Terminal
 

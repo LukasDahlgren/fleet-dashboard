@@ -396,7 +396,7 @@ if (ready) {
   }, true);
 
   document.addEventListener('beforeinput', noteEdit, true);
-  document.addEventListener('input', (e) => { if (e.target === field && !e.isComposing) noteText(); }, true);
+  document.addEventListener('input', (e) => { if (e.target === field && !e.isComposing && !e.fleetSecret) noteText(); }, true);
   document.addEventListener('compositionend', (e) => { if (e.target === field) setTimeout(noteText); }, true);
 
   // A tap on the picture is a click, most likely somewhere else to type.
