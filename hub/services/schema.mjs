@@ -593,7 +593,7 @@ export function sanitizeChoice(raw) {
 /** An app's remote panel: `id` names its files, hub/public/<id>-panel.js and .css. */
 function sanitizePanel(raw) {
   if (!isPlainObject(raw) || typeof raw.id !== 'string' || !/^[a-z0-9]{1,32}$/.test(raw.id)) return null;
-  return { id: raw.id, label: String(raw.label || '').trim().slice(0, 32) || 'Remote' };
+  return { id: raw.id, label: String(raw.label || '').trim().slice(0, 32) || 'Controls' };
 }
 
 export function sanitizeServiceOutput(raw) {

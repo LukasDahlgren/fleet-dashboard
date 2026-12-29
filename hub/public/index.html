@@ -604,6 +604,9 @@ body.keyboard-nav .pop-menu-item.is-danger:focus-visible { background: color-mix
 .hero h1, .head h1 { font-size: 24px; font-weight: 650; letter-spacing: -0.018em; line-height: 1.2; text-wrap: balance; }
 .hero-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .head-actions, .drop-head-right { display: flex; align-items: center; gap: 8px; flex: none; }
+.head-use, .head-manage { display: flex; align-items: center; gap: 8px; flex: none; }
+.head-manage { gap: 2px; }
+.head-use + .head-manage::before { content: ""; width: 1px; height: 18px; margin-inline: 2px 6px; background: var(--border-strong); flex: none; }
 .action-capsule, .head-tools { display: contents; }
 .back-btn { display: none; }
 .mobile-refresh-btn {
@@ -1986,6 +1989,7 @@ body.keyboard-nav .toast-action:focus-visible { background: var(--accent); color
   .svc-head .head-bar { flex-wrap: wrap; }
   .svc-head .head-title { flex: 1 1 100%; }
   .svc-head .head-actions { flex: 1; flex-wrap: wrap; }
+  .svc-head .head-use, .svc-head .head-manage { display: contents; }
   .svc-head .head-actions:not(:has(> :not(.head-tools))) { display: contents; }
   .head-actions .seg-btn { min-height: 40px; padding: 0 15px; font-size: 14px; }
   .head.is-bench .head-bar { gap: 8px; }
@@ -3754,7 +3758,7 @@ async function sendLaunch(id) {
 function removeControl(svc) {
   if (svc.removing || state.removeBusy === svc.id) return html`<span class="svc-busy" data-key="remove-busy">${spinner()}<span>Going offline…</span></span>`;
   if (!svc.removable) return '';
-  if (state.confirm !== `remove:${svc.id}`) return button('ask-remove', svc.id, 'Take offline');
+  if (state.confirm !== `remove:${svc.id}`) return button('ask-remove', svc.id, 'Take offline', { cls: 'btn-ghost' });
   return html`<div class="confirm-inline" data-key="remove-confirm" data-confirm-scope>
     <span class="confirm-inline-label">Take offline? Anything it's working on stops.</span>
     ${button('cancel', svc.id, 'Cancel', { cls: 'btn-ghost' })}
@@ -5372,32 +5376,40 @@ function servicePage(svc) {
     : serviceStatusText(svc, m) || (svc.running ? 'Running' : 'Stopped');
   const dotClass = transition ? 'is-warn' : svc.running ? '' : (svc.degraded ? 'is-warn' : 'is-off');
 
-  let headControls = '';
-  if (transition) {
-    headControls = html`<span class="svc-busy">${spinner()}<span>${statusLabel}</span></span>`;
-  } else if (confirmingAction && m) {
-    headControls = html`<div class="confirm-inline" data-key="svc-confirm-${svc.id}" data-confirm-scope>
-      <span class="confirm-inline-label">${confirmingAction.question || `${confirmingAction.label || 'Stop'} ${svc.name}?`}</span>
-      ${button('cancel', m.id, 'Cancel', { cls: 'btn-ghost' })}
-      ${serviceActionButton(m, svc, confirmingAction, { cls: 'btn-danger', askConfirm: false })}
-    </div>`;
-  } else if (m && svc.running) {
-    headControls = html`
-      ${url && !isPhone() && html`<a class="btn btn-primary" data-key="svc-open" href="${url}" target="_blank" rel="noopener">Open ${svc.name}</a>`}
-      ${extraActions.map((a) => serviceActionButton(m, svc, a, { askConfirm: Boolean(a.confirm) }))}
-      ${stopAction && serviceActionButton(m, svc, stopAction, { askConfirm: true })}`;
-  } else if (m) {
-    headControls = html`
-      ${startAction && serviceActionButton(m, svc, startAction, { cls: 'btn-primary', askConfirm: false })}
-      ${extraActions.map((a) => serviceActionButton(m, svc, a, { askConfirm: Boolean(a.confirm) }))}
-      ${stopAction && serviceActionButton(m, svc, stopAction, { askConfirm: true })}`;
-  } else if (svc.launch || svc.launching) {
-    headControls = launchLink(svc);
-  } else if (url && svc.running && !isPhone()) {
-    headControls = html`<a class="btn btn-primary" data-key="svc-open" href="${url}" target="_blank" rel="noopener">Open</a>`;
-  }
+  const confirmingRemove = state.confirm === `remove:${svc.id}`;
+  const external = (link, key) => link && webUrl(link.url) && html`<a class="btn" data-key="${key}" href="${webUrl(link.url)}" target="_blank" rel="noopener">${link.label}</a>`;
+  const useItems = [external(svc.link, 'svc-link')];
+  const manageItems = [];
 
-  if (m && svc.choice && !svc.choice.inPanel && !transition && !confirmingAction) headControls = html`${choiceSwitch(m, svc)}${headControls}`;
+  if (!confirmingRemove) {
+    if (transition) {
+      useItems.push(html`<span class="svc-busy">${spinner()}<span>${statusLabel}</span></span>`);
+    } else if (confirmingAction && m) {
+      manageItems.push(html`<div class="confirm-inline" data-key="svc-confirm-${svc.id}" data-confirm-scope>
+        <span class="confirm-inline-label">${confirmingAction.question || `${confirmingAction.label || 'Stop'} ${svc.name}?`}</span>
+        ${button('cancel', m.id, 'Cancel', { cls: 'btn-ghost' })}
+        ${serviceActionButton(m, svc, confirmingAction, { cls: 'btn-danger', askConfirm: false })}
+      </div>`);
+    } else {
+      if (m && svc.choice && !svc.choice.inPanel) useItems.push(choiceSwitch(m, svc));
+      if (m && svc.running) {
+        if (url && !isPhone()) useItems.push(html`<a class="btn btn-primary" data-key="svc-open" href="${url}" target="_blank" rel="noopener">Open ${svc.name}</a>`);
+        for (const a of extraActions) useItems.push(serviceActionButton(m, svc, a, { askConfirm: Boolean(a.confirm) }));
+      } else if (m) {
+        if (startAction) useItems.push(serviceActionButton(m, svc, startAction, { cls: 'btn-primary', askConfirm: false }));
+        for (const a of extraActions) useItems.push(serviceActionButton(m, svc, a, { askConfirm: Boolean(a.confirm) }));
+      } else if (svc.launch || svc.launching) {
+        useItems.push(launchLink(svc));
+      } else if (url && svc.running && !isPhone()) {
+        useItems.push(html`<a class="btn btn-primary" data-key="svc-open" href="${url}" target="_blank" rel="noopener">Open</a>`);
+      }
+      if (m && stopAction) manageItems.push(serviceActionButton(m, svc, stopAction, { cls: 'btn-ghost', askConfirm: true }));
+    }
+  }
+  if (svc.panel) useItems.push(html`<button type="button" class="btn" data-key="svc-panel" data-act="svc-panel" data-id="${svc.id}" aria-haspopup="dialog">${svc.panel.label}</button>`);
+  manageItems.push(removeControl(svc), updateButton(svc));
+  const useGroup = useItems.filter(Boolean);
+  const manageGroup = manageItems.filter(Boolean);
 
   const sections = Array.isArray(svc.sections) ? svc.sections : [];
   const facts = svc.facts || [];
@@ -5436,7 +5448,6 @@ function servicePage(svc) {
   // An id the Hub wouldn't accept in a layout name just can't be customized. A saved layout can always be reset.
   const canCustomize = /^[a-z0-9:_-]{1,106}$/i.test(svc.id)
     && (usage || facts.length > 0 || sections.length > 1 || openOptions.length > 0 || [surface, factSurface].some((s) => layoutOf(s) !== NO_LAYOUT));
-  const external = (link, key) => link && webUrl(link.url) && html`<a class="btn" data-key="${key}" href="${webUrl(link.url)}" target="_blank" rel="noopener">${link.label}</a>`;
 
   return html`
     <header class="head svc-head" data-key="head-svc-${svc.id}" data-hue="${serviceHue(svc)}">
@@ -5455,11 +5466,8 @@ function servicePage(svc) {
           </div>
         </div>
         <div class="head-actions">
-          ${external(svc.link, 'svc-link')}
-          ${state.confirm !== `remove:${svc.id}` && headControls}
-          ${removeControl(svc)}
-          ${svc.panel && html`<button type="button" class="btn" data-key="svc-panel" data-act="svc-panel" data-id="${svc.id}" aria-haspopup="dialog">${svc.panel.label}</button>`}
-          ${updateButton(svc)}
+          ${useGroup.length > 0 && html`<div class="head-use" data-key="head-use">${useGroup}</div>`}
+          ${manageGroup.length > 0 && html`<div class="head-manage" data-key="head-manage">${manageGroup}</div>`}
           <div class="head-tools" data-key="head-tools">${pinButton(svc)}${canCustomize && customizeButton(surface)}${mobileRefreshButton()}</div>
         </div>
       </div>
@@ -6432,7 +6440,7 @@ function updateButton(svc) {
   const app = updateApp(svc.updateApp);
   if (!allowed || (!app && !isDraftLink(setup[svc.id]))) return '';
   const running = app && state.updates.jobs.some((j) => j.app === app.id && j.running);
-  return html`<button type="button" class="btn" data-key="svc-update" data-act="update-open" data-id="${svc.id}" aria-haspopup="dialog">${running && spinner()}${running ? 'Updating…' : 'Update'}</button>`;
+  return html`<button type="button" class="btn btn-ghost" data-key="svc-update" data-act="update-open" data-id="${svc.id}" aria-haspopup="dialog">${running && spinner()}${running ? 'Updating…' : 'Update'}</button>`;
 }
 
 const $updateDialog = document.getElementById('updateDialog');

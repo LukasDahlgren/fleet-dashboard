@@ -131,7 +131,7 @@ export default {
       stopAction,
       actions: [],
       choice,
-      panel: { id: 'lumex', label: 'Remote' },
+      panel: { id: 'lumex', label: 'Controls' },
       facts,
       sections,
     };

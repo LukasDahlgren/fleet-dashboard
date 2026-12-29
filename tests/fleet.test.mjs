@@ -4845,7 +4845,7 @@ test('Lumex counts as active while anything plays, on a TV or converted or not',
   // The setting moves to the panel once Lumex has one, and an older Lumex keeps it on its page.
   assert.deepEqual([dlna.choice.inPanel, dlna.facts[0]], [true, { label: 'Who can connect', value: 'Public' }]);
   assert.equal((await probe(pc(null))).choice.inPanel, undefined);
-  assert.deepEqual(dlna.panel, { id: 'lumex', label: 'Remote' });
+  assert.deepEqual(dlna.panel, { id: 'lumex', label: 'Controls' });
   // Without an answer from Lumex, a converted browser stream still counts.
   const old = pc(undefined, { gpu: { utilPct: 5, encPct: 20 } });
   assert.equal((await probe({ ...old, lumex: { ...old.lumex, browserReady: true } })).active, true);

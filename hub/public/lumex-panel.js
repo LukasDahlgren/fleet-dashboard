@@ -249,7 +249,7 @@ function createPanel({ serviceId, name, machineName }) {
 
   const panel = el('div', { class: 'lp-panel', tabIndex: -1, autofocus: true },
     el('header', { class: 'lp-top' },
-      el('div', { class: 'lp-grow' }, el('h2', { id: 'lpTitle', text: name }), el('p', { class: 'lp-sub', text: `Remote for ${machineName}` })),
+      el('div', { class: 'lp-grow' }, el('h2', { id: 'lpTitle', text: name }), el('p', { class: 'lp-sub', text: `Controls for ${machineName}` })),
       btn('btn', 'Done', () => close())),
     el('div', { class: 'lp-scroll' }, waiting, problemBox, controls),
     errorBox);
