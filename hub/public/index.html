@@ -3330,6 +3330,7 @@ function offerUnlock(m, view, frame) {
   card.className = 'screen-unlock';
   card.hidden = true;
   card.innerHTML = '<p role="status"></p><div><button type="button" class="btn">Not now</button><button type="button" class="btn btn-primary"></button></div>';
+  view.append(card);
   const [later, go] = card.querySelectorAll('button');
   const text = card.querySelector('p');
   let enrolled = false;
