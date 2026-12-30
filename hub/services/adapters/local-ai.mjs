@@ -22,7 +22,7 @@ function problem(m, ai) {
   return { statusText: 'Not running', note: 'media-ai isn\'t answering in WSL. Start it there with: media-ai start' };
 }
 
-/** The local LLM in media-ai (services/media-ai in the root repo), as the PC agent reads it. View only: it loads and unloads by itself. */
+/** The local LLM in media-ai (services/media-ai in the root repo), as the PC agent reads it. It loads and unloads by itself, so the only control is unloading it early. */
 export default {
   id: 'local-ai',
 
@@ -60,6 +60,8 @@ export default {
       tag: { label: state, live: Boolean(working) },
       alert: ai.ready ? null : { title: 'The language model can\'t start', text: 'It may be turned off, or its Docker image or model is missing. In WSL, run: media-ai install-llm', tone: 'warn', status: state },
       usage: gpuMemory(m.gpu),
+      // Agents before v11 can't.
+      actions: (ai.loaded || ai.whisperLoaded) && m.agentVersion >= 11 ? [{ action: `service:${spec.id}:unload`, label: 'Free GPU memory' }] : [],
       facts: [
         model && { label: 'Model', value: model },
         !working && ai.loaded && ai.unloadsInSec !== null && { label: 'Unloads in', value: untilText(ai.unloadsInSec) },
@@ -82,5 +84,14 @@ export default {
         },
       ],
     };
+  },
+
+  async action(spec, op, { machineCfg, fetchJson, invalidateCache }) {
+    if (op !== 'unload') return { status: 400, data: { error: `Unsupported action: ${op}` } };
+    const res = await fetchJson(`${machineCfg.agentUrl.replace(/\/+$/, '')}/api/local-ai/unload`, { method: 'POST', body: {}, timeoutMs: 40_000 });
+    invalidateCache();
+    if (!res.ok) return { status: res.status || 502, data: { error: res.data?.error || `${machineCfg.name || 'The PC'} isn't answering.` } };
+    const names = (res.data?.unloaded || []).map(modelName);
+    return { status: 200, data: { ok: true, message: names.length ? `${names.join(' and ')} unloaded.` : 'Nothing was loaded.' } };
   },
 };

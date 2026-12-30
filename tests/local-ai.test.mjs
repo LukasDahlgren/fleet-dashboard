@@ -34,7 +34,7 @@ test('PC agent gets an answer from media-ai, or null in time', async (t) => {
   const server = http.createServer((req, res) => reply(res)).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });
-  const read = () => agent.readLocalAi({ url: `http://127.0.0.1:${server.address().port}/health`, timeoutMs: 150 });
+  const read = () => agent.readLocalAi({ base: `http://127.0.0.1:${server.address().port}`, timeoutMs: 150 });
   assert.equal((await read()).model, 'Qwen3.5-9B');
   for (const bad of [(res) => res.end('nope'), (res) => res.writeHead(500).end(JSON.stringify(health())), (res) => res.end('x'.repeat(100_000)), (res) => res.write('{'), () => {}, (res) => res.destroy()]) {
     reply = bad;
@@ -67,6 +67,42 @@ test('Local AI shows whether the model is idle, loaded or working, and for whom'
   assert.deepEqual((await from({}, { loaded: true })).sections[1].rows.map((r) => r.value), ['Not loaded', 'Loaded']);
   const broken = await from({ ready: false, model: '' });
   assert.deepEqual([...shown(broken), broken.alert.tone], [false, true, 'Not ready', 'Not ready', 'warn']);
+});
+
+test('Free GPU memory shows only when something is loaded and the agent can do it', async () => {
+  const actions = async (llm, whisper, agentVersion = 11) => (await probe(agent.summarize(health(llm, whisper)), { agentVersion })).actions;
+  const unload = [{ action: 'service:local-ai:unload', label: 'Free GPU memory', confirm: false }];
+  assert.deepEqual(await actions({ loaded: true }), unload);
+  assert.deepEqual(await actions({}, { loaded: true }), unload);
+  assert.deepEqual(await actions({}), []);
+  assert.deepEqual(await actions({ loaded: true }, {}, 10), []);
+});
+
+test('unloading goes from the Hub through the agent to media-ai', async (t) => {
+  let answer = [200, { unloaded: ['Qwen3.5-9B'] }];
+  const seen = [];
+  const server = http.createServer((req, res) => { seen.push([req.method, req.url, req.headers['x-client-name']]); res.writeHead(answer[0]).end(JSON.stringify(answer[1])); }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const unload = () => agent.unloadLocalAi({ base: `http://127.0.0.1:${server.address().port}`, timeoutMs: 500 });
+  assert.deepEqual(await unload(), { ok: true, unloaded: ['Qwen3.5-9B'] });
+  assert.deepEqual(seen, [['POST', '/unload', 'Fleet']]);
+  for (const [status, error] of [[409, /working right now/], [404, /Restart media-ai/], [503, /could not unload/]]) {
+    answer = [status, { detail: 'x' }];
+    const result = await unload();
+    assert.equal(result.ok, false);
+    assert.match(result.error, error);
+  }
+
+  const calls = [];
+  const act = (op, reply) => adapter.action(spec, op, { machineCfg: { name: 'PC', agentUrl: 'http://pc:8787/' }, invalidateCache() {}, fetchJson: async (url, { method }) => { calls.push([method, url]); return reply; } });
+  assert.deepEqual(await act('unload', { ok: true, status: 200, data: { ok: true, unloaded: ['Qwen3.5-9B'] } }), { status: 200, data: { ok: true, message: 'Qwen3.5 9B unloaded.' } });
+  assert.deepEqual(calls, [['POST', 'http://pc:8787/api/local-ai/unload']]);
+  assert.equal((await act('unload', { ok: true, status: 200, data: { ok: true, unloaded: [] } })).data.message, 'Nothing was loaded.');
+  assert.deepEqual(await act('unload', { ok: false, status: 409, data: { error: 'busy' } }), { status: 409, data: { error: 'busy' } });
+  assert.equal((await act('unload', { ok: false, status: 0 })).status, 502);
+  assert.equal((await act('delete')).status, 400);
+  assert.equal(calls.length, 4);
 });
 
 test('Local AI says why there is nothing to show', async () => {

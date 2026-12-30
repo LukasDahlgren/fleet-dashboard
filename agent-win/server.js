@@ -11,9 +11,9 @@ const { readAccessMode, setAccessMode } = require('./lumex-access.js');
 const { createLumexControl, summarize } = require('./lumex-control.js');
 const { createAgentFiles, createAgentGuard } = require('./files.js');
 const { createLock } = require('./lock.js');
-const { readLocalAi } = require('./local-ai.js');
+const { readLocalAi, unloadLocalAi } = require('./local-ai.js');
 
-const AGENT_VERSION = 10;
+const AGENT_VERSION = 11;
 const PORT = Number(process.env.PC_DASH_PORT || 8787);
 const LOCAL_ONLY = process.argv.includes('--local');
 const STATIC_DIR = __dirname;
@@ -714,6 +714,14 @@ async function start() {
       const result = await lumexControl.act(body);
       void triggerRefresh(true);
       return sendJson(res, 200, result);
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/local-ai/unload') {
+      const guard = req.headers['x-fleet-action'] === '1' ? verifyMutation(req) : 'Missing X-Fleet-Action header.';
+      if (guard) return sendJson(res, 403, { error: guard });
+      const result = await unloadLocalAi();
+      await triggerRefresh(true);
+      return sendJson(res, result.ok ? 200 : 409, result);
     }
 
     if (req.method === 'GET' && urlPath === '/api/apps') {
