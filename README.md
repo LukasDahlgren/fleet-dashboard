@@ -18,7 +18,7 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - `hub/logos.mjs` — Finds and saves the logos shown in Accounts
   - `hub/layouts.mjs` — What each page, the sidebar and the menu bar show, and in what order
   - `hub/prefs.mjs` — Layouts, app shortcuts and pinned processes per machine, saved to the gitignored `prefs.json` so every browser shares them
-  - `hub/services/` — Guardrailed service registry, declarative probe/control drivers (`http`, `tcp`, `process`, `launchd`, `docker`, `file`), and pluggable adapters (`adapters/lumex.mjs`, and `adapters/tailscale.mjs` for the Hub Mac's connection and the devices on your tailnet)
+  - `hub/services/` — Guardrailed service registry, declarative probe/control drivers (`http`, `tcp`, `process`, `launchd`, `docker`, `file`), and pluggable adapters (`adapters/lumex.mjs`, and `adapters/tailscale.mjs` for the Hub Mac's connection and the devices on your tailnet, and `adapters/local-ai.mjs` for the local LLM on the PC)
   - `hub/cloud/` — Railway and Cloudflare apps and Google Drive storage shown as services, with alerts
   - `hub/public/` — The PWA in one static file, styled after Lumex (`design.md` in the Lumex repo): Overview plus a page per machine and per service. Each machine and service has its own color, picked automatically; green, yellow and red only show status
 - `services/` & `docs/SERVICE_ONBOARDING.md` — Baseline service templates, onboarding guide, and `scripts/validate-service.mjs` guardrail validator
@@ -31,6 +31,7 @@ Zero-dependency Node.js home-lab dashboard PWA built to run on your always-on Ma
   - App shortcuts (agent v4): lists Start menu desktop apps (`apps.ps1`), opens them, and closes their windows politely
   - Every running process with its CPU share (agent v3), so pinned processes resolve to running or stopped
   - WSL (agent v5): the default distro's CPU, memory and disk, listening servers, Docker containers and images, and failed systemd units (`wsl.js`, `wsl-status.sh`). Can start, stop and restart containers, and start WSL, which then stays on until it's shut down. Checking on it never starts it. Servers that listen on more than localhost open over Tailscale
+  - Local AI (agent v10): whether the LLM in `media-ai` (WSL) is idle, loaded or working, which apps use it, and the GPU's memory (`local-ai.js`). Only the app's name, the task and the time are read, and checking never loads the model. Add it to `services` as in `config.example.json`
   - Background status cache so `/api/status` responds immediately
   - Answers only the PC itself and the devices in `files.json` next to it (agent v7), so the Hub's Tailscale address must be there: `{ "devices": ["100.64.0.1"] }`. Update it with `./scripts/deploy-agent.sh`, run in WSL on the PC; `--check` only shows what differs
 - `macos-app/` — `Fleet.app`, the unified native macOS desktop app (Lumex-style main window + menu bar popover + `⌘Ö` Drop)

@@ -497,6 +497,7 @@ function normalizeWinAgent(machineCfg, raw) {
     lumex,
     // Agents before v5 don't report it. `host` is where its servers are reached from other devices.
     wsl: raw.wsl ? { ...raw.wsl, host: machineCfg.dnsName || extractHost(machineCfg.agentUrl) } : null,
+    localAi: raw.localAi, // undefined before agent v10, null when it doesn't answer
     agentVersion: raw.agentVersion || 1,
   };
 }

@@ -615,6 +615,12 @@ function sanitizePanel(raw) {
   return { id: raw.id, label: String(raw.label || '').trim().slice(0, 32) || 'Controls' };
 }
 
+/** A word next to the service in the sidebar, for a state worth seeing at a glance. `live` makes it green. */
+function sanitizeTag(raw) {
+  const label = isPlainObject(raw) ? String(raw.label || '').trim().slice(0, 12) : '';
+  return label ? { label, live: raw.live === true } : null;
+}
+
 export function sanitizeServiceOutput(raw) {
   const icon = ALLOWED_ICONS.has(raw.icon) || SAFE_ICON_PATH_RE.test(String(raw.icon || ''))
     ? raw.icon
@@ -646,6 +652,7 @@ export function sanitizeServiceOutput(raw) {
     degraded: Boolean(raw.degraded),
     available: raw.available !== undefined ? Boolean(raw.available) : true,
     statusText: raw.statusText ? String(raw.statusText) : (raw.running ? 'Running' : 'Stopped'),
+    tag: sanitizeTag(raw.tag),
     transition: raw.transition ? String(raw.transition) : null,
     detail: raw.detail ? String(raw.detail) : null,
     lastStreamAt: raw.lastStreamAt || null,

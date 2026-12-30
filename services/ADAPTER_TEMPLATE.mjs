@@ -85,6 +85,8 @@ export default {
       // The most important things at a glance, at most three. Fleet adds the status itself.
       //   { label, value, tone? } or { label, at: '<ISO-8601>' }
       facts: [],
+      // A word in the sidebar for a state worth seeing at a glance: { label, live? }
+      tag: null,
       // Only when the user asks for an app's own remote panel: { id, label } shows a button that opens
       // hub/public/<id>-panel.js, which talks to this adapter's panel(spec, action, ctx). See adapters/lumex.mjs.
       panel: null,

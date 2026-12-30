@@ -48,6 +48,13 @@
       "icon": "tailscale",
       "category": "network",
       "adapter": "tailscale"
+    },
+    {
+      "id": "local-ai",
+      "name": "Local AI",
+      "machineId": "pc",
+      "icon": "sparkles",
+      "adapter": "local-ai"
     }
   ],
   "cloud": {

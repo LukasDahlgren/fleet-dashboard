@@ -71,6 +71,7 @@ Do not guess what the user wants on the dashboard or silently enable lifecycle c
   - Use [hub/services/adapters/lumex.mjs](../hub/services/adapters/lumex.mjs) as a real-world reference.
   - Return custom detail cards via `sections` using only the 4 safe UI primitives: `status`, `kv`, `time`, and `action`. Give rows an `icon` where one fits.
   - Put the two or three most important signals in `facts`, which sit next to the status at the top of the page, and set `alert` when something is wrong. For something that fills up, like storage, use `usage` instead (`{ label, value, note, pct, tone }`), which shows a bar, as in `hub/cloud/gdrive.mjs`. Don't repeat any of them in `sections`.
+  - Set `tag` (`{ label, live? }`, at most 12 characters) only when a running service has a state worth seeing in the sidebar, as in `adapters/local-ai.mjs`.
 
 ### 4. Validate Before Going Live
 

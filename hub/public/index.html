@@ -6028,7 +6028,7 @@ function navServiceRow(svc, active, { isChild = false, isLastChild = false } = {
   } else if (svc.streaming) {
     meta = html`<span class="nav-tag is-live">Live</span><span class="nav-dot is-live" aria-hidden="true"></span>`;
   } else if (svc.running) {
-    meta = html`<span class="nav-dot" aria-hidden="true"></span>`;
+    meta = html`${svc.tag && html`<span class="nav-tag ${svc.tag.live ? 'is-live' : ''}">${svc.tag.label}</span>`}<span class="nav-dot" aria-hidden="true"></span>`;
   } else if (svc.degraded) {
     meta = html`<span class="nav-dot is-warn" aria-hidden="true"></span>`;
   } else {
@@ -6164,7 +6164,7 @@ function renderNav(current, tab, currentSvc) {
     const m = machineById(svc.machineId);
     const tr = serviceTransitionOf(svc, m);
     const startBusy = m && svc.startAction && isBusy(m.id, svc.startAction.action);
-    return `${svc.id}:${svc.name}:${svc.icon || ''}:${svc.category || ''}:${svc.parentId || ''}:${svc.running ? 1 : 0}:${svc.streaming ? 1 : 0}:${svc.degraded ? 1 : 0}:${tr || ''}:${svc.busy || startBusy ? 1 : 0}:${svc.startAction?.action || ''}:${svc.startAction?.label || ''}:${svc.statusText || ''}:${svc.choice?.value || ''}`;
+    return `${svc.id}:${svc.name}:${svc.icon || ''}:${svc.category || ''}:${svc.parentId || ''}:${svc.running ? 1 : 0}:${svc.streaming ? 1 : 0}:${svc.degraded ? 1 : 0}:${tr || ''}:${svc.busy || startBusy ? 1 : 0}:${svc.startAction?.action || ''}:${svc.startAction?.label || ''}:${svc.statusText || ''}:${svc.tag?.label || ''}${svc.tag?.live ? 1 : 0}:${svc.choice?.value || ''}`;
   }).join(',');
   const warnSig = allWarnings.map((n) => `${n.id}:${n.bad ? 1 : 0}:${n.text}`).join('|');
   const structKey = `${hubName}|d:${dropCount}|err:${state.error ? 1 : 0}|has:${state.data ? 1 : 0}|m:${machineSig}|s:${svcSig}|w:${warnSig}|u:${state.updates.allowed ? 1 : 0}${updateRunning() ? 1 : 0}|l:${layoutSig}|c:${tab === 'customize' ? 1 : 0}`;
