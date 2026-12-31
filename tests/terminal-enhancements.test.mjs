@@ -6,9 +6,9 @@ import { findInLine, searchPattern, splitPath, usefulTitle } from '../hub/public
 const osc7 = (value, end = '\x07') => parseOscMeta(`$ \x1b]7;${value}${end}\x1b[1;3H`).cwd;
 
 test('meta: reads the folder from OSC 7 on macOS and Linux', () => {
-  assert.deepEqual(parseOscMeta('\x1b]7;file://host/Users/lukas/code/fleet\x07'), { cwd: '/Users/lukas/code/fleet', displayCwd: '~/code/fleet', title: null });
-  assert.equal(osc7('file://host/home/lukas/a', '\x1b\\'), '/home/lukas/a');
-  assert.equal(osc7('file:///home/lukas/My%20Files/%C3%A5'), '/home/lukas/My Files/å');
+  assert.deepEqual(parseOscMeta('\x1b]7;file://host/Users/alex/code/fleet\x07'), { cwd: '/Users/alex/code/fleet', displayCwd: '~/code/fleet', title: null });
+  assert.equal(osc7('file://host/home/alex/a', '\x1b\\'), '/home/alex/a');
+  assert.equal(osc7('file:///home/alex/My%20Files/%C3%A5'), '/home/alex/My Files/å');
   assert.equal(osc7('file://host/'), '/');
   assert.equal(osc7('file://host/srv//www/'), '/srv/www');
   assert.equal(osc7('/plain/path%20kept'), '/plain/path%20kept'); // OSC 9 and 1337 give Rex a path, not a URL
@@ -16,13 +16,13 @@ test('meta: reads the folder from OSC 7 on macOS and Linux', () => {
 });
 
 test('meta: reads the folder from OSC 7 on Windows and WSL', () => {
-  for (const value of ['file://PC/C:/Users/lukas/My%20Code', 'file:///c:/Users/lukas/My%20Code/', 'file://C:/Users/lukas/My%20Code', 'C:\\Users\\lukas\\My Code']) {
-    assert.equal(osc7(value), 'C:\\Users\\lukas\\My Code', value);
+  for (const value of ['file://PC/C:/Users/alex/My%20Code', 'file:///c:/Users/alex/My%20Code/', 'file://C:/Users/alex/My%20Code', 'C:\\Users\\alex\\My Code']) {
+    assert.equal(osc7(value), 'C:\\Users\\alex\\My Code', value);
   }
   assert.equal(osc7('file:///D:/'), 'D:\\');
   assert.equal(osc7('\\\\nas\\share'), '\\\\nas\\share');
-  assert.equal(osc7('file://PC/mnt/c/Users/lukas'), '/mnt/c/Users/lukas');
-  assert.equal(osc7('file://wsl.localhost/Ubuntu-24.04/home/lukas/code'), '/home/lukas/code');
+  assert.equal(osc7('file://PC/mnt/c/Users/alex'), '/mnt/c/Users/alex');
+  assert.equal(osc7('file://wsl.localhost/Ubuntu-24.04/home/alex/code'), '/home/alex/code');
   assert.equal(osc7('file://wsl$/Ubuntu-24.04'), '/');
 });
 
@@ -49,16 +49,16 @@ test('meta: reads the title from OSC 0 and 2, and the last one of each counts', 
 });
 
 test('meta: shortens folders', () => {
-  assert.equal(formatDisplayCwd('/Users/lukas'), '~');
-  assert.equal(formatDisplayCwd('/home/lukas/code'), '~/code');
+  assert.equal(formatDisplayCwd('/Users/alex'), '~');
+  assert.equal(formatDisplayCwd('/home/alex/code'), '~/code');
   assert.equal(formatDisplayCwd('/root/x'), '~/x');
-  assert.equal(formatDisplayCwd('C:\\Users\\lukas\\code\\Lumex'), '~\\code\\Lumex');
+  assert.equal(formatDisplayCwd('C:\\Users\\alex\\code\\Lumex'), '~\\code\\Lumex');
   assert.equal(formatDisplayCwd('/Users/Shared/x'), '/Users/Shared/x');
   assert.equal(formatDisplayCwd('/etc/nginx'), '/etc/nginx');
   assert.equal(formatDisplayCwd('/'), '/');
   assert.equal(formatDisplayCwd(null), null);
   // A known home folder wins over the guess.
-  assert.equal(formatDisplayCwd('/home/other/x', { home: '/home/lukas' }), '/home/other/x');
+  assert.equal(formatDisplayCwd('/home/other/x', { home: '/home/alex' }), '/home/other/x');
   assert.equal(formatDisplayCwd('/data/me/x', { home: '/data/me/' }), '~/x');
   assert.equal(formatDisplayCwd('/data/mean', { home: '/data/me' }), '/data/mean');
   // Long paths keep their start and as many of the last folders as fit.

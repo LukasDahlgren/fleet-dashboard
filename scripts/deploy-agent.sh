@@ -13,7 +13,7 @@ case "${1:-}" in
 esac
 
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../agent-win" && pwd)"
-dest="${FLEET_AGENT_DIR:-/mnt/c/Users/lukas/Scripts/pc-dashboard}"
+dest="${FLEET_AGENT_DIR:-/mnt/c/Users/$USER/Scripts/pc-dashboard}"
 [ -d "$dest" ] || { echo "No agent in $dest. Run this in WSL on the PC." >&2; exit 1; }
 
 changed=()

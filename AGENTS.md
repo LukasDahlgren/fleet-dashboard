@@ -35,7 +35,7 @@ When the user says one of these names (with or without the `@`), they mean that 
 - `hub/public/lumex-panel.js` and `.css`: Lumex's remote panel, opened from its service page. It follows Lumex's menu bar panel. The adapter's `panel()` and `agent-win/lumex-control.js` only carry its requests: Lumex checks every action and keeps the settings.
 - `services/`: baseline service manifest (`TEMPLATE.service.json`) and adapter (`ADAPTER_TEMPLATE.mjs`) templates.
 - `macos-app/`: `Fleet.app`, Swift 6 built with `swiftc` (no Xcode project). It talks to the Hub over HTTP.
-- `agent-win/`: the PC agent, port 8787. It runs from `C:\Users\lukas\Scripts\pc-dashboard` on the PC, so edits here do nothing until installed with `update-app agent`. It answers only the PC itself and the devices in its `files.json`.
+- `agent-win/`: the PC agent, port 8787. It runs from `C:\Users\<user>\Scripts\pc-dashboard` on the PC, so edits here do nothing until installed with `update-app agent`. It answers only the PC itself and the devices in its `files.json`.
 - `tests/`: Hub tests. They start their own Hub on a free port.
 
 ## Commands

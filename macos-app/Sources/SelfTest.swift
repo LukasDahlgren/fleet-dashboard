@@ -788,7 +788,7 @@ enum SelfTest {
         check("link: same origin allowed",
               MainWindowPolicy.classify(url: URL(string: "http://127.0.0.1:8788/#/drop")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .allow)
         check("link: target=_blank opens externally",
-              MainWindowPolicy.classify(url: URL(string: "https://lumex.lukasdahlgren.com")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: true) == .openExternal)
+              MainWindowPolicy.classify(url: URL(string: "https://media.example.com")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: true) == .openExternal)
         check("link: external domain opens externally",
               MainWindowPolicy.classify(url: URL(string: "https://example.com")!, hubURL: hub, isMainFrame: true, targetFrameIsNil: false) == .openExternal)
         check("link: same-origin download downloads",
@@ -1044,7 +1044,7 @@ enum Render {
                     ],
                     items: [
                         DropItem(id: "drp_1_aaaa", kind: "image", target: "mac", from: "iPhone", createdAt: nowMs, expiresAt: nowMs + 86_400_000, pinned: false, text: nil, fileName: "screenshot.png", mimeType: "image/png", size: 412_000),
-                        DropItem(id: "drp_2_bbbb", kind: "link", target: "all", from: "Windows PC", createdAt: nowMs, expiresAt: nil, pinned: true, text: "https://lumex.lukasdahlgren.com", fileName: nil, mimeType: nil, size: 31),
+                        DropItem(id: "drp_2_bbbb", kind: "link", target: "all", from: "Windows PC", createdAt: nowMs, expiresAt: nil, pinned: true, text: "https://media.example.com", fileName: nil, mimeType: nil, size: 31),
                     ],
                     sent: [
                         DropItem(id: "drp_3_cccc", kind: "text", target: "iphone", from: "MacBook Air", fromDeviceId: "mac", createdAt: nowMs - 120_000, expiresAt: nowMs + 86_400_000, pinned: false, text: "hejsan svejsan", fileName: nil, mimeType: nil, size: 14),
@@ -1069,7 +1069,7 @@ enum Render {
                     detectedDeviceId: "mac"
                 ))
                 $0.selectedDropTarget = "iphone"
-                $0.stageDrop(text: "https://lumex.lukasdahlgren.com/watch/demo")
+                $0.stageDrop(text: "https://media.example.com/watch/demo")
             })
             results.append(draw("drop-staged-files", folder) {
                 $0.apply(.success(on))

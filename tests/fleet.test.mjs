@@ -786,12 +786,12 @@ test('Hub Drop HTTP API streams files, guards mutations, and blocks inline SVG',
   // Tailscale serve X-Forwarded-Host origin accepted on loopback, evil origin rejected
   assert.equal((await fetch(`${base}/api/drop/text`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', Origin: 'https://evil.example', 'X-Forwarded-Host': 'm1pro.tailaab648.ts.net' },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', Origin: 'https://evil.example', 'X-Forwarded-Host': 'm1pro.example.ts.net' },
     body: JSON.stringify({ text: 'nope' }),
   })).status, 403);
   const fwdRes = await fetch(`${base}/api/drop/text`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', Origin: 'https://m1pro.tailaab648.ts.net', 'X-Forwarded-Host': 'm1pro.tailaab648.ts.net' },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', Origin: 'https://m1pro.example.ts.net', 'X-Forwarded-Host': 'm1pro.example.ts.net' },
     body: JSON.stringify({ text: 'via tailscale serve', target: 'all', from: 'iPhone' }),
   });
   assert.equal(fwdRes.status, 201);
@@ -898,21 +898,21 @@ test('drop multi-device registration, persistence, and client detection separate
   const targets = buildDropTargets({
     machines: [
       { id: 'mac', name: 'MacBook Air', type: 'local-mac' },
-      { id: 'pc', name: 'Windows PC', type: 'remote-win', agentUrl: 'http://100.108.87.46:8787' },
+      { id: 'pc', name: 'Windows PC', type: 'remote-win', agentUrl: 'http://100.64.0.10:8787' },
     ],
   });
-  assert.equal(targets.find((x) => x.id === 'pc')?.tailscaleIp, '100.108.87.46');
+  assert.equal(targets.find((x) => x.id === 'pc')?.tailscaleIp, '100.64.0.10');
 
   const store = createDropStore({ dataDir: dir, targets });
   // Rename default iphone and register a 2nd phone + 2nd MacBook
-  const renamed = store.upsertDevice({ id: 'iphone', name: "Lukas's iPhone", kind: 'phone', tailscaleIp: '100.98.8.49' });
+  const renamed = store.upsertDevice({ id: 'iphone', name: "Lukas's iPhone", kind: 'phone', tailscaleIp: '100.64.0.12' });
   assert.equal(renamed.id, 'iphone');
   assert.equal(renamed.name, "Lukas's iPhone");
 
-  const phone2 = store.upsertDevice({ name: 'Work Phone', kind: 'phone', tailscaleIp: '100.120.241.109' });
+  const phone2 = store.upsertDevice({ name: 'Work Phone', kind: 'phone', tailscaleIp: '100.64.0.13' });
   assert.equal(phone2.id, 'work-phone');
 
-  const mac2 = store.upsertDevice({ name: 'M1 Pro', kind: 'mac', tailscaleIp: '100.94.217.18' });
+  const mac2 = store.upsertDevice({ name: 'M1 Pro', kind: 'mac', tailscaleIp: '100.64.0.14' });
   assert.equal(mac2.id, 'm1-pro');
 
   assert.throws(() => store.upsertDevice({ id: 'all', name: 'Nope', kind: 'mac' }));
@@ -931,12 +931,12 @@ test('drop multi-device registration, persistence, and client detection separate
   assert.equal(reloaded.getTargets().find((x) => x.id === 'iphone')?.name, "Lukas's iPhone");
 
   const peers = parseTailscaleStatus({
-    Self: { HostName: 'MacBook Air', DNSName: 'macbook-tailscale.tailaab648.ts.net.', TailscaleIPs: ['100.67.29.74'], OS: 'macOS' },
+    Self: { HostName: 'MacBook Air', DNSName: 'macbook-tailscale.example.ts.net.', TailscaleIPs: ['100.64.0.11'], OS: 'macOS' },
     Peer: {
-      p1: { HostName: 'localhost', DNSName: 'iphone-tailscale.tailaab648.ts.net.', TailscaleIPs: ['100.98.8.49'], OS: 'iOS' },
-      p2: { HostName: 'iphone-work', DNSName: 'iphone-work.tailaab648.ts.net.', TailscaleIPs: ['100.120.241.109'], OS: 'iOS' },
-      p3: { HostName: 'm1pro', DNSName: 'm1pro.tailaab648.ts.net.', TailscaleIPs: ['100.94.217.18'], OS: 'macOS' },
-      p4: { HostName: 'unknown-mac', DNSName: 'guest-mac.tailaab648.ts.net.', TailscaleIPs: ['100.99.99.99'], OS: 'macOS' },
+      p1: { HostName: 'localhost', DNSName: 'iphone-tailscale.example.ts.net.', TailscaleIPs: ['100.64.0.12'], OS: 'iOS' },
+      p2: { HostName: 'iphone-work', DNSName: 'iphone-work.example.ts.net.', TailscaleIPs: ['100.64.0.13'], OS: 'iOS' },
+      p3: { HostName: 'm1pro', DNSName: 'm1pro.example.ts.net.', TailscaleIPs: ['100.64.0.14'], OS: 'macOS' },
+      p4: { HostName: 'unknown-mac', DNSName: 'guest-mac.example.ts.net.', TailscaleIPs: ['100.99.99.99'], OS: 'macOS' },
     },
   });
 
@@ -945,11 +945,11 @@ test('drop multi-device registration, persistence, and client detection separate
 
   const merged = reloaded.getTargets();
   assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'mac');
-  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.67.29.74', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'mac');
-  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.108.87.46', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'pc');
-  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.98.8.49', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'iphone');
-  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.120.241.109', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'work-phone');
-  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.94.217.18', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'm1-pro');
+  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.64.0.11', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'mac');
+  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.64.0.10', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'pc');
+  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.64.0.12', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'iphone');
+  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.64.0.13', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'work-phone');
+  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.64.0.14', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'm1-pro');
   // Unknown second Mac never collides with local Mac
   const unknownMac = detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.99.99.99', targets: merged, localMacId: 'mac', tailscalePeers: peers });
   assert.equal(unknownMac.detectedDeviceId, null);
@@ -968,21 +968,21 @@ test('Hub Drop HTTP API enforces per-device Tailscale isolation, blocks spoofing
   const tsStatusPath = path.join(dir, 'ts-status.json');
   fs.writeFileSync(configPath, JSON.stringify({
     machines: [
-      { id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.67.29.74', dnsName: 'macbook-tailscale.tailaab648.ts.net' },
-      { id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl: 'http://100.108.87.46:8787', dnsName: 'lukasdahlgren-tailscale.tailaab648.ts.net' },
+      { id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.64.0.11', dnsName: 'macbook-tailscale.example.ts.net' },
+      { id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl: 'http://100.64.0.10:8787', dnsName: 'pc-tailscale.example.ts.net' },
     ],
     drop: {
       devices: [
-        { id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.98.8.49', dnsName: 'iphone-tailscale.tailaab648.ts.net' },
+        { id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.64.0.12', dnsName: 'iphone-tailscale.example.ts.net' },
       ],
     },
   }));
   fs.writeFileSync(tsStatusPath, JSON.stringify({
-    Self: { HostName: 'MacBook Air', DNSName: 'macbook-tailscale.tailaab648.ts.net.', TailscaleIPs: ['100.67.29.74', 'fd7a:115c:a1e0::4201:1db5'], OS: 'macOS', Online: true },
+    Self: { HostName: 'MacBook Air', DNSName: 'macbook-tailscale.example.ts.net.', TailscaleIPs: ['100.64.0.11', 'fd7a:115c:a1e0::11'], OS: 'macOS', Online: true },
     Peer: {
-      p1: { HostName: 'localhost', DNSName: 'iphone-tailscale.tailaab648.ts.net.', TailscaleIPs: ['100.98.8.49', 'fd7a:115c:a1e0::ef32:832'], OS: 'iOS', Online: true },
-      p2: { HostName: 'iphone-rex', DNSName: 'iphone-rex.tailaab648.ts.net.', TailscaleIPs: ['100.120.241.109'], OS: 'iOS', Online: false },
-      p3: { HostName: 'm1pro', DNSName: 'm1pro.tailaab648.ts.net.', TailscaleIPs: ['100.94.217.18'], OS: 'macOS', Online: true },
+      p1: { HostName: 'localhost', DNSName: 'iphone-tailscale.example.ts.net.', TailscaleIPs: ['100.64.0.12', 'fd7a:115c:a1e0::12'], OS: 'iOS', Online: true },
+      p2: { HostName: 'iphone-rex', DNSName: 'iphone-rex.example.ts.net.', TailscaleIPs: ['100.64.0.13'], OS: 'iOS', Online: false },
+      p3: { HostName: 'm1pro', DNSName: 'm1pro.example.ts.net.', TailscaleIPs: ['100.64.0.14'], OS: 'macOS', Online: true },
     },
   }));
   const port = await freePort();
@@ -1005,32 +1005,32 @@ test('Hub Drop HTTP API enforces per-device Tailscale isolation, blocks spoofing
 
   // Loopback & Tailscale Self IP -> local mac
   assert.equal((await (await fetch(`${base}/api/drop`)).json()).detectedDeviceId, 'mac');
-  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('100.67.29.74') })).json()).detectedDeviceId, 'mac');
+  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('100.64.0.11') })).json()).detectedDeviceId, 'mac');
   // PC IP -> pc
-  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('100.108.87.46') })).json()).detectedDeviceId, 'pc');
+  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('100.64.0.10') })).json()).detectedDeviceId, 'pc');
   // iPhone IPv4 & IPv6 -> iphone
-  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('100.98.8.49') })).json()).detectedDeviceId, 'iphone');
-  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('fd7a:115c:a1e0::ef32:832') })).json()).detectedDeviceId, 'iphone');
+  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('100.64.0.12') })).json()).detectedDeviceId, 'iphone');
+  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('fd7a:115c:a1e0::12') })).json()).detectedDeviceId, 'iphone');
   // X-Forwarded-For spoofing attempt (client prepended PC IP before proxy-appended iPhone IP) -> resolves to rightmost (iphone)
-  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('100.108.87.46, 100.98.8.49') })).json()).detectedDeviceId, 'iphone');
+  assert.equal((await (await fetch(`${base}/api/drop`, { headers: xff('100.64.0.10, 100.64.0.12') })).json()).detectedDeviceId, 'iphone');
 
   // Unregistered peer (iphone-rex) is unauthorized and gets empty targets/items
-  const unauthDrop = await (await fetch(`${base}/api/drop`, { headers: xff('100.120.241.109') })).json();
+  const unauthDrop = await (await fetch(`${base}/api/drop`, { headers: xff('100.64.0.13') })).json();
   assert.equal(unauthDrop.authorized, false);
   assert.equal(unauthDrop.detectedDeviceId, null);
   assert.deepEqual(unauthDrop.targets, []);
   assert.deepEqual(unauthDrop.items, []);
 
   // Unauthorized peer cannot self-register, list peers, or upload
-  assert.equal((await fetch(`${base}/api/drop/peers`, { headers: xff('100.120.241.109') })).status, 403);
+  assert.equal((await fetch(`${base}/api/drop/peers`, { headers: xff('100.64.0.13') })).status, 403);
   assert.equal((await fetch(`${base}/api/drop/devices`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.120.241.109') },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.64.0.13') },
     body: JSON.stringify({ name: 'Rogue', kind: 'phone', claimThisDevice: true }),
   })).status, 403);
   assert.equal((await fetch(`${base}/api/drop/text`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.120.241.109') },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.64.0.13') },
     body: JSON.stringify({ text: 'nope', target: 'pc' }),
   })).status, 403);
 
@@ -1050,7 +1050,7 @@ test('Hub Drop HTTP API enforces per-device Tailscale isolation, blocks spoofing
 
   const allTextRes = await fetch(`${base}/api/drop/text`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.64.0.12') },
     body: JSON.stringify({ text: 'for everyone', target: 'all' }),
   });
   assert.equal(allTextRes.status, 201);
@@ -1058,37 +1058,37 @@ test('Hub Drop HTTP API enforces per-device Tailscale isolation, blocks spoofing
   assert.equal(allItem.from, 'iPhone');
 
   // Windows PC sees BOTH pcSecret and allItem in inbox (and nothing in sent), and can download pcSecret
-  const pcView = await (await fetch(`${base}/api/drop`, { headers: xff('100.108.87.46') })).json();
+  const pcView = await (await fetch(`${base}/api/drop`, { headers: xff('100.64.0.10') })).json();
   assert.deepEqual(pcView.items.map((x) => x.id).sort(), [pcSecret.id, allItem.id].sort());
   assert.deepEqual(pcView.sent, []);
   assert.equal(pcView.stats.count, 2);
   assert.equal(pcView.stats.sentCount, 0);
-  const pcDl = await fetch(`${base}/api/drop/${pcSecret.id}/file`, { headers: xff('100.108.87.46') });
+  const pcDl = await fetch(`${base}/api/drop/${pcSecret.id}/file`, { headers: xff('100.64.0.10') });
   assert.equal(pcDl.status, 200);
   assert.equal(await pcDl.text(), 'top-secret-for-pc-only');
 
   // iPhone sees allItem in Sent (not duplicated in inbox) and pcSecret is completely hidden (404 on file/extend/delete, even with ?target=pc)
-  const phoneView = await (await fetch(`${base}/api/drop?target=pc`, { headers: xff('100.98.8.49') })).json();
+  const phoneView = await (await fetch(`${base}/api/drop?target=pc`, { headers: xff('100.64.0.12') })).json();
   assert.deepEqual(phoneView.items, []);
   assert.deepEqual(phoneView.sent.map((x) => x.id), [allItem.id]);
   assert.equal(phoneView.stats.count, 0);
   assert.equal(phoneView.stats.sentCount, 1);
-  assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}/file`, { headers: xff('100.98.8.49') })).status, 404);
+  assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}/file`, { headers: xff('100.64.0.12') })).status, 404);
   assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}/extend`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.64.0.12') },
     body: JSON.stringify({ hours: 24 }),
   })).status, 404);
   assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}`, {
     method: 'DELETE',
-    headers: { 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    headers: { 'X-Fleet-Action': '1', ...xff('100.64.0.12') },
   })).status, 404);
 
   // Unregistered peer cannot see even 'all' items or sent items or download files
-  const unauthView = await (await fetch(`${base}/api/drop`, { headers: xff('100.120.241.109') })).json();
+  const unauthView = await (await fetch(`${base}/api/drop`, { headers: xff('100.64.0.13') })).json();
   assert.equal(unauthView.items.length, 0);
   assert.equal(unauthView.sent.length, 0);
-  assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}/file`, { headers: xff('100.120.241.109') })).status, 403);
+  assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}/file`, { headers: xff('100.64.0.13') })).status, 403);
 
   // Sender (Mac) sees allItem in inbox and pcSecret in Sent; can preview/download, extend, and delete pcSecret
   const macView = await (await fetch(`${base}/api/drop`)).json();
@@ -1108,11 +1108,11 @@ test('Hub Drop HTTP API enforces per-device Tailscale isolation, blocks spoofing
 
   // Authorized Mac lists unregistered Tailscale peers and authorizes M1 Pro
   const peersRes = await (await fetch(`${base}/api/drop/peers`)).json();
-  assert.deepEqual(peersRes.peers.map((p) => p.tailscaleIp).sort(), ['100.120.241.109', '100.94.217.18']);
+  assert.deepEqual(peersRes.peers.map((p) => p.tailscaleIp).sort(), ['100.64.0.13', '100.64.0.14']);
   const regMac = await fetch(`${base}/api/drop/devices`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
-    body: JSON.stringify({ name: 'M1 Pro', kind: 'mac', tailscaleIp: '100.94.217.18', dnsName: 'm1pro.tailaab648.ts.net' }),
+    body: JSON.stringify({ name: 'M1 Pro', kind: 'mac', tailscaleIp: '100.64.0.14', dnsName: 'm1pro.example.ts.net' }),
   });
   assert.equal(regMac.status, 200);
   assert.equal((await regMac.json()).device.id, 'm1-pro');
@@ -1124,7 +1124,7 @@ test('Hub Drop HTTP API enforces per-device Tailscale isolation, blocks spoofing
     body: JSON.stringify({ text: 'hello m1 pro', target: 'm1-pro' }),
   });
   assert.equal(toM1.status, 201);
-  const m1View = await (await fetch(`${base}/api/drop`, { headers: xff('100.94.217.18') })).json();
+  const m1View = await (await fetch(`${base}/api/drop`, { headers: xff('100.64.0.14') })).json();
   assert.equal(m1View.authorized, true);
   assert.equal(m1View.detectedDeviceId, 'm1-pro');
   assert.equal(m1View.items.length, 2);
@@ -1203,7 +1203,7 @@ test('Web Push crypto matches RFC 8291 Appendix A and signs verifiable VAPID ES2
     'http://web.push.apple.com/abc',
     'https://127.0.0.1/push',
     'https://localhost/push',
-    'https://100.67.29.74/push',
+    'https://100.64.0.11/push',
     'https://192.168.1.5/push',
   ]) {
     assert.throws(() => validatePushSubscription({ endpoint: badEndpoint, keys: validKeys }), undefined, badEndpoint);
@@ -1238,18 +1238,18 @@ test('Hub Web Push API subscribes per device, delivers encrypted pushes on Drop,
 
   fs.writeFileSync(configPath, JSON.stringify({
     machines: [
-      { id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.67.29.74' },
-      { id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl: 'http://100.108.87.46:8787' },
+      { id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.64.0.11' },
+      { id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl: 'http://100.64.0.10:8787' },
     ],
     drop: {
-      devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.98.8.49' }],
+      devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.64.0.12' }],
     },
   }));
   fs.writeFileSync(tsStatusPath, JSON.stringify({
-    Self: { HostName: 'MacBook Air', DNSName: 'macbook-tailscale.tailaab648.ts.net.', TailscaleIPs: ['100.67.29.74'], OS: 'macOS', Online: true },
+    Self: { HostName: 'MacBook Air', DNSName: 'macbook-tailscale.example.ts.net.', TailscaleIPs: ['100.64.0.11'], OS: 'macOS', Online: true },
     Peer: {
-      p1: { HostName: 'localhost', DNSName: 'iphone-tailscale.tailaab648.ts.net.', TailscaleIPs: ['100.98.8.49'], OS: 'iOS', Online: true },
-      p2: { HostName: 'rogue', DNSName: 'rogue.tailaab648.ts.net.', TailscaleIPs: ['100.120.241.109'], OS: 'iOS', Online: true },
+      p1: { HostName: 'localhost', DNSName: 'iphone-tailscale.example.ts.net.', TailscaleIPs: ['100.64.0.12'], OS: 'iOS', Online: true },
+      p2: { HostName: 'rogue', DNSName: 'rogue.example.ts.net.', TailscaleIPs: ['100.64.0.13'], OS: 'iOS', Online: true },
     },
   }));
 
@@ -1279,9 +1279,9 @@ test('Hub Web Push API subscribes per device, delivers encrypted pushes on Drop,
   assert.equal(swRes.headers.get('service-worker-allowed'), '/');
 
   // Unauthorized device blocked from push config/subscribe
-  assert.equal((await fetch(`${base}/api/push/config`, { headers: xff('100.120.241.109') })).status, 403);
+  assert.equal((await fetch(`${base}/api/push/config`, { headers: xff('100.64.0.13') })).status, 403);
 
-  const cfgRes = await fetch(`${base}/api/push/config`, { headers: xff('100.98.8.49') });
+  const cfgRes = await fetch(`${base}/api/push/config`, { headers: xff('100.64.0.12') });
   assert.equal(cfgRes.status, 200);
   const cfg = await cfgRes.json();
   assert.equal(cfg.deviceId, 'iphone');
@@ -1299,17 +1299,17 @@ test('Hub Web Push API subscribes per device, delivers encrypted pushes on Drop,
 
   assert.equal((await fetch(`${base}/api/push/subscribe`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.64.0.12') },
     body: JSON.stringify({ subscription: { endpoint: `${pushBase}/push/iphone`, keys: iphone.keys } }),
   })).status, 200);
   assert.equal((await fetch(`${base}/api/push/subscribe`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.64.0.12') },
     body: JSON.stringify({ subscription: { endpoint: `${pushBase}/push/gone`, keys: iphone.keys } }),
   })).status, 200);
   assert.equal((await fetch(`${base}/api/push/subscribe`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.108.87.46') },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.64.0.10') },
     body: JSON.stringify({ subscription: { endpoint: `${pushBase}/push/pc`, keys: pc.keys } }),
   })).status, 200);
 
@@ -1336,7 +1336,7 @@ test('Hub Web Push API subscribes per device, delivers encrypted pushes on Drop,
   assert.equal(decrypted.badge, 1);
 
   // Stale 410 subscription was automatically pruned
-  const cfgAfter = await (await fetch(`${base}/api/push/config`, { headers: xff('100.98.8.49') })).json();
+  const cfgAfter = await (await fetch(`${base}/api/push/config`, { headers: xff('100.64.0.12') })).json();
   assert.equal(cfgAfter.subscribedCount, 1);
 
   // iPhone sends file to All -> PC receives it, iPhone (sender) does NOT
@@ -1348,7 +1348,7 @@ test('Hub Web Push API subscribes per device, delivers encrypted pushes on Drop,
       'X-Drop-Name': encodeURIComponent('photo.png'),
       'X-Drop-Target': 'all',
       'Content-Type': 'image/png',
-      ...xff('100.98.8.49'),
+      ...xff('100.64.0.12'),
     },
     body: Buffer.from('fake-png-body'),
   })).status, 201);
@@ -1366,7 +1366,7 @@ test('Hub Web Push API subscribes per device, delivers encrypted pushes on Drop,
   receivedPushes.length = 0;
   const testRes = await fetch(`${base}/api/push/test`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.64.0.12') },
     body: JSON.stringify({ endpoint: `${pushBase}/push/iphone` }),
   });
   assert.equal(testRes.status, 200);
@@ -1375,7 +1375,7 @@ test('Hub Web Push API subscribes per device, delivers encrypted pushes on Drop,
 
   const unsubRes = await fetch(`${base}/api/push/unsubscribe`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.64.0.12') },
     body: JSON.stringify({ endpoint: `${pushBase}/push/iphone` }),
   });
   assert.equal(unsubRes.status, 200);
@@ -1504,18 +1504,18 @@ test('Drop Secret mode enforces memory-only storage, isolation, retry/ack, expir
 
   fs.writeFileSync(configPath, JSON.stringify({
     machines: [
-      { id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.67.29.74' },
-      { id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl: 'http://100.108.87.46:8787' },
+      { id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.64.0.11' },
+      { id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl: 'http://100.64.0.10:8787' },
     ],
     drop: {
-      devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.98.8.49' }],
+      devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.64.0.12' }],
     },
   }));
   fs.writeFileSync(tsStatusPath, JSON.stringify({
-    Self: { HostName: 'MacBook Air', DNSName: 'macbook.tailaab648.ts.net.', TailscaleIPs: ['100.67.29.74'], OS: 'macOS', Online: true },
+    Self: { HostName: 'MacBook Air', DNSName: 'macbook.example.ts.net.', TailscaleIPs: ['100.64.0.11'], OS: 'macOS', Online: true },
     Peer: {
-      p1: { HostName: 'iPhone', DNSName: 'iphone.tailaab648.ts.net.', TailscaleIPs: ['100.98.8.49'], OS: 'iOS', Online: true },
-      p2: { HostName: 'PC', DNSName: 'pc.tailaab648.ts.net.', TailscaleIPs: ['100.108.87.46'], OS: 'Windows', Online: true },
+      p1: { HostName: 'iPhone', DNSName: 'iphone.example.ts.net.', TailscaleIPs: ['100.64.0.12'], OS: 'iOS', Online: true },
+      p2: { HostName: 'PC', DNSName: 'pc.example.ts.net.', TailscaleIPs: ['100.64.0.10'], OS: 'Windows', Online: true },
     },
   }));
 
@@ -1544,8 +1544,8 @@ test('Drop Secret mode enforces memory-only storage, isolation, retry/ack, expir
   const base = `http://127.0.0.1:${port}`;
   const xff = (ip) => ({ 'X-Forwarded-For': ip });
   const headersMac = { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' };
-  const headersIphone = { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.98.8.49') };
-  const headersPc = { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.108.87.46') };
+  const headersIphone = { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.64.0.12') };
+  const headersPc = { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', ...xff('100.64.0.10') };
 
   // Subscribe iPhone to Web Push to verify secret push payload leaks nothing
   const iphoneEcdh = crypto.createECDH('prime256v1');
@@ -1583,7 +1583,7 @@ test('Drop Secret mode enforces memory-only storage, isolation, retry/ack, expir
 
   // Open SSE stream for iPhone to verify SSE contains no text or size
   const sseCtrl = new AbortController();
-  const sseRes = await fetch(`${base}/api/drop/events`, { headers: xff('100.98.8.49'), signal: sseCtrl.signal });
+  const sseRes = await fetch(`${base}/api/drop/events`, { headers: xff('100.64.0.12'), signal: sseCtrl.signal });
   const sseReader = sseRes.body.getReader();
   const sseDecoder = new TextDecoder();
   await sseReader.read(); // initial snapshot
@@ -1636,7 +1636,7 @@ test('Drop Secret mode enforces memory-only storage, isolation, retry/ack, expir
   }
 
   // Verify GET /api/drop for recipient (iPhone), sender (Mac), and third device (PC)
-  const iphoneListRaw = await (await fetch(`${base}/api/drop`, { headers: xff('100.98.8.49') })).text();
+  const iphoneListRaw = await (await fetch(`${base}/api/drop`, { headers: xff('100.64.0.12') })).text();
   assert.ok(!iphoneListRaw.includes('s3cr3t-token-XYZ-98765'));
   const iphoneList = JSON.parse(iphoneListRaw);
   assert.equal(iphoneList.items.length, 1);
@@ -1653,7 +1653,7 @@ test('Drop Secret mode enforces memory-only storage, isolation, retry/ack, expir
   assert.equal(macList.sent[0].size, null);
   assert.equal(macList.stats.totalBytes, 0);
 
-  const pcList = await (await fetch(`${base}/api/drop`, { headers: xff('100.108.87.46') })).json();
+  const pcList = await (await fetch(`${base}/api/drop`, { headers: xff('100.64.0.10') })).json();
   assert.equal(pcList.items.length, 0);
   assert.equal(pcList.sent.length, 0);
 
@@ -1668,7 +1668,7 @@ test('Drop Secret mode enforces memory-only storage, isolation, retry/ack, expir
   assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/reveal`, { method: 'POST', headers: headersMac, body: '{}' })).status, 404);
   assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/ack`, { method: 'POST', headers: headersMac })).status, 404);
   // Missing X-Fleet-Action guard -> 403
-  assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/reveal`, { method: 'POST', headers: xff('100.98.8.49'), body: '{}' })).status, 403);
+  assert.equal((await fetch(`${base}/api/drop/${secretMeta.id}/reveal`, { method: 'POST', headers: xff('100.64.0.12'), body: '{}' })).status, 403);
 
   // Recipient reveal is retryable before ack and preserves exact whitespace + sets Cache-Control: no-store
   const rev1 = await fetch(`${base}/api/drop/${secretMeta.id}/reveal`, { method: 'POST', headers: headersIphone, body: '{}' });
@@ -1755,7 +1755,7 @@ test('Drop Secret mode enforces memory-only storage, isolation, retry/ack, expir
   await once(hub, 'exit');
   hub = await spawnHub(port, { FLEET_SECRET_TTL_MS: '180' });
 
-  const afterRestart = await (await fetch(`${base}/api/drop`, { headers: xff('100.98.8.49') })).json();
+  const afterRestart = await (await fetch(`${base}/api/drop`, { headers: xff('100.64.0.12') })).json();
   assert.deepEqual(afterRestart.items.map((x) => x.id), [normalItem.id]);
   assert.equal((await fetch(`${base}/api/drop/${restartSecret.id}/reveal`, { method: 'POST', headers: headersIphone, body: '{}' })).status, 404);
 
@@ -1771,21 +1771,21 @@ test('Drop Secret mode enforces memory-only storage, isolation, retry/ack, expir
 test('Drop WebAuthn enforces ES256 and RS256 verification, rejects attacks, and requires assertion to unenroll', async (t) => {
   // Unit check: resolveWebAuthnOrigin rejects non-loopback forwarded headers, IP hosts, and http
   assert.equal(resolveWebAuthnOrigin({
-    socket: { remoteAddress: '100.98.8.49' },
-    headers: { 'x-forwarded-host': 'm1pro.tailaab648.ts.net', 'x-forwarded-proto': 'https' },
+    socket: { remoteAddress: '100.64.0.12' },
+    headers: { 'x-forwarded-host': 'm1pro.example.ts.net', 'x-forwarded-proto': 'https' },
   }), null);
   assert.equal(resolveWebAuthnOrigin({
     socket: { remoteAddress: '127.0.0.1' },
-    headers: { 'x-forwarded-host': '100.67.29.74', 'x-forwarded-proto': 'https' },
+    headers: { 'x-forwarded-host': '100.64.0.11', 'x-forwarded-proto': 'https' },
   }), null);
   assert.equal(resolveWebAuthnOrigin({
     socket: { remoteAddress: '127.0.0.1' },
-    headers: { 'x-forwarded-host': 'm1pro.tailaab648.ts.net', 'x-forwarded-proto': 'http' },
+    headers: { 'x-forwarded-host': 'm1pro.example.ts.net', 'x-forwarded-proto': 'http' },
   }), null);
   assert.deepEqual(resolveWebAuthnOrigin({
     socket: { remoteAddress: '127.0.0.1' },
-    headers: { 'x-forwarded-host': 'm1pro.tailaab648.ts.net', 'x-forwarded-proto': 'https' },
-  }), { origin: 'https://m1pro.tailaab648.ts.net', rpId: 'm1pro.tailaab648.ts.net' });
+    headers: { 'x-forwarded-host': 'm1pro.example.ts.net', 'x-forwarded-proto': 'https' },
+  }), { origin: 'https://m1pro.example.ts.net', rpId: 'm1pro.example.ts.net' });
 
   const dir = tempDir(t);
   const configPath = path.join(dir, 'config.json');
@@ -1793,11 +1793,11 @@ test('Drop WebAuthn enforces ES256 and RS256 verification, rejects attacks, and 
   const dropDir = path.join(dir, 'drop');
   fs.writeFileSync(configPath, JSON.stringify({
     machines: [
-      { id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.67.29.74' },
-      { id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl: 'http://100.108.87.46:8787' },
+      { id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.64.0.11' },
+      { id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl: 'http://100.64.0.10:8787' },
     ],
     drop: {
-      devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.98.8.49' }],
+      devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.64.0.12' }],
     },
   }));
 
@@ -1810,7 +1810,7 @@ test('Drop WebAuthn enforces ES256 and RS256 verification, rejects attacks, and 
   await once(hub.stdout, 'data');
 
   const base = `http://127.0.0.1:${port}`;
-  const rpId = 'm1pro.tailaab648.ts.net';
+  const rpId = 'm1pro.example.ts.net';
   const origin = `https://${rpId}`;
   const proxyHeaders = (ip) => ({
     'Content-Type': 'application/json',
@@ -1821,16 +1821,16 @@ test('Drop WebAuthn enforces ES256 and RS256 verification, rejects attacks, and 
     Origin: origin,
   });
   const macHeaders = { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' };
-  const iphoneHttps = proxyHeaders('100.98.8.49');
-  const pcHttps = proxyHeaders('100.108.87.46');
+  const iphoneHttps = proxyHeaders('100.64.0.12');
+  const pcHttps = proxyHeaders('100.64.0.10');
 
   // Local Hub Mac is NOT allowed to enroll in browser WebAuthn
   assert.equal((await fetch(`${base}/api/drop/webauthn/register/options`, {
-    method: 'POST', headers: proxyHeaders('100.67.29.74'), body: '{}',
+    method: 'POST', headers: proxyHeaders('100.64.0.11'), body: '{}',
   })).status, 400);
   // Plain HTTP (no X-Forwarded-Host) cannot enroll
   assert.equal((await fetch(`${base}/api/drop/webauthn/register/options`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', 'X-Forwarded-For': '100.98.8.49' }, body: '{}',
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', 'X-Forwarded-For': '100.64.0.12' }, body: '{}',
   })).status, 400);
 
   // 1. Register iPhone with ES256 (P-256)
@@ -2052,11 +2052,11 @@ test('Drop WebAuthn lets a device enroll again only after the Hub is renamed in 
   const statusPath = path.join(dir, 'tailscale.json');
   const dropDir = path.join(dir, 'drop');
   fs.writeFileSync(configPath, JSON.stringify({
-    machines: [{ id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.67.29.74' }],
-    drop: { devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.98.8.49' }] },
+    machines: [{ id: 'mac', type: 'local-mac', name: 'MacBook Air', tailscaleIp: '100.64.0.11' }],
+    drop: { devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.64.0.12' }] },
   }));
   const setHubName = (name) => fs.writeFileSync(statusPath, JSON.stringify({
-    Self: { HostName: 'MacBook Air', DNSName: `${name}.`, TailscaleIPs: ['100.67.29.74'], OS: 'macOS' },
+    Self: { HostName: 'MacBook Air', DNSName: `${name}.`, TailscaleIPs: ['100.64.0.11'], OS: 'macOS' },
   }));
   const oldHost = 'old-hub.tailnet.ts.net';
   const newHost = 'new-hub.tailnet.ts.net';
@@ -2077,13 +2077,13 @@ test('Drop WebAuthn lets a device enroll again only after the Hub is renamed in 
   const post = (host, urlPath, body = {}) => fetch(`${base}${urlPath}`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json', 'X-Fleet-Action': '1', 'X-Forwarded-For': '100.98.8.49',
+      'Content-Type': 'application/json', 'X-Fleet-Action': '1', 'X-Forwarded-For': '100.64.0.12',
       'X-Forwarded-Host': host, 'X-Forwarded-Proto': 'https', Origin: `https://${host}`,
     },
     body: JSON.stringify(body),
   });
   const status = async (host) => (await fetch(`${base}/api/drop`, {
-    headers: { 'X-Forwarded-For': '100.98.8.49', 'X-Forwarded-Host': host, 'X-Forwarded-Proto': 'https' },
+    headers: { 'X-Forwarded-For': '100.64.0.12', 'X-Forwarded-Host': host, 'X-Forwarded-Proto': 'https' },
   })).json().then((d) => d.webauthn);
   const enroll = async (host) => {
     const optRes = await post(host, '/api/drop/webauthn/register/options');
@@ -2146,7 +2146,7 @@ test('service schema enforces guardrails, port uniqueness, and safe URLs', () =>
       },
       { type: 'file', path: '/tmp/notes.db', label: 'Database', showSize: true },
     ],
-    control: { type: 'launchd', label: 'com.lukasdahlgren.notes', allowRestart: true },
+    control: { type: 'launchd', label: 'com.example.notes', allowRestart: true },
   }, { machineIds: new Set(['mac', 'pc']) });
 
   assert.equal(valid.id, 'notes-app');
@@ -2965,7 +2965,7 @@ test('accounts: one reminder per charge, sent later if no device got it', async 
 });
 
 test('logos: only public sites are contacted', async () => {
-  for (const ip of ['127.0.0.1', '10.0.0.4', '192.168.1.213', '100.100.1.1', '169.254.169.254', '172.20.0.1', '::1', 'fd7a:115c::1', 'fe80::1', '::ffff:127.0.0.1']) {
+  for (const ip of ['127.0.0.1', '10.0.0.4', '192.168.1.50', '100.100.1.1', '169.254.169.254', '172.20.0.1', '::1', 'fd7a:115c::1', 'fe80::1', '::ffff:127.0.0.1']) {
     assert.equal(isPublicAddress(ip), false, ip);
   }
   assert.equal(isPublicAddress('1.1.1.1'), true);
@@ -3655,7 +3655,7 @@ test('Hub /api/fleet supports smart views, stable ETag/304 across refreshes, com
   const configPath = path.join(dir, 'config.json');
   fs.writeFileSync(configPath, JSON.stringify({
     hubName: 'TestFleet',
-    machines: [{ id: 'pc', type: 'remote-win', name: 'PC', tailscaleIp: '100.108.87.46', agentUrl: `http://127.0.0.1:${agent.address().port}` }],
+    machines: [{ id: 'pc', type: 'remote-win', name: 'PC', tailscaleIp: '100.64.0.10', agentUrl: `http://127.0.0.1:${agent.address().port}` }],
   }));
   const port = await freePort();
   const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
@@ -3749,7 +3749,7 @@ test('Hub /api/fleet supports smart views, stable ETag/304 across refreshes, com
   assert.equal(appsHits, 2);
 
   // /api/machines/pc/processes, /api/accounts, /api/drop support ETag/304 + private, no-cache
-  const pcHeaders = { 'X-Forwarded-For': '100.108.87.46' };
+  const pcHeaders = { 'X-Forwarded-For': '100.64.0.10' };
   for (const endpoint of ['/api/machines/pc/processes', '/api/accounts', '/api/drop']) {
     const r1 = await rawHttpGet(`${base}${endpoint}`, pcHeaders);
     assert.equal(r1.status, 200, endpoint);
@@ -3875,10 +3875,10 @@ test('Drop supports Range/206/416, ETag/304, thumbnails + cleanup, lazy sweepExp
   const dropDir = path.join(dir, 'drop');
   fs.writeFileSync(configPath, JSON.stringify({
     machines: [
-      { id: 'mac', type: 'local-mac', name: 'Mac', tailscaleIp: '100.67.29.74' },
-      { id: 'pc', type: 'remote-win', name: 'PC', agentUrl: 'http://100.108.87.46:8787' },
+      { id: 'mac', type: 'local-mac', name: 'Mac', tailscaleIp: '100.64.0.11' },
+      { id: 'pc', type: 'remote-win', name: 'PC', agentUrl: 'http://100.64.0.10:8787' },
     ],
-    drop: { devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.98.8.49' }] },
+    drop: { devices: [{ id: 'iphone', name: 'iPhone', kind: 'phone', tailscaleIp: '100.64.0.12' }] },
   }));
   const port = await freePort();
   const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
@@ -3960,7 +3960,7 @@ test('Drop supports Range/206/416, ETag/304, thumbnails + cleanup, lazy sweepExp
   // /api/drop/events skips duplicate events when another device gets a private drop
   const sseCtrl = new AbortController();
   t.after(() => sseCtrl.abort());
-  const sseRes = await fetch(`${base}/api/drop/events`, { headers: { 'X-Forwarded-For': '100.98.8.49' }, signal: sseCtrl.signal });
+  const sseRes = await fetch(`${base}/api/drop/events`, { headers: { 'X-Forwarded-For': '100.64.0.12' }, signal: sseCtrl.signal });
   const reader = sseRes.body.getReader();
   const decoder = new TextDecoder();
   let dropEvents = 0;
@@ -4774,8 +4774,8 @@ const WSL_STATUS = [
   'listen\tLISTEN 0 4096 [::1]:36993 [::]:* users:(("cloudflared",pid=828,fd=5))',
   'listen\tLISTEN 0 4096 0.0.0.0:8080 0.0.0.0:* users:(("docker-proxy",pid=950,fd=7))',
   'proc\t142\t/usr/lib/systemd/systemd-resolved\t/',
-  'proc\t828\t/opt/cloudflared (deleted)\t/home/lukas',
-  'proc\t900\t/usr/bin/node\t/home/lukas/code/slidenoteLM/web',
+  'proc\t828\t/opt/cloudflared (deleted)\t/home/user',
+  'proc\t900\t/usr/bin/node\t/home/user/code/webapp',
   'proc\t950\t/usr/bin/docker-proxy\t/',
   'docker\trunning',
   'container\tweb-1\tnginx:alpine\trunning\tUp 3 hours (healthy)\t0.0.0.0:8080->80/tcp, [::]:8080->80/tcp\tshop',
@@ -4787,7 +4787,7 @@ const WSL_STATUS = [
 test('agent WSL: names servers after their project and leaves out DNS and Docker\'s own ports', () => {
   const { details } = wsl.parseStatus(WSL_STATUS);
   assert.deepEqual(details.servers, [
-    { port: 5173, program: 'node', project: 'slidenoteLM', local: false },
+    { port: 5173, program: 'node', project: 'webapp', local: false },
     { port: 36993, program: 'cloudflared', project: null, local: true },
   ]);
   assert.deepEqual(details.docker.containers.map((c) => [c.name, c.state, c.ports, c.project]), [
@@ -4956,13 +4956,13 @@ test('PC agent reads the Lumex access mode and confirms a change before reportin
       askLumex: (value) => { asked.push(value); if (obeys) now = value; },
     }).then((res) => ({ ...res, asked }));
   };
-  const done = await change('tailscale', { ip: '100.108.87.46' });
+  const done = await change('tailscale', { ip: '100.64.0.10' });
   assert.deepEqual([done.ok, done.accessMode, done.asked], [true, 'tailscale', ['tailscale']]);
   assert.equal((await change('public', { ip: '8.8.8.8', now: 'tailscale' })).ok, true);
   const stuck = await change('tailscale', { ip: '8.8.8.8' });
   assert.equal(stuck.ok, true, 'the gateway already changed; DNS can take a minute');
   assert.match(stuck.message, /still moving/);
-  assert.match((await change('tailscale', { ip: '100.108.87.46', obeys: false })).error, /didn't change/);
+  assert.match((await change('tailscale', { ip: '100.64.0.10', obeys: false })).error, /didn't change/);
   assert.deepEqual((await change('tailscale', { ip: '', now: null })).asked, [], 'an old gateway is never asked');
   assert.equal((await change('open', { ip: '' })).ok, false);
 });
