@@ -96,7 +96,7 @@ final class GlassUnderlay: NSView {
     private let pill = NSGlassEffectView()
     private let paneFallback = GlassFallbackView(
         cornerRadius: paneRadius,
-        fillColor: NSColor(srgbRed: 14 / 255, green: 14 / 255, blue: 16 / 255, alpha: 0.62),
+        fillColor: NSColor(srgbRed: 28 / 255, green: 28 / 255, blue: 32 / 255, alpha: 0.24),
         borderColor: NSColor.white.withAlphaComponent(0.1),
         borderWidth: 1
     )
