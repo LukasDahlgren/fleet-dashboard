@@ -444,6 +444,8 @@ export function createCloud({ config, dataDir, notify = async () => {}, onUpdate
     return `${viewGen}|${staleBits}`;
   }
 
+  let pollTimer = null;
+
   return {
     /** Apps to keep an eye on: everything except `hidden`. */
     services() {
@@ -471,10 +473,16 @@ export function createCloud({ config, dataDir, notify = async () => {}, onUpdate
     launchStatus: launcher.status,
     refresh,
     start() {
-      if (!settings) return;
+      if (!settings || pollTimer) return;
       const tick = () => refresh({ force: false }).catch((err) => console.error('[cloud] Refresh failed:', err.message));
       void tick();
-      setInterval(tick, REFRESH_MS).unref();
+      pollTimer = setInterval(tick, REFRESH_MS);
+      pollTimer.unref();
+    },
+    stop() {
+      if (!pollTimer) return;
+      clearInterval(pollTimer);
+      pollTimer = null;
     },
   };
 }

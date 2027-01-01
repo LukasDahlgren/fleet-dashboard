@@ -144,7 +144,7 @@ async function readAgentJson(reply) {
     }
     return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
-    throw agentError('The PC agent sent an answer Fleet could not read.');
+    throw agentError('The agent sent an answer Fleet could not read.');
   }
 }
 
@@ -160,14 +160,14 @@ async function answerFromAgent(machine, action, req, res, params, { timeoutMs, m
     const reply = await askAgent(machine, action, req, res, params, timeoutMs);
     if (reply.headers['x-fleet-files'] !== '1') {
       reply.resume();
-      return sendJson(res, 501, { supported: false, error: 'Update PC agent to browse Windows files.' });
+      return sendJson(res, 501, { supported: false, error: machine.type === 'remote-mac' ? 'Update the Mac agent to browse files.' : 'Update PC agent to browse Windows files.' });
     }
     if (action !== 'content' || ![200, 206].includes(reply.statusCode)) return sendJson(res, reply.statusCode, await readAgentJson(reply));
     let part = null;
     let size = reply.headers['content-length'] === undefined ? NaN : Number(reply.headers['content-length']);
     if (reply.statusCode === 206) {
       const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(reply.headers['content-range'] || '');
-      if (!range) throw agentError('The PC agent sent an answer Fleet could not read.');
+      if (!range) throw agentError('The agent sent an answer Fleet could not read.');
       part = { start: Number(range[1]), end: Number(range[2]) };
       size = Number(range[3]);
     }
@@ -227,7 +227,7 @@ export function createFilesHandler({
         }
       }
       await answerFiles(store, action, req, res, at.searchParams);
-    } else if (machine.type === 'remote-win' && machine.agentUrl) {
+    } else if ((machine.type === 'remote-win' || machine.type === 'remote-mac') && machine.agentUrl) {
       await answerFromAgent(machine, action, req, res, at.searchParams, { timeoutMs: agentTimeoutMs, maxUploadBytes });
     } else sendJson(res, 501, { supported: false, error: "Fleet can't browse files on this machine." });
     return true;

@@ -49,5 +49,5 @@ function hostIp(agentUrl) {
 }
 
 export function canEnableScreen(machine) {
-  return machine?.type === 'local-mac' || machine?.type === 'remote-win';
+  return machine?.type === 'local-mac' || machine?.type === 'remote-win' || machine?.type === 'remote-mac';
 }

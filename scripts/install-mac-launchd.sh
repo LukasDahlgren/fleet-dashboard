@@ -11,7 +11,7 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PLIST_LABEL="com.lukasdahlgren.fleet-dashboard"
 PLIST_PATH="$HOME/Library/LaunchAgents/${PLIST_LABEL}.plist"
 LOG_DIR="$HOME/Library/Logs/fleet-dashboard"
-NODE_BIN="$(command -v node || true)"
+NODE_BIN="$("$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/resolve-node.sh" || true)"
 
 if [[ "$ACTION" == "--uninstall" ]]; then
   launchctl bootout "gui/$(id -u)" "$PLIST_PATH" 2>/dev/null || true
@@ -26,7 +26,8 @@ if [[ "$ACTION" != "--install" ]]; then
 fi
 
 if [[ -z "$NODE_BIN" ]]; then
-  echo "Error: node not found in PATH" >&2
+  echo "Error: Node.js 20+ not found on PATH or in the Fleet Node directory." >&2
+  echo "Run ./scripts/bundle-node.sh, or install Node.js 20 or later." >&2
   exit 1
 fi
 

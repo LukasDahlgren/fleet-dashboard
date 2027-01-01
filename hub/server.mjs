@@ -37,7 +37,7 @@ import { createLoginReminders } from './login-reminders.mjs';
 import { createServiceRegistry } from './services/registry.mjs';
 import { createTerminals } from './terminals.mjs';
 import { createLiveTerminals, terminalAccess, terminalRefusal } from './terminal-live.mjs';
-import { createCloud } from './cloud/index.mjs';
+import { createCloud, validateCloudConfig } from './cloud/index.mjs';
 import { allRemoteLinks, remoteLinks as machineRemoteLinks } from './remote.mjs';
 import { installOrUpdateMac } from './tailremote.mjs';
 import { applySavedScreens, canEnableScreen, dnsNameForMachine, loadSavedScreens, saveScreen, screenUrlFromDns } from './screen-setup.mjs';
@@ -46,7 +46,7 @@ import { startScreenProxies } from './screen-proxy.mjs';
 import { createUnlock } from './unlock.mjs';
 import { createScreenFirewall, createScreenShare } from './screen-firewall.mjs';
 import { createUpdates, setupLink } from './updates.mjs';
-import { machineHasEnergyModes, resolveLabs } from './labs.mjs';
+import { labNotes, labReady, machineHasEnergyModes, resolveLabs } from './labs.mjs';
 import { createMachineIcons } from './machine-icons.mjs';
 import { createFilesHandler, filesAccess } from './files.mjs';
 import { addressRefusal, listenOnTailscale } from './address.mjs';
@@ -94,13 +94,16 @@ const accountStore = createAccountStore({ dataDir: DROP_DIR });
 const loginReminders = createLoginReminders({ dataDir: DROP_DIR });
 const logoStore = createLogoStore({ dataDir: DROP_DIR });
 const updateAppPath = process.env.FLEET_UPDATE_APP || path.join(os.homedir(), '.local', 'bin', 'update-app');
-const labs = resolveLabs(config, { updateAppPath });
-const cloud = createCloud({
-  config: labs.cloud ? config.cloud : null,
-  dataDir: DROP_DIR,
-  notify: (message) => pushStore.notifyAll(message),
-  onUpdate: () => invalidateFleetCache(),
-});
+let labs = resolveLabs(config, { updateAppPath, saved: prefsStore.get().labs });
+function makeCloud() {
+  return createCloud({
+    config: labs.cloud ? config.cloud : null,
+    dataDir: DROP_DIR,
+    notify: (message) => pushStore.notifyAll(message),
+    onUpdate: () => invalidateFleetCache(),
+  });
+}
+let cloud = makeCloud();
 const shrinker = createShrinker({
   dataDir: DROP_DIR,
   dropStore,
@@ -159,7 +162,43 @@ const unlocker = createUnlock({
   machines: config.machines,
   ask: (machine, body) => fetchJson(`${machine.agentUrl.replace(/\/+$/, '')}/api/lock`, body ? { method: 'POST', body, timeoutMs: 6000 } : { timeoutMs: 6000 }),
 });
-const chatRepo = labs.t3 ? t3Repo(config.t3) : null;
+let chatRepo = labs.t3 ? t3Repo(config.t3) : null;
+let accountsRemindersStarted = false;
+let accountsRemindersTimer = null;
+function startAccountReminders() {
+  if (!labs.accounts || accountsRemindersStarted) return;
+  accountsRemindersStarted = true;
+  const remind = () => accountStore
+    .sendReminders((message) => pushStore.notifyAll({ ...message, tag: 'accounts' }))
+    .catch((err) => console.error('[accounts] Reminder failed:', err.message));
+  void remind();
+  accountsRemindersTimer = setInterval(remind, 15 * 60_000);
+  accountsRemindersTimer.unref();
+}
+function stopAccountReminders() {
+  if (!accountsRemindersStarted) return;
+  if (accountsRemindersTimer) clearInterval(accountsRemindersTimer);
+  accountsRemindersTimer = null;
+  accountsRemindersStarted = false;
+}
+function labsView() {
+  const ready = labReady(config, { updateAppPath });
+  return { labs, ready, notes: labNotes(labs, ready) };
+}
+function applyLabs() {
+  const next = resolveLabs(config, { updateAppPath, saved: prefsStore.get().labs });
+  const cloudChanged = next.cloud !== labs.cloud;
+  labs = next;
+  chatRepo = labs.t3 ? t3Repo(config.t3) : null;
+  if (cloudChanged) {
+    cloud.stop();
+    cloud = makeCloud();
+    cloud.start();
+  }
+  if (labs.accounts) startAccountReminders();
+  else stopAccountReminders();
+  invalidateFleetCache();
+}
 const machineIcons = createMachineIcons();
 // Only the Hub's own Mac is shown through Direct Network.
 const screenMac = config.machines.find((m) => m.type === 'local-mac' && m.remote?.phone);
@@ -576,12 +615,19 @@ async function pollWindowsMachine(machineCfg, forceFresh = false) {
   return normalized;
 }
 
+async function fetchRemoteMacStatus(baseUrl) {
+  const status = await fetchJson(`${baseUrl}/api/status`, { timeoutMs: 3000 });
+  if (status.ok && status.data) return status;
+  // Older setups pointed agentUrl at another Hub, which only served /api/local-mac.
+  return fetchJson(`${baseUrl}/api/local-mac`, { timeoutMs: 3000 });
+}
+
 async function pollRemoteMac(machineCfg, forceFresh = false) {
   const baseUrl = machineCfg.agentUrl.replace(/\/+$/, '');
   const host = extractHost(baseUrl);
   const prevOnline = lastMachineOnline.get(machineCfg.id);
   let [res, sshOpen] = await Promise.all([
-    fetchJson(`${baseUrl}/api/local-mac`, { timeoutMs: 3000 }),
+    fetchRemoteMacStatus(baseUrl),
     isRemoteSshOpen(host, { forceFresh }),
   ]);
   const nowOnline = Boolean(res.ok && res.data);
@@ -1285,7 +1331,7 @@ function findMachine(id) {
   return config.machines.find((m) => m.id === id) || null;
 }
 
-const supportsApps = (machine) => machine?.type === 'local-mac' || machine?.type === 'remote-win';
+const supportsApps = (machine) => machine?.type === 'local-mac' || machine?.type === 'remote-win' || machine?.type === 'remote-mac';
 
 const INSTALLED_APPS_TTL_MS = 60_000;
 const installedAppsCache = new Map(); // machineId -> { at, apps }
@@ -1305,8 +1351,8 @@ async function listInstalledApps(machine, { fresh = false } = {}) {
     if (machine.type === 'local-mac') return listMacApps();
     const res = await fetchJson(`${machine.agentUrl.replace(/\/+$/, '')}/api/apps`, { timeoutMs: 18_000 });
     if (res.ok && Array.isArray(res.data?.apps)) return res.data.apps;
-    if (res.status === 404) throw new Error(`Update the agent on ${machine.name || 'this PC'} to use app shortcuts.`);
-    throw new Error(res.data?.error || `${machine.name || 'This PC'} didn't answer.`);
+    if (res.status === 404) throw new Error(`Update the agent on ${machine.name || 'this machine'} to use app shortcuts.`);
+    throw new Error(res.data?.error || `${machine.name || 'This machine'} didn't answer.`);
   })()
     .then((apps) => {
       installedAppsCache.set(machine.id, { at: Date.now(), apps });
@@ -1365,7 +1411,7 @@ const APP_ACTIONS = new Set(['app-add', 'app-remove', 'app-open', 'app-close']);
 let screenEnableBusy = false;
 
 async function enableScreen(machine) {
-  if (!canEnableScreen(machine)) return { status: 400, data: { error: 'Screen is only available on the Hub Mac and a Windows PC.' } };
+  if (!canEnableScreen(machine)) return { status: 400, data: { error: 'Screen is only available on a Mac or a Windows PC with the agent.' } };
   if (screenEnableBusy) return { status: 409, data: { error: 'Screen is already being turned on.' } };
   screenEnableBusy = true;
   try {
@@ -1374,8 +1420,8 @@ async function enableScreen(machine) {
       installed = await installOrUpdateMac();
     } else {
       const res = await fetchJson(`${machine.agentUrl.replace(/\/+$/, '')}/api/screen`, { method: 'POST', body: {}, timeoutMs: 120_000 });
-      if (res.status === 404) return { status: 502, data: { error: `Update the agent on ${machine.name || 'this PC'} to turn Screen on.` } };
-      if (!res.ok) return { status: res.status || 502, data: { error: res.data?.error || res.error || 'TailRemote could not be installed on this PC.' } };
+      if (res.status === 404) return { status: 502, data: { error: `Update the agent on ${machine.name || 'this machine'} to turn Screen on.` } };
+      if (!res.ok) return { status: res.status || 502, data: { error: res.data?.error || res.error || `TailRemote could not be installed on ${machine.name || 'this machine'}.` } };
       installed = res.data;
     }
     if (!machine.remote?.url) {
@@ -1437,6 +1483,25 @@ async function handleAction(machineId, body) {
       const res = sleepMac();
       invalidateFleetCache();
       return { status: 200, data: { ok: true, message: `Putting ${machine.name} to sleep…`, ...res } };
+    }
+    return { status: 400, data: { error: `Unsupported Mac action: ${action}` } };
+  }
+
+  // Another Mac, through its agent
+  if (machine.type === 'remote-mac') {
+    if (!machine.agentUrl) return { status: 400, data: { error: 'The Mac agent is not set up.' } };
+    const baseUrl = machine.agentUrl.replace(/\/+$/, '');
+    if (action === 'keep-awake') {
+      const res = await fetchJson(`${baseUrl}/api/keep-awake`, { method: 'POST', body: { enabled: Boolean(body?.enabled) }, timeoutMs: 8000 });
+      invalidateFleetCache();
+      if (!res.ok) return { status: res.status || 502, data: { error: res.data?.error || res.error || 'Keep awake failed.' } };
+      return { status: 200, data: res.data };
+    }
+    if (action === 'sleep') {
+      const res = await fetchJson(`${baseUrl}/api/power`, { method: 'POST', body: { action: 'sleep' }, timeoutMs: 8000 });
+      invalidateFleetCache();
+      if (!res.ok) return { status: res.status || 502, data: { error: res.data?.error || res.error || 'Sleep failed.' } };
+      return { status: 200, data: { ok: true, message: `Putting ${machine.name} to sleep…`, ...res.data } };
     }
     return { status: 400, data: { error: `Unsupported Mac action: ${action}` } };
   }
@@ -1775,6 +1840,26 @@ function createServer() {
       }
     }
 
+    if (req.method === 'GET' && urlPath === '/api/labs') {
+      return sendJson(res, 200, labsView());
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/labs') {
+      markClientActivity();
+      const guardErr = verifyMutationRequest(req);
+      if (guardErr) return sendJson(res, 403, { error: guardErr });
+      try {
+        const { id, on } = (await readJsonBody(req)) || {};
+        if (typeof id !== 'string' || typeof on !== 'boolean') throw new Error('Expected { id, on }.');
+        if (id === 'cloud' && on && config.cloud != null) validateCloudConfig(config.cloud);
+        prefsStore.setLab(id, on);
+        applyLabs();
+        return sendJson(res, 200, { ok: true, ...labsView() });
+      } catch (err) {
+        return sendJson(res, err.code ? 500 : 400, { error: err.message });
+      }
+    }
+
     if (req.method === 'POST' && urlPath === '/api/layout') {
       markClientActivity();
       const guardErr = verifyMutationRequest(req);
@@ -1942,7 +2027,7 @@ function createServer() {
       const refused = terminalRefusal(req, allowedTerminals, { hosts: hubHosts }) || (req.method === 'POST' && verifyMutationRequest(req));
       if (refused) return sendJson(res, 403, { error: refused });
       const machine = findMachine(terminalMatch[1]);
-      if (!machine || (machine.type !== 'local-mac' && machine.type !== 'remote-win')) {
+      if (!machine || !terminals.canShell(machine)) {
         return sendJson(res, 404, { error: 'Terminal is not set up for this machine.' });
       }
       if (req.method === 'GET') {
@@ -2797,13 +2882,7 @@ async function start() {
   }, 5 * 60_000);
   dropSweepTimer.unref();
 
-  if (labs.accounts) {
-    const remind = () => accountStore
-      .sendReminders((message) => pushStore.notifyAll({ ...message, tag: 'accounts' }))
-      .catch((err) => console.error('[accounts] Reminder failed:', err.message));
-    void remind();
-    setInterval(remind, 15 * 60_000).unref();
-  }
+  startAccountReminders();
 
   const tailscale = serviceRegistry.specs.find((s) => s.adapter === 'tailscale');
   if (tailscale) {
@@ -2842,6 +2921,8 @@ async function start() {
     liveTerminals.close();
     terminals.close();
     shrinker.close();
+    stopAccountReminders();
+    cloud.stop();
     cleanupMacMetrics();
     for (const srv of servers) srv.close();
     process.exit(0);

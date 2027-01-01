@@ -33,7 +33,7 @@ Onboarding is how a new service gets a Fleet page: inspect it, pick the few fact
 - **Terminal:** keep the terminal on the machine page. It uses that machine's own shell: the login shell on the Mac, usually `zsh`; PowerShell on the PC. Rex is not required for core. An optional "Open in Rex" can come later.
 - **Hub:** stays on an always-on Mac. A Linux or Windows hub can wait. Say that in the README.
 - **Clients:** the web UI is the client on a phone, a Windows PC, Linux, and any other Tailscale device with a browser. `Fleet.app` stays the nicer Mac client. A Windows or Linux Hub does not need its own desktop app.
-- **Agents:** a Windows PC joins through the Windows agent. Another Mac should join the same way, through a Mac agent, so it can offer terminal, files, apps, power, and Screen. `remote-mac` today only reads metrics.
+- **Agents:** a Windows PC joins through the Windows agent. Another Mac joins the same way, through a Mac agent, so it can offer terminal, files, apps, power, and Screen.
 - **This install keeps working** from `config.json` and `prefs.json`. Personal services stay in this setup; they stop being assumed for everyone else.
 
 ## Must do
@@ -81,15 +81,15 @@ Onboarding is how a new service gets a Fleet page: inspect it, pick the few fact
 
 ## Proposed
 
-- [ ] Labs page in Fleet, same idea as Lumex: extra features for a specific setup, off hides them without deleting data.
+- [x] Labs page in Fleet, same idea as Lumex: extra features for a specific setup, off hides them without deleting data.
 - [ ] Optional "Open in Rex" for people who already use Rex.
-- [ ] Bundle Node with the Hub and the agent later, so those installs need fewer extra downloads.
+- [x] Bundle Node with the Hub and the agent later, so those installs need fewer extra downloads.
 
 ## After the release
 
 Do these in this order:
 
-1. **Mac agent.** Another Mac joins the fleet the same way a Windows PC does. It needs the same guarded routes as the Windows agent: status, terminal, files, apps, power, and Screen install. Until then, a second Mac is a client, and `remote-mac` only shows metrics.
+1. **Mac agent.** Done. Another Mac joins the fleet the same way a Windows PC does, with status, terminal, files, apps, power, and Screen install.
 2. **Windows or Linux Hub.** For people with no always-on Mac. This is a port of the Hub, not a new desktop app. The current Hub still uses Mac pieces: Keychain, `launchd`, `caffeinate`, Mac metrics, and the Mac screen firewall. The browser stays the client on every OS.
 3. A generic agent for every other OS, if those machines should be managed the same way.
 
@@ -105,8 +105,8 @@ Fleet currently expects:
 
 | Need | Now | Release |
 | --- | --- | --- |
-| Hub | Always-on Mac, Node.js 20+ | Same, stated clearly. Windows or Linux Hub later |
-| Other machines | Windows PC with the agent | Optional. Mac-only must work. Another Mac needs a Mac agent |
+| Hub | Always-on Mac, Node.js 20+ | Same. Setup downloads Node.js when it is missing. Windows or Linux Hub later |
+| Other machines | Windows PC with the agent | Optional. Mac-only must work. Another Mac uses the Mac agent |
 | Clients | Browser, plus `Fleet.app` on a Mac | Browser on every OS. No Windows or Linux Hub app |
 | Network | Tailscale | Required |
 | Terminal | Rex on each machine | Machine's own shell |
@@ -115,4 +115,4 @@ Fleet currently expects:
 | Updates | `update-app` from the `root` repo | Labs |
 | Services | Lumex auto-added on every PC | Only services in config |
 
-A Mac with Tailscale should get a working Hub, Drop, files, and a terminal. A Windows PC adds the agent. Another Mac should later add a Mac agent. Screen appears after TailRemote is installed. Everything else is a service or a Lab. The browser is the client on every OS.
+A Mac with Tailscale should get a working Hub, Drop, files, and a terminal. A Windows PC adds the agent. Another Mac adds the Mac agent. Screen appears after TailRemote is installed. Everything else is a service or a Lab. The browser is the client on every OS.

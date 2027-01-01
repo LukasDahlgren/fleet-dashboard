@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { processKey } from './processes.mjs';
 import { MAX_APPS } from './apps.mjs';
 import { MAX_LAYOUTS, readLayouts, validateLayout } from './layouts.mjs';
+import { LAB_KEYS, readSavedLabs } from './labs.mjs';
 import { PARENT_ID_RE } from './services/schema.mjs';
 
 export const MAX_PINS = 20;
@@ -77,12 +78,14 @@ export function createPrefsStore(filePath, machineIds) {
     // Skip machines that have since left config.json instead of rejecting the whole file.
     const known = Object.entries(stored?.pinnedProcesses || {}).filter(([id]) => machineIds.includes(id));
     const serviceParents = readServiceParents(stored?.serviceParents);
+    const labs = readSavedLabs(stored?.labs);
     prefs = {
       ...validatePrefs({ pinnedProcesses: Object.fromEntries(known) }, machineIds),
       apps: readApps(stored?.apps, machineIds),
       quickAccess: readQuickAccess(stored?.quickAccess),
       layouts: readLayouts(stored?.layouts),
       ...(Object.keys(serviceParents).length ? { serviceParents } : {}),
+      ...(Object.keys(labs).length ? { labs } : {}),
     };
   } catch (err) {
     if (err?.code !== 'ENOENT') console.error(`[fleet-dashboard] Ignoring unreadable ${filePath}: ${err.message}`);
@@ -151,6 +154,12 @@ export function createPrefsStore(filePath, machineIds) {
     removeApp(machineId, appId) {
       const list = prefs.apps[machineId] || [];
       return save({ ...prefs, apps: { ...prefs.apps, [machineId]: list.filter((a) => a.id !== appId) } });
+    },
+    /** Turns one Lab on or off. Other Labs keep their saved choice, or stay on the config default. */
+    setLab(id, on) {
+      if (!LAB_KEYS.includes(id)) throw new Error(`Unknown Lab: ${id}`);
+      if (typeof on !== 'boolean') throw new Error('Expected { id, on }.');
+      return save({ ...prefs, labs: { ...(prefs.labs || {}), [id]: on } });
     },
   };
 }

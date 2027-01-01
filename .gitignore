@@ -1,5 +1,7 @@
 config.json
 prefs.json
+agent-win/files.json
+agent-mac/files.json
 prefs.json.*.tmp
 data/
 .DS_Store

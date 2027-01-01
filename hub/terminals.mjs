@@ -42,7 +42,7 @@ export function parseSessions(stdout) {
 }
 
 export function canShell(machine) {
-  return machine?.type === 'local-mac' || machine?.type === 'remote-win';
+  return machine?.type === 'local-mac' || machine?.type === 'remote-win' || machine?.type === 'remote-mac';
 }
 
 async function agentJson(url, { method = 'GET', body, timeoutMs = 8000 } = {}) {
@@ -69,7 +69,7 @@ async function agentJson(url, { method = 'GET', body, timeoutMs = 8000 } = {}) {
 }
 
 function agentBase(machine) {
-  if (!machine?.agentUrl) throw new Error('The PC agent is not set up.');
+  if (!machine?.agentUrl) throw new Error('The agent is not set up.');
   return machine.agentUrl.replace(/\/+$/, '');
 }
 
@@ -160,7 +160,7 @@ export function createTerminals({ rexPath, runRex, connections = createRexConnec
     if (existing?.alive) return existing;
     const started = await fetchAgent(`${agentBase(machine)}/api/terminal`, { method: 'POST', body: { action: 'start' }, timeoutMs: 12_000 });
     if (!started.ok) {
-      const message = started.data?.error || (started.status === 404 ? 'Update the agent on the PC.' : `${machine.name || machine.id} isn't answering.`);
+      const message = started.data?.error || (started.status === 404 ? `Update the agent on ${machine.name || 'this machine'}.` : `${machine.name || machine.id} isn't answering.`);
       throw new Error(message);
     }
     const session = {

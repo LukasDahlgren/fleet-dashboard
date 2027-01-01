@@ -92,6 +92,7 @@ test('setup.sh writes the example config once and never overwrites it', async (t
   fs.mkdirSync(path.join(dir, 'scripts'));
   fs.copyFileSync(new URL('../config.example.json', import.meta.url), path.join(dir, 'config.example.json'));
   fs.copyFileSync(new URL('../scripts/setup.sh', import.meta.url), path.join(dir, 'scripts', 'setup.sh'));
+  fs.copyFileSync(new URL('../scripts/resolve-node.sh', import.meta.url), path.join(dir, 'scripts', 'resolve-node.sh'));
   const first = spawnSync('bash', [path.join(dir, 'scripts', 'setup.sh')], { encoding: 'utf8' });
   assert.equal(first.status, 0, first.stderr);
   const written = fs.readFileSync(path.join(dir, 'config.json'), 'utf8');

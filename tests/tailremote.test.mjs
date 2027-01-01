@@ -129,6 +129,6 @@ test('saved Screen URLs fill in only when config has none, and phone allowlists 
   assert.equal(machines[1].remote.url, 'https://pc.example.ts.net:7443');
   assert.deepEqual(machines[1].remote.phone.devices, ['100.64.0.2']);
   assert.equal(canEnableScreen({ type: 'local-mac' }), true);
-  assert.equal(canEnableScreen({ type: 'remote-mac' }), false);
+  assert.equal(canEnableScreen({ type: 'remote-mac' }), true);
   assert.equal(dnsNameForMachine({ type: 'local-mac' }, { list: [{ isSelf: true, dnsName: 'mac.example.ts.net' }] }), 'mac.example.ts.net');
 });

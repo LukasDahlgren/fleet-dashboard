@@ -2762,6 +2762,8 @@ const state = {
   removeBusy: null,  // id of the app being taken offline
   quickBusy: false,  // saving a quick access pin
   parentBusy: false, // saving a service parent link
+  labBusy: null,     // Lab id whose switch is being saved
+  labInfo: null,     // { labs, ready, notes } from GET /api/labs
   svcMenu: null,     // { id, x, y, mode: null | 'add' | 'parent' } right-click context menu
   layoutEdit: null,  // the page being customized, e.g. 'overview' or 'machine:pc'
   layoutDrag: null,  // { surface, id, moved } while a row is dragged in the editor
@@ -4292,7 +4294,7 @@ function overview() {
       { surface: 'overview-services', title: 'Services', items: svcs.map(serviceItem) },
       { surface: 'overview-network', title: 'Network', items: network.map(serviceItem) },
       ...(labOn('accounts') ? [{ surface: 'overview-accounts', title: 'Accounts', options: [{ key: 'count', label: 'Shown at first', value: ACCOUNTS_SHOWN, choices: [3, ACCOUNTS_SHOWN, 12, 'All'].map((n) => ({ value: n, label: String(n) })) }] }] : []),
-    ], html`<a class="row layout-link" data-key="more" href="#/customize"><span class="row-main">Sidebar and menu bar</span>${icon('right', 'icon-sm')}</a>`)}
+    ], html`<a class="row layout-link" data-key="more" href="#/customize"><span class="row-main">Sidebar and menu bar</span>${icon('right', 'icon-sm')}</a><a class="row layout-link" data-key="labs" href="#/labs"><span class="row-main">Labs</span>${icon('right', 'icon-sm')}</a>`)}
     ${bodies.length ? bodies : !accountsLoading && html`<p class="dim overview-section" data-key="empty">Nothing to show here. Use Customize to bring sections back.</p>`}
     ${!quickShown && !svcsShown && (pinned.length > 0 || svcs.length > 0) && html`<p class="overview-section" data-key="projects-link">${projectsLink}</p>`}`;
 }
@@ -6128,9 +6130,10 @@ const navLinks = [
   { id: 'projects', label: 'Projects', glyph: 'layers', href: '#/projects' },
   { id: 'machines', label: 'Machines', glyph: 'mac', href: '#/machines' },
   { id: 'services', label: 'Services', glyph: 'grid', href: '#/services' },
+  { id: 'labs', label: 'Labs', glyph: 'sparkles', href: '#/labs' },
 ];
-/** The phone's tab bar. Projects is reached from Services there. */
-const tabItems = navLinks.filter((l) => l.id !== 'projects');
+/** The phone's tab bar. Projects and Labs are reached from Services and Customize there. */
+const tabItems = navLinks.filter((l) => l.id !== 'projects' && l.id !== 'labs');
 /** What the sidebar can show, in default order. Machines, Services and Network are blocks that list their own rows. */
 function sidebarItems() {
   const [services, network] = splitServices(fleetServices());
@@ -6139,7 +6142,8 @@ function sidebarItems() {
     { id: 'machines', label: 'Machines', glyph: 'mac', rows: machines() },
     { id: 'services', label: 'Services', glyph: 'grid', rows: services },
     { id: 'network', label: 'Network', glyph: 'globe', rows: network },
-  ].filter((it) => !it.rows || it.rows.length > 0);
+    navLinks.find((l) => l.id === 'labs'),
+  ].filter((it) => it && (!it.rows || it.rows.length > 0));
 }
 /** The same, as arranged. A block with nothing left to show is dropped. */
 function shownSidebar() {
@@ -6256,14 +6260,58 @@ function customizePage() {
     ${editors.map(([title, groups]) => html`<section class="card layout-editor" data-key="edit-${title}" aria-label="${title}">
       <div class="layout-head" data-key="head"><h2>${title}</h2>${button('layout-reset', groups.map((g) => g.surface).join(' '), 'Reset', { cls: 'btn-ghost', disabled: groups.every((g) => layoutOf(g.surface) === NO_LAYOUT) })}</div>
       <div class="layout-groups" data-key="groups">${groups.map(layoutGroup)}</div>
-    </section>`)}`, { back: '#/' });
+    </section>`)}
+    <a class="card row is-tall" data-key="labs-link" href="#/labs"><span class="row-main">Labs<span class="row-sub">Accounts, Updates, T3 Code, and cloud hosts</span></span>${icon('right', 'icon-sm')}</a>`, { back: '#/' });
 }
+
+const LAB_ROWS = [
+  { id: 'accounts', label: 'Accounts', sub: 'Costs and logins' },
+  { id: 'updates', label: 'Updates', sub: 'Fleet and your apps' },
+  { id: 't3', label: 'Ask in T3 Code', sub: 'A draft about this machine' },
+  { id: 'cloud', label: 'Cloud hosts', sub: 'Railway, Cloudflare, and Google Drive' },
+];
+const LAB_SETUP = {
+  updates: 'Needs update-app on the Hub Mac.',
+  t3: 'Needs t3.repo in config.json, such as owner/name.',
+  cloud: 'Needs a cloud block in config.json. Tokens stay in Keychain.',
+};
+
+async function fetchLabs() {
+  try {
+    const data = await request('/api/labs');
+    state.labInfo = data;
+    scheduleRender();
+  } catch {
+    // The fleet payload still has which Labs are on.
+  }
+}
+
+function labsPage() {
+  const ready = state.labInfo?.ready || {};
+  const notes = state.labInfo?.notes || {};
+  const items = LAB_ROWS.map((row) => {
+    const on = labOn(row.id);
+    const hint = notes[row.id] || (state.labInfo && ready[row.id] === false && LAB_SETUP[row.id]) || (on ? 'On' : 'Off. Data is kept.');
+    return { ...row, on, hint };
+  });
+  const shown = arranged('labs', items);
+  return listPage('Labs', html`
+    <p class="group-note" data-key="note">Extra features for this setup. Turning one off hides it and leaves the data alone.</p>
+    <div class="card" data-key="labs">${shown.map((it) => html`<button type="button" class="row is-tall switch-row" role="switch" data-key="${it.id}" data-act="lab-toggle" data-id="${it.id}" aria-checked="${it.on ? 'true' : 'false'}" ${new Safe(state.labBusy ? 'disabled' : '')}>
+      <span class="row-main">${it.label}<span class="row-sub">${it.hint}</span></span><span class="switch"></span>
+    </button>`)}</div>
+    ${!shown.length && allHiddenNote}`, {
+    customize: { page: 'labs', groups: [{ surface: 'labs', title: 'Labs', items: items.map(({ id, label, sub }) => ({ id, label, sub })) }] },
+  });
+}
+
 const LIST_PAGES = {
   machines: { title: 'Machines', page: machinesPage },
   services: { title: 'Services', page: servicesPage },
   projects: { title: 'Projects', page: projectsPage },
   customize: { title: 'Customize', page: customizePage },
   updates: { title: 'Updates', page: updatesPage },
+  labs: { title: 'Labs', page: labsPage },
 };
 function render() {
   if (renderRaf) {
@@ -7096,6 +7144,25 @@ const actions = {
   back: (_id, parent) => {
     if (history.state?.from) history.back();
     else navigateToHash(parent || '#/', { replace: true });
+  },
+  'lab-toggle': async (id) => {
+    if (state.labBusy || !LAB_ROWS.some((row) => row.id === id)) return;
+    const on = !labOn(id);
+    state.labBusy = id;
+    render();
+    try {
+      const data = await request('/api/labs', { body: { id, on } });
+      state.labInfo = data;
+      if (state.data) state.data = { ...state.data, labs: data.labs };
+      toast(on ? `${LAB_ROWS.find((row) => row.id === id).label} is on.` : `${LAB_ROWS.find((row) => row.id === id).label} is off. Its data is kept.`);
+      await poll({ fresh: true });
+      if (id === 'updates') void fetchUpdates();
+      if (id === 'accounts' && on) void fetchAccounts({ force: true });
+    } catch (err) {
+      toast(err.message, 'bad');
+    }
+    state.labBusy = null;
+    scheduleRender();
   },
   'ask-remove': (id) => { state.confirm = `remove:${id}`; render(); },
   'remove-app': async (id) => {
@@ -8689,6 +8756,7 @@ function onRouteChange() {
   maybeFetchAccounts();
   // Right after the Hub starts, it doesn't know every service yet, so ask again.
   if (/^(service\/|updates$)/.test(routeId())) void fetchUpdates();
+  if (routeId() === 'labs') void fetchLabs();
 }
 
 function navigateToHash(href, { replace = false } = {}) {

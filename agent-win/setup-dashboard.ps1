@@ -44,9 +44,31 @@ if ($Elevate -and -not (Test-IsAdmin) -and -not $DryRun) {
 $TaskName = 'PCDashboard'
 $RuleName = 'PC Dashboard (Tailscale 8787)'
 $ServerJs = Join-Path $PSScriptRoot 'server.js'
-$NodeExe  = (Get-Command node.exe -ErrorAction Stop).Source
 $VbsPath  = Join-Path $PSScriptRoot 'run-hidden.vbs'
 $Port     = 8787
+$MinNodeMajor = 20
+
+function Get-NodeMajor([string]$Bin) {
+    try {
+        $ver = & $Bin -p "process.versions.node.split('.')[0]" 2>$null
+        if ($ver -match '^\d+$') { return [int]$ver }
+    } catch { }
+    return 0
+}
+
+function Get-BundledNodePath {
+    if ($env:FLEET_NODE_DIR) { return (Join-Path $env:FLEET_NODE_DIR 'node.exe') }
+    if ($env:LOCALAPPDATA) { return (Join-Path $env:LOCALAPPDATA 'fleet\node\node.exe') }
+    return (Join-Path $HOME 'AppData\Local\fleet\node\node.exe')
+}
+
+function Resolve-FleetNode {
+    $cmd = Get-Command node.exe -ErrorAction SilentlyContinue
+    if ($cmd -and (Get-NodeMajor $cmd.Source) -ge $MinNodeMajor) { return $cmd.Source }
+    $bundled = Get-BundledNodePath
+    if ((Test-Path $bundled) -and (Get-NodeMajor $bundled) -ge $MinNodeMajor) { return $bundled }
+    return $null
+}
 
 if ($Remove) {
     if ($DryRun) {
@@ -65,9 +87,23 @@ if (-not (Test-IsAdmin) -and -not $DryRun) {
     throw "Administrator privileges required. Re-run with -Elevate (or from an Admin/SSH shell)."
 }
 
+$NodeExe = Resolve-FleetNode
+if (-not $NodeExe) {
+    if ($DryRun) {
+        Write-Host "[DRY-RUN] Download official Node.js 20+ into $(Split-Path (Get-BundledNodePath))" -ForegroundColor Yellow
+        $NodeExe = Get-BundledNodePath
+    } else {
+        Write-Host "Node.js 20+ is not on PATH. Downloading an official build for this PC."
+        & (Join-Path $PSScriptRoot 'bundle-node.ps1')
+        $NodeExe = Resolve-FleetNode
+        if (-not $NodeExe) { throw "Node.js 20+ is still missing after the Fleet download." }
+    }
+}
+
 $vbsContent = "Set sh = CreateObject(`"WScript.Shell`")`r`nsh.Run `"`"`"$NodeExe`"`" `"`"$ServerJs`"`"`", 0, False`r`n"
 
 if ($DryRun) {
+    Write-Host "[DRY-RUN] Use Node: $NodeExe" -ForegroundColor Yellow
     Write-Host "[DRY-RUN] Write hidden launcher: $VbsPath" -ForegroundColor Yellow
     Write-Host "[DRY-RUN] Register task '$TaskName' (AtLogon +15s, Highest, InteractiveToken)" -ForegroundColor Yellow
     Write-Host "[DRY-RUN] Add firewall rule '$RuleName' (TCP $Port, Tailscale interface only)" -ForegroundColor Yellow

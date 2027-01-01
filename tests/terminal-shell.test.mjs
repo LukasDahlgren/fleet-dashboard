@@ -12,6 +12,8 @@ import { spawnLoginShell } from '../hub/terminal-pty.mjs';
 import { createTerminals } from '../hub/terminals.mjs';
 import { createLiveTerminals } from '../hub/terminal-live.mjs';
 import { createAgentTerminal } from '../agent-win/terminal.js';
+import { createAgentTerminal as createMacAgentTerminal } from '../agent-mac/terminal.mjs';
+import { canShell } from '../hub/terminals.mjs';
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-term-'));
@@ -135,6 +137,8 @@ test('windows path: Hub talks to the agent for start, type, output and stop', as
   const terminals = createTerminals({ fetchAgent });
   t.after(() => terminals.close());
   const pc = { id: 'pc', type: 'remote-win', name: 'PC', agentUrl: 'http://100.64.0.4:8787' };
+  assert.equal(canShell(pc), true);
+  assert.equal(canShell({ id: 'laptop', type: 'remote-mac', agentUrl: 'http://100.64.0.5:8787' }), true);
   assert.equal(await terminals.open(pc), null);
   await terminals.type(pc, [{ text: 'echo hello-from-pc' }, { key: 'enter' }]);
   const snap = await terminals.snapshot(pc);

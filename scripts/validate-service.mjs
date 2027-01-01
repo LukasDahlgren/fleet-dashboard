@@ -88,7 +88,9 @@ async function collectProbeMachines(machines) {
         };
       }
       if (m.type === 'remote-mac' && m.agentUrl) {
-        const res = await fetchJson(`${m.agentUrl.replace(/\/+$/, '')}/api/local-mac`, { timeoutMs: 2500 });
+        const baseUrl = m.agentUrl.replace(/\/+$/, '');
+        let res = await fetchJson(`${baseUrl}/api/status`, { timeoutMs: 2500 });
+        if (!res.ok || !res.data) res = await fetchJson(`${baseUrl}/api/local-mac`, { timeoutMs: 2500 });
         if (!res.ok || !res.data) return { id: m.id, kind: 'mac', name: m.name, online: false };
         return { ...res.data, id: m.id, kind: 'mac', name: m.name, online: true };
       }

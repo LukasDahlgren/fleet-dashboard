@@ -76,6 +76,12 @@ test('Labs stay off when the labs block turns them off, and omitted labs keep th
     accounts: true, updates: true, t3: true, cloud: true,
   });
   assert.deepEqual(resolveLabs({ labs: {} }), { accounts: false, updates: false, t3: false, cloud: false });
+  assert.deepEqual(resolveLabs({ labs: { accounts: false, updates: false, t3: false, cloud: false } }, { saved: { accounts: true } }), {
+    accounts: true, updates: false, t3: false, cloud: false,
+  });
+  assert.deepEqual(resolveLabs({ t3: { repo: 'owner/root' }, cloud: { railway: {} } }, { updateAppPath: updateApp, saved: { accounts: false, cloud: false } }), {
+    accounts: false, updates: true, t3: true, cloud: false,
+  });
   assert.equal(machineHasEnergyModes({ mode: 'RemoteLow' }), true);
   assert.equal(machineHasEnergyModes({ energyModes: false, mode: 'Normal' }), false);
   assert.equal(machineHasEnergyModes({}), false);
