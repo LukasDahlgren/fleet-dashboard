@@ -4,7 +4,7 @@ This guide defines how to onboard **any** service into Fleet Dashboard — with 
 
 Every service is different. Do **not** follow a rigid per-category checklist. Instead, inspect the actual service at hand, evaluate what is genuinely useful to see or control, and ask the user before making choices that depend on how they plan to use it.
 
-Apps on Railway and Cloudflare need none of this: they are found automatically (see *Cloud apps* in the README).
+Railway and Cloudflare apps need none of this when the cloud Lab is on: they are found automatically.
 
 ---
 
@@ -15,7 +15,7 @@ Apps on Railway and Cloudflare need none of this: they are found automatically (
 - **Deciding what goes on the list:** would the user be stuck without it, away from that machine with only a phone? Starting DLNA, approving a TV and lowering the bitrate on poor wifi pass. Choosing which movies are shared, or managing remembered devices, stays in the app.
 - **The app owns it:** the app stores the setting and does the work. Fleet sends the request, shows the result, and never keeps its own copy.
 - **The service page stays simple:** status, Start / Stop, and at most a few key details. If an app has more remote controls, put them in a separate remote panel opened from its page.
-- **Example:** Lumex's list is `HostAction` in `app/src/shared/sharing-panel.ts` in the Lumex repo. Its remote panel follows Lumex's macOS menu bar panel, without what doesn't matter on a phone.
+- **Example:** a media server can expose Start DLNA and a bitrate choice, and keep library management in its own app. If that app has more remote controls, open them from a separate remote panel on its Fleet page.
 
 ---
 
@@ -26,15 +26,15 @@ Start from [services/TEMPLATE.service.json](../services/TEMPLATE.service.json). 
 - `id` — unique lowercase slug (`^[a-z0-9][a-z0-9_-]{0,47}$`)
 - `name` — display name in the sidebar, overview, and `Fleet.app`
 - `machineId` — host machine ID from `config.machines`
-- `icon` — built-in icon (`server`, `globe`, `terminal`, `database`, `cpu`, `sparkles`, `file`, `play`, `mac`, `pc`, `lumex`, `gdrive`, `tailscale`) or a custom image at `/icons/<name>.png` / `.svg` (stored in `hub/public/icons/`)
+- `icon` — built-in icon (`server`, `globe`, `terminal`, `database`, `cpu`, `sparkles`, `file`, `play`, `mac`, `pc`, `gdrive`, `tailscale`) or a custom image at `/icons/<name>.png` / `.svg` (stored in `hub/public/icons/`)
 - `category` *(optional)* — `service` (default), or `network` to list it under **Network**, apart from the other services
 - `url` *(optional)* — `http://` or `https://` web UI link shown as the **Open** button and **Access** card
 - `port` *(optional)* — host port, used by the validator to catch collisions on the same machine
 - `description` *(optional)* — short one-liner for the service page header
 - `probes` (or `adapter`) — how Fleet determines `Running`, `Degraded`, or `Stopped`
 - `control` *(optional, defaults to `null` / read-only)* — how Fleet starts, stops, or restarts it
-- `updateApp` *(optional)* — the app's name in `update-app --list`, which puts its update buttons on its page. Add the app to `APPS` in `scripts/update-app` in the `root` repo first; `steps`, `sources` and `parallel` there are optional and give it named steps, a choice of version and **Update both**. A Railway or Cloudflare app gets it from `cloud.updateApps` instead, as in `config.example.json`. Without either, its **Update** button opens a T3 Code draft that sets it up
-- `parent` *(optional)* — another service's id (e.g. `pc:lumex-browser`) to show this service as an attached sub-row under it while keeping it a separate service with its own page and controls. For Railway or Cloudflare apps, map `<cloud-id>: <parent-id>` under `cloud.parents` in `config.json`. This can also be changed anytime directly in the UI (right-click a service in the sidebar/list/menu bar, or use **Customize** on its page), saved in `prefs.json`
+- `updateApp` *(optional)* — Labs only. The app's name in `update-app --list`, which puts update buttons on its page when Updates is on and `update-app` is installed. A Railway or Cloudflare app can get it from `cloud.updateApps` instead. Without either, Fleet does not invent an update path.
+- `parent` *(optional)* — another service's id (e.g. `pc:worker`) to show this service as an attached sub-row under it while keeping it a separate service with its own page and controls. For Railway or Cloudflare apps, map `<cloud-id>: <parent-id>` under `cloud.parents` in `config.json`. This can also be changed anytime directly in the UI (right-click a service in the sidebar/list/menu bar, or use **Customize** on its page), saved in `prefs.json`
 - `blocksAutoShutdown` *(optional)* — if `true` and the service reports active work, pauses PC idle auto-shutdown
 
 ---
@@ -68,7 +68,7 @@ Do not guess what the user wants on the dashboard or silently enable lifecycle c
   - **Controls:** `launchd` or `docker` (with `confirmStop: true` by default and optional `allowRestart` / `wakeOnStart`).
 - **Tier 2 — Service Adapter (only when bespoke logic is needed):**
   If the user asked for custom telemetry (e.g., parsing logs, combining multi-endpoint stats, detecting active work) or custom actions, copy [services/ADAPTER_TEMPLATE.mjs](../services/ADAPTER_TEMPLATE.mjs) to `hub/services/adapters/<name>.mjs` and reference `"adapter": "<name>"` in `config.json`.
-  - Use [hub/services/adapters/lumex.mjs](../hub/services/adapters/lumex.mjs) as a real-world reference.
+  - Use [hub/services/adapters/local-ai.mjs](../hub/services/adapters/local-ai.mjs) as a real-world reference.
   - Return custom detail cards via `sections` using only the 4 safe UI primitives: `status`, `kv`, `time`, and `action`. Give rows an `icon` where one fits.
   - Put the two or three most important signals in `facts`, which sit next to the status at the top of the page, and set `alert` when something is wrong. For something that fills up, like storage, use `usage` instead (`{ label, value, note, pct, tone }`), which shows a bar, as in `hub/cloud/gdrive.mjs`. Don't repeat any of them in `sections`.
   - Set `tag` (`{ label, live? }`, at most 12 characters) only when a running service has a state worth seeing in the sidebar, as in `adapters/local-ai.mjs`.
@@ -92,7 +92,7 @@ If any Swift/macOS code was touched (normally not needed for new services):
 ./macos-app/build.sh && macos-app/build/Fleet.app/Contents/MacOS/Fleet --self-test
 ```
 
-Show the user the validated service summary (and dry-run probe output), and only restart the live Hub (`update-app fleet`) when explicitly asked.
+Show the user the validated service summary (and dry-run probe output), and only restart the live Hub when explicitly asked.
 
 ---
 
@@ -100,7 +100,7 @@ Show the user the validated service summary (and dry-run probe output), and only
 
 These are enforced in [hub/services/schema.mjs](../hub/services/schema.mjs) and [scripts/validate-service.mjs](../scripts/validate-service.mjs):
 
-1. **No per-service UI code:** Never add `if (svc.id === ...)` branches to `hub/public/index.html` or `macos-app/`. All custom details flow through `facts`, `usage`, `alert`, `choice` (one setting with two or three options, as in `adapters/lumex.mjs`), and `sections` (`status`, `kv`, `time`, `action`). The one exception is an app's remote panel (see *What Belongs in Fleet*): it lives in its own files, only when the user asks for one.
+1. **No per-service UI code:** Never add `if (svc.id === ...)` branches to `hub/public/index.html` or `macos-app/`. All custom details flow through `facts`, `usage`, `alert`, `choice` (one setting with two or three options), and `sections` (`status`, `kv`, `time`, `action`). The one exception is an app's remote panel (see *What Belongs in Fleet*): it lives in its own files, only when the user asks for one.
 2. **No arbitrary shell commands:** Config entries cannot contain raw shell strings (`command`, `exec`, `shell`, `startCmd`, `stopCmd`). Controls use whitelisted drivers or reviewed `execFile` calls inside a checked-in adapter.
 3. **No npm dependencies:** Adapters and Hub code use Node.js built-ins only.
 4. **Network safety:** Local services bind to `127.0.0.1` or the Tailscale IP (never `0.0.0.0` on the LAN). Service `url` fields only allow `http://` and `https://` with no embedded credentials.

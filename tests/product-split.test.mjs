@@ -189,4 +189,7 @@ test('this install keeps Lumex, Local AI, Updates, T3 and cloud when labs is omi
 test('the example config leaves Labs off', () => {
   const example = JSON.parse(fs.readFileSync(new URL('../config.example.json', import.meta.url), 'utf8'));
   assert.deepEqual(example.labs, { accounts: false, updates: false, t3: false, cloud: false });
+  assert.equal(example.machines.every((m) => m.type === 'local-mac'), true);
+  assert.equal(example.t3, undefined);
+  assert.equal(example.cloud, undefined);
 });

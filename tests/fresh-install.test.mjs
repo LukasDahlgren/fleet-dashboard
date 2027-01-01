@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 
@@ -19,11 +19,14 @@ async function freePort() {
 
 test('a fresh install starts from the example config, can add a service, and serves the UI', async (t) => {
   const example = JSON.parse(fs.readFileSync(new URL('../config.example.json', import.meta.url), 'utf8'));
+  assert.equal(example.machines.length, 1);
   assert.equal(example.machines[0].name, 'Mac');
-  assert.equal(example.machines[1].name, 'Windows PC');
+  assert.equal(example.machines[0].type, 'local-mac');
   assert.equal(JSON.stringify(example).includes('M1 Pro'), false);
   assert.equal(JSON.stringify(example).includes('RTX 3070'), false);
   assert.equal(JSON.stringify(example).includes('lumex'), false);
+  assert.equal(example.t3, undefined);
+  assert.equal(example.cloud, undefined);
   assert.deepEqual(example.labs, { accounts: false, updates: false, t3: false, cloud: false });
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-fresh-'));
@@ -81,4 +84,21 @@ test('a fresh install starts from the example config, can add a service, and ser
   assert.equal(fleet.machines.some((m) => m.id === 'mac' && m.screenCanEnable), true);
   assert.deepEqual(fleet.labs, { accounts: false, updates: false, t3: false, cloud: false });
   assert.equal(fleet.fleetServices.some((s) => s.machineId === 'cloud' || s.adapter === 'lumex' || s.id === 'local-ai'), false);
+});
+
+test('setup.sh writes the example config once and never overwrites it', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-setup-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'scripts'));
+  fs.copyFileSync(new URL('../config.example.json', import.meta.url), path.join(dir, 'config.example.json'));
+  fs.copyFileSync(new URL('../scripts/setup.sh', import.meta.url), path.join(dir, 'scripts', 'setup.sh'));
+  const first = spawnSync('bash', [path.join(dir, 'scripts', 'setup.sh')], { encoding: 'utf8' });
+  assert.equal(first.status, 0, first.stderr);
+  const written = fs.readFileSync(path.join(dir, 'config.json'), 'utf8');
+  fs.writeFileSync(path.join(dir, 'config.json'), '{"hubName":"Keep me"}\n');
+  const second = spawnSync('bash', [path.join(dir, 'scripts', 'setup.sh')], { encoding: 'utf8' });
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(second.stdout, /already exists/);
+  assert.equal(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'), '{"hubName":"Keep me"}\n');
+  assert.match(written, /"name": "Mac"/);
 });

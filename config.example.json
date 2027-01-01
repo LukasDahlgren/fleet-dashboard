@@ -10,27 +10,16 @@
       "hardware": "auto",
       "tailscaleIp": "100.64.0.1",
       "dnsName": "mac.your-tailnet.ts.net"
-    },
-    {
-      "id": "pc",
-      "type": "remote-win",
-      "name": "Windows PC",
-      "role": "Windows PC",
-      "hardware": "pc-tower",
-      "agentUrl": "http://100.64.0.3:8787",
-      "macAddress": "XX:XX:XX:XX:XX:XX",
-      "dnsName": "pc.your-tailnet.ts.net"
     }
   ],
-  "terminal": { "devices": ["100.64.0.2"] },
-  "t3": { "repo": "owner/root" },
+  "terminal": { "devices": [] },
   "labs": {
     "accounts": false,
     "updates": false,
     "t3": false,
     "cloud": false
   },
-  "files": { "devices": ["100.64.0.2"] },
+  "files": { "devices": [] },
   "drop": {
     "secretTtlMs": 600000,
     "maxPendingSecrets": 50
@@ -44,16 +33,5 @@
       "category": "network",
       "adapter": "tailscale"
     }
-  ],
-  "cloud": {
-    "railway": {},
-    "cloudflare": {
-      "workers": { "my-site": { "repo": "owner/my-site", "workflow": "deploy.yml" } }
-    },
-    "gdrive": { "remote": "gdrive" },
-    "hidden": [],
-    "icons": { "railway-my-app": "server" },
-    "updateApps": { "railway-my-app": "my-app" },
-    "parents": { "railway-my-app": "pc:example-parent" }
-  }
+  ]
 }
