@@ -1,64 +1,105 @@
 # Fleet
 
-A zero-dependency home-lab dashboard, control plane, and cross-device utility suite for managing a Mac and a Windows PC over Tailscale.
+A Tailscale remote for your machines and the services on them.
 
-It consists of three parts:
-- **Hub (`hub/`)** — A zero-dependency Node.js server and single-file PWA designed to run on an always-on Mac (binds strictly to `127.0.0.1` + Tailscale IPv4).
-- **Windows Agent (`agent-win/`)** — A lightweight Node.js agent for a Windows PC (metrics, WSL2 status, power/energy modes, remote file access, screen lock/unlock, local AI & media service hooks).
-- **macOS App (`macos-app/`)** — A native SwiftUI / AppKit menu-bar and desktop app (`Fleet.app`) with Touch ID secret reveal, native Drop receiver, and per-machine remote screen windows.
+Fleet shows whether machines and services are okay, runs the remote actions each app allows, and reaches the machine itself when a service page is not enough: power, apps, files, a terminal, the screen, and PC unlock.
 
----
+The Hub is a zero-dependency Node.js server with a web UI. It stays on an always-on Mac. A Windows PC is optional: install the agent there if you have one. `Fleet.app` is the Mac client.
 
-## Highlights
+## What you need
 
-- **Zero npm runtime dependencies** — Built directly on Node.js built-ins (`http`, `crypto`, `dgram`, `child_process`, etc.) and vanilla HTML/CSS/JS for the PWA.
-- **Machine monitoring & power control** — Live Apple Silicon metrics (CPU, load, memory pressure, swap, APFS free space, battery/AC, thermal state, network, Keep Awake via `caffeinate`), Windows + WSL2 metrics, pinned processes, app launchers, and pure-Node UDP Wake-on-LAN (`hub/wol.mjs`).
-- **Guardrailed service registry (`hub/services/`)** — Declarative probe and control drivers (`http`, `tcp`, `process`, `launchd`, `docker`, `file`) with a schema validator (`scripts/validate-service.mjs`), plus pluggable adapters (Tailscale peers & ping diagnostics, local LLM status, media server remote control) and cloud status monitors (`hub/cloud/` for Railway, Cloudflare, and Google Drive).
-- **Drop (cross-device sharing)** — Send links, notes, and files between registered Tailscale devices, with:
-  - **Drop Shrink (`hub/shrink.mjs`)** — On-the-fly video (HEVC / H.264 / target file size) and photo (JPG / WebP) transcoding with `ffmpeg`, `sips`, and `cwebp`, stripping GPS metadata by default.
-  - **Secret mode (`hub/webauthn.mjs`)** — Memory-only, one-time-reveal secret sharing with 10-minute TTL and per-device biometric gating (Touch ID in `Fleet.app`, WebAuthn Face ID / Touch ID / Windows Hello in browsers over `https://*.ts.net`).
-- **Remote Screen & Unlock** — Integrates with [TailRemote](https://github.com/tailremote/tailremote) (AGPL-3.0, used unmodified via external links/proxy) with a device-allowlisted phone proxy (`hub/screen-proxy.mjs`), touch/trackpad & shortcut controls, macOS firewall toggling (`hub/screen-firewall.mjs`), and biometric-gated PC PIN unlock (`hub/unlock.mjs`).
-- **Live Terminal (`hub/terminal-live.mjs`)** — Device-allowlisted browser terminal backed by [Rex](https://www.superlogical.com/rex) sessions.
-- **Remote File Browser (`hub/files.mjs`, `agent-win/files.js`)** — Root-jailed file browsing, upload/download, and safe client-side previews (Markdown, code, CSV, ZIP).
-- **Accounts (`hub/accounts.mjs`)** — Personal service/subscription tracker with renewal reminders and SSRF-guarded logo fetching (`hub/logos.mjs`).
+- An always-on Mac with Node.js 20 or later
+- [Tailscale](https://tailscale.com/download) on the Hub Mac and on every device that will open Fleet
+- Fleet itself
+- The Windows agent, if you have a PC
 
----
+Drop works without extra tools. Shrink can use `ffmpeg`, `sips`, and `cwebp` when those are installed.
 
-## Security Model
+Screen uses [TailRemote](https://github.com/LewisOrton/tailremote), which Fleet installs. TailRemote is AGPL-3.0 and stays a separate, unmodified program. Fleet does not include TailRemote's code.
 
-Fleet is built for a private Tailscale network (not the public internet):
-- The Hub binds only to loopback and its Tailscale IPv4 address, validates `Host` headers against DNS rebinding (`hub/address.mjs`), and rejects Tailscale Funnel traffic on sensitive endpoints.
-- High-privilege features (remote terminal, phone screen proxy, remote file browser, PC agent) require explicit device IP allowlists.
-- Drop Secret mode keeps plaintext strictly in Hub memory (never written to disk, logs, or push payloads) and enforces WebAuthn / Touch ID per device.
+## Fresh install
 
----
-
-## Repository Layout
-
-```
-hub/                  Node.js Hub server, PWA (hub/public/), service registry & cloud monitors
-agent-win/            Windows PC agent (Node.js + PowerShell helpers)
-macos-app/            Native macOS SwiftUI/AppKit app (Fleet.app)
-services/             Service definition templates and adapter starter
-docs/                 Service onboarding guide
-scripts/              Build, launchd, firewall, agent deploy, and validation scripts
-tests/                Node.js built-in test runner suite (node --test)
-config.example.json   Annotated example Hub configuration
-```
-
----
-
-## Running Locally
-
-Fleet expects macOS for the Hub (Node.js 20+) and optionally a Windows PC for `agent-win/`.
-
-1. Copy `config.example.json` to `config.json` and fill in your machines, Tailscale IPs/hostnames, and optional feature blocks (`drop`, `terminal`, `files`, `remote`, `t3`).
-2. Start the Hub:
+1. Install Tailscale on the Hub Mac and sign in. Enable MagicDNS and HTTPS certificates in the Tailscale admin DNS page, so machines have `https://…ts.net` names.
+2. Clone this repository onto the Hub Mac, in a folder of your choice.
+3. Copy the example config and edit it:
+   ```bash
+   cp config.example.json config.json
+   ```
+   Set the Mac's Tailscale address. Add a Windows PC only if you have one. Leave `terminal.devices` and `files.devices` as the Tailscale addresses that may use those features. Labs stay off until you set `labs.accounts`, `labs.updates`, `labs.t3`, or `labs.cloud` to `true`.
+4. Start the Hub:
    ```bash
    node hub/server.mjs
    ```
-3. Run the test suite:
+   The Hub listens on `127.0.0.1` and on the Mac's Tailscale address, port 8788. It does not listen on every interface.
+5. Open Fleet from the Mac, or from another device on the same Tailscale network, at `http://<hub-tailscale-ip>:8788` or the Mac's `https://…ts.net` name if you publish that port with Tailscale.
+6. To keep the Hub running after login:
    ```bash
-   node --test tests/*.test.mjs
+   ./scripts/install-mac-launchd.sh --install
    ```
-4. To add custom services, see [`docs/SERVICE_ONBOARDING.md`](docs/SERVICE_ONBOARDING.md) and validate definitions with `node scripts/validate-service.mjs`.
+7. Add services through onboarding: [`docs/SERVICE_ONBOARDING.md`](docs/SERVICE_ONBOARDING.md). Validate a definition with `node scripts/validate-service.mjs`.
+
+A Mac with Tailscale is enough for the Hub, Drop, files, and a terminal. The terminal uses that machine's own shell. Accounts, Updates, Ask in T3 Code, and cloud hosts are Labs: extra features for a specific setup, off until you turn them on.
+
+### Windows PC (optional)
+
+1. Install Tailscale on the PC and Node.js 20 or later.
+2. Copy `agent-win/` to a folder on the PC.
+3. In that folder, create `files.json` with the Hub Mac's Tailscale address:
+   ```json
+   { "devices": ["100.64.0.1"] }
+   ```
+4. Install the agent as a logon task, from an elevated PowerShell in the agent folder:
+   ```powershell
+   .\setup-dashboard.ps1 -Install -Elevate
+   ```
+5. Put the PC in `config.json` as a `remote-win` machine, with `agentUrl` pointing at `http://<pc-tailscale-ip>:8787`, then restart the Hub.
+
+The agent answers only the PC itself and the devices in `files.json`.
+
+### Screen
+
+On a machine page, choose **Turn Screen on**. Fleet downloads the official TailRemote host, checks its hash and signature, and installs it unmodified:
+
+- Mac: `TailRemote.app` in `/Applications`. Allow Screen Recording and Accessibility if macOS asks.
+- Windows: the signed TailRemote setup program.
+
+Fleet then opens TailRemote's page. On a listed phone, Fleet can show that page with its own controls. TailRemote has no password, so only the devices in `remote.phone.devices` may use the phone proxy. Viewing the Hub Mac from a phone also needs the firewall setup in `scripts/mac-screen.sh`.
+
+Remote unlock of a PC stays behind Face ID or Touch ID. The PIN is never logged.
+
+### Tests
+
+```bash
+node --test tests/*.test.mjs
+```
+
+The tests start their own Hub on a free port.
+
+The remaining public-release work is in [`docs/plans/public-release.md`](docs/plans/public-release.md).
+
+## Security
+
+Fleet is for a private Tailscale network, not the public internet.
+
+- The Hub binds only to loopback and its Tailscale IPv4 address, and checks `Host` headers against DNS rebinding.
+- The terminal, phone screen proxy, file browser, and PC agent need an explicit device allowlist.
+- Drop Secret mode keeps plaintext in Hub memory and asks for biometrics on each device.
+
+## Layout
+
+```
+hub/                  Hub server, web UI, services
+agent-win/            Windows PC agent
+macos-app/            Fleet.app
+services/             Service templates
+docs/                 Service onboarding and the public-release checklist
+scripts/              Launch, firewall, and validation scripts
+tests/                Node.js tests
+config.example.json   Example Hub configuration
+```
+
+## License
+
+Fleet is MIT. See [LICENSE](LICENSE).
+
+TailRemote is a separate program under AGPL-3.0: [https://github.com/LewisOrton/tailremote](https://github.com/LewisOrton/tailremote).

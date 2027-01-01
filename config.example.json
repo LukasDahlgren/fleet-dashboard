@@ -5,36 +5,31 @@
     {
       "id": "mac",
       "type": "local-mac",
-      "name": "M1 Pro",
-      "role": "24/7 Home Hub",
+      "name": "Mac",
+      "role": "Always-on Hub",
       "hardware": "auto",
       "tailscaleIp": "100.64.0.1",
-      "rex": true,
-      "remote": {
-        "url": "https://mac.your-tailnet.ts.net:7443",
-        "phone": { "url": "https://mac.your-tailnet.ts.net:7445", "port": 8790, "devices": ["100.64.0.2"] }
-      }
+      "dnsName": "mac.your-tailnet.ts.net"
     },
     {
       "id": "pc",
       "type": "remote-win",
       "name": "Windows PC",
-      "role": "Lumex Host & RTX 3070",
+      "role": "Windows PC",
       "hardware": "pc-tower",
-      "agentUrl": "http://<pc-tailscale-ip>:8787",
+      "agentUrl": "http://100.64.0.3:8787",
       "macAddress": "XX:XX:XX:XX:XX:XX",
-      "lumexUrl": "https://lumex.example.com",
-      "rex": "pc-rex.your-tailnet.ts.net",
-      "remote": {
-        "url": "https://pc.your-tailnet.ts.net:7443",
-        "rdp": "pc.your-tailnet.ts.net",
-        "unlock": true,
-        "phone": { "url": "https://mac.your-tailnet.ts.net:7444", "port": 8789, "devices": ["100.64.0.2"] }
-      }
+      "dnsName": "pc.your-tailnet.ts.net"
     }
   ],
   "terminal": { "devices": ["100.64.0.2"] },
   "t3": { "repo": "owner/root" },
+  "labs": {
+    "accounts": false,
+    "updates": false,
+    "t3": false,
+    "cloud": false
+  },
   "files": { "devices": ["100.64.0.2"] },
   "drop": {
     "secretTtlMs": 600000,
@@ -48,13 +43,6 @@
       "icon": "tailscale",
       "category": "network",
       "adapter": "tailscale"
-    },
-    {
-      "id": "local-ai",
-      "name": "Local AI",
-      "machineId": "pc",
-      "icon": "sparkles",
-      "adapter": "local-ai"
     }
   ],
   "cloud": {
@@ -64,8 +52,8 @@
     },
     "gdrive": { "remote": "gdrive" },
     "hidden": [],
-    "icons": { "railway-my-app": "lumex" },
+    "icons": { "railway-my-app": "server" },
     "updateApps": { "railway-my-app": "my-app" },
-    "parents": { "railway-my-app": "pc:lumex-browser" }
+    "parents": { "railway-my-app": "pc:example-parent" }
   }
 }

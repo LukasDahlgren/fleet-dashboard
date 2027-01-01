@@ -100,6 +100,7 @@ test('hub passes parentId through both default and compact /api/fleet views', as
   fs.writeFileSync(configPath, JSON.stringify({
     machines: [{ id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl }],
     services: [
+      { id: 'pc:lumex-browser', name: 'Lumex', machineId: 'pc', icon: 'lumex', adapter: 'lumex' },
       { id: 'helper', name: 'Lumex Helper', machineId: 'pc', parent: 'pc:lumex-browser', icon: 'lumex', url: agentUrl, probe: { type: 'http', url: agentUrl } },
     ],
   }));
@@ -136,6 +137,7 @@ test('POST /api/service-parent lets the UI attach and detach services in prefs.j
   fs.writeFileSync(configPath, JSON.stringify({
     machines: [{ id: 'pc', type: 'remote-win', name: 'Windows PC', agentUrl }],
     services: [
+      { id: 'pc:lumex-browser', name: 'Lumex', machineId: 'pc', icon: 'lumex', adapter: 'lumex' },
       { id: 'sync', name: 'Lumex Sync', machineId: 'pc', icon: 'lumex', url: agentUrl, probe: { type: 'http', url: agentUrl } },
       { id: 'preset-child', name: 'Preset Child', machineId: 'pc', parent: 'pc:lumex-browser', icon: 'lumex', url: agentUrl, probe: { type: 'http', url: agentUrl } },
       { id: 'other', name: 'Other', machineId: 'pc', icon: 'server', url: agentUrl, probe: { type: 'http', url: agentUrl } },

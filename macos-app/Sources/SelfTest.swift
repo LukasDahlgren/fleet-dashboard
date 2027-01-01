@@ -84,7 +84,7 @@ enum SelfTest {
         func machine(_ id: String, _ kind: String) -> Machine? {
             try? JSONDecoder().decode(Machine.self, from: Data(#"{"id":"\#(id)","kind":"\#(kind)"}"#.utf8))
         }
-        let list = [machine("air", "mac"), machine("pc", "windows"), machine("m1pro", "mac")].compactMap { $0 }
+        let list = [machine("air", "mac"), machine("pc", "windows"), machine("studio", "mac")].compactMap { $0 }
         check("colors: one per machine", list.map { Hue.machine($0, in: list) } == [.sky, .violet, .pink])
         let services = [("pc:lumex-browser", "lumex"), ("railway-shop", "railway"), ("railway-api", "railway"), ("cloudflare-site", "cloudflare")]
         check("colors: services match the web UI",
@@ -94,7 +94,7 @@ enum SelfTest {
     private static func menuBarLayout() throws {
         func fleet(_ menuBar: String?) throws -> FleetSnapshot {
             let layout = menuBar.map { #","menuBar":\#($0)"# } ?? ""
-            let json = #"{"machines":[{"id":"air"},{"id":"pc"},{"id":"m1pro"}],"fleetServices":[{"id":"a"},{"id":"vpn","category":"network"},{"id":"b"},{"id":"dns","category":"network"}]\#(layout)}"#
+            let json = #"{"machines":[{"id":"air"},{"id":"pc"},{"id":"studio"}],"fleetServices":[{"id":"a"},{"id":"vpn","category":"network"},{"id":"b"},{"id":"dns","category":"network"}]\#(layout)}"#
             return try JSONDecoder().decode(FleetSnapshot.self, from: Data(json.utf8))
         }
         func shown(_ fleet: FleetSnapshot) -> [String] {
@@ -107,16 +107,16 @@ enum SelfTest {
                 }
             }
         }
-        let standard = ["air", "pc", "m1pro", "services a b", "network vpn dns"]
+        let standard = ["air", "pc", "studio", "services a b", "network vpn dns"]
         let plain = try fleet(nil)
         check("menu bar: everything is shown when nothing is saved", plain.menuBar == nil && shown(plain) == standard)
 
-        let custom = try fleet(#"{"sections":{"order":["network","machines","services"],"hidden":[]},"machines":{"order":["m1pro","gone","air","pc"],"hidden":["pc"]},"services":{"order":["b","a"],"hidden":[]},"network":{"order":[],"hidden":["dns"]}}"#)
+        let custom = try fleet(#"{"sections":{"order":["network","machines","services"],"hidden":[]},"machines":{"order":["studio","gone","air","pc"],"hidden":["pc"]},"services":{"order":["b","a"],"hidden":[]},"network":{"order":[],"hidden":["dns"]}}"#)
         check("menu bar: layout decoded", custom.menuBar == MenuBarLayout(
             sections: .init(order: ["network", "machines", "services"]),
-            machines: .init(order: ["m1pro", "gone", "air", "pc"], hidden: ["pc"]),
+            machines: .init(order: ["studio", "gone", "air", "pc"], hidden: ["pc"]),
             services: .init(order: ["b", "a"]), network: .init(hidden: ["dns"])))
-        check("menu bar: saved order, without the hidden ones", shown(custom) == ["network vpn", "m1pro", "air", "services b a"])
+        check("menu bar: saved order, without the hidden ones", shown(custom) == ["network vpn", "studio", "air", "services b a"])
         check("menu bar: the app still knows every machine and service in the usual order",
               custom.machines == plain.machines && custom.services == plain.services)
         check("menu bar: layout is kept in the cache",
@@ -135,14 +135,14 @@ enum SelfTest {
         check("menu bar: hidden sections are left out",
               shown(try fleet(#"{"sections":{"order":[],"hidden":["machines","network"]}}"#)) == ["services a b"])
         check("menu bar: a section with everything hidden is left out",
-              shown(try fleet(#"{"services":{"hidden":["a","b"]}}"#)) == ["air", "pc", "m1pro", "network vpn dns"])
+              shown(try fleet(#"{"services":{"hidden":["a","b"]}}"#)) == ["air", "pc", "studio", "network vpn dns"])
         check("menu bar: everything can be hidden",
               try fleet(#"{"sections":{"hidden":["machines","services","network"]}}"#).popoverBlocks.isEmpty)
         for malformed in ["null", "7", #""x""#, "[]", "{}", #"{"sections":[],"machines":null,"services":{"order":"b","hidden":7},"network":{"hidden":[1]}}"#] {
             check("menu bar: malformed layout is ignored: \(malformed)", shown(try fleet(malformed)) == standard)
         }
         check("menu bar: one malformed list leaves the others",
-              shown(try fleet(#"{"machines":{"order":5,"hidden":["air"]},"services":"x"}"#)) == ["pc", "m1pro", "services a b", "network vpn dns"])
+              shown(try fleet(#"{"machines":{"order":5,"hidden":["air"]},"services":"x"}"#)) == ["pc", "studio", "services a b", "network vpn dns"])
 
         var full = try Fixture.load("fleet-online")
         full.machines[1].sys?.diskFreeGb = 40
@@ -177,11 +177,11 @@ enum SelfTest {
 
         let editStore = FleetStore(defaults: nil)
         editStore.apply(.success(plain))
-        editStore.moveMenuBarItem("m1pro", in: .machines, defaultOrder: ["air", "pc", "m1pro"], delta: -1)
+        editStore.moveMenuBarItem("studio", in: .machines, defaultOrder: ["air", "pc", "studio"], delta: -1)
         editStore.toggleMenuBarItem("pc", in: .machines)
         editStore.setMenuBarOption("picture", value: .string("large"), in: .cards)
         check("menu bar: store edits update layout optimistically",
-              editStore.menuBarLayout.machines.order == ["air", "m1pro", "pc"]
+              editStore.menuBarLayout.machines.order == ["air", "studio", "pc"]
                   && editStore.menuBarLayout.machines.hidden == ["pc"]
                   && editStore.menuBarLayout.pictureStyle == .large
                   && !editStore.menuBarLayout.isDefault)
@@ -299,10 +299,10 @@ enum SelfTest {
           "detectedDeviceId": "mac",
           "targets": [
             {"id": "all", "name": "All", "kind": "all"},
-            {"id": "iphone", "name": "Lukas's iPhone", "kind": "phone"},
+            {"id": "iphone", "name": "Alex's iPhone", "kind": "phone"},
             {"id": "work-phone", "name": "Work Phone", "kind": "phone"},
             {"id": "mac", "name": "MacBook Air", "kind": "mac"},
-            {"id": "m1pro", "name": "M1 Pro", "kind": "mac"},
+            {"id": "studio", "name": "Studio Mac", "kind": "mac"},
             {"id": "pc", "name": "Windows PC", "kind": "pc"}
           ],
           "items": [],
@@ -321,7 +321,7 @@ enum SelfTest {
               snap.sentItems.map(\.id) == ["drp_9_sent"] && store.dropCount == 0 && snap.stats?.sentCount == 1)
         check("drop: current Mac excluded from send targets",
               !store.dropTargets.contains(where: { $0.id == "mac" })
-                  && store.dropTargets.map(\.id) == ["all", "iphone", "work-phone", "m1pro", "pc"])
+                  && store.dropTargets.map(\.id) == ["all", "iphone", "work-phone", "studio", "pc"])
         check("drop: selectedDropTarget resets from self to all", store.selectedDropTarget == "all")
         check("drop: thisDeviceName uses matched target", store.thisDeviceName == "MacBook Air")
         let fleet = try JSONDecoder().decode(FleetSnapshot.self, from: Data("""
@@ -610,7 +610,7 @@ enum SelfTest {
     }
 
     private static func requests() throws {
-        let client = HubClient(baseURL: URL(string: "http://m1pro:8788")!)
+        let client = HubClient(baseURL: URL(string: "http://studio:8788")!)
         let cases: [(FleetAction, String)] = [
             (.wake, #"{"action":"wol"}"#),
             (.mode(.low), #"{"action":"mode","mode":"RemoteLow"}"#),
@@ -631,50 +631,50 @@ enum SelfTest {
             let wanted = try JSONSerialization.jsonObject(with: Data(expected.utf8)) as? NSDictionary
             check("request \(expected)",
                   request.httpMethod == "POST"
-                      && request.url?.absoluteString == "http://m1pro:8788/api/machines/pc/action"
+                      && request.url?.absoluteString == "http://studio:8788/api/machines/pc/action"
                       && request.value(forHTTPHeaderField: "X-Fleet-Action") == "1"
                       && sent != nil && sent == wanted)
         }
         check("fleet URLs",
-              client.fleetRequest(fresh: false).url?.absoluteString == "http://m1pro:8788/api/fleet"
-                  && client.fleetRequest(fresh: true).url?.absoluteString == "http://m1pro:8788/api/fleet?fresh=1")
+              client.fleetRequest(fresh: false).url?.absoluteString == "http://studio:8788/api/fleet"
+                  && client.fleetRequest(fresh: true).url?.absoluteString == "http://studio:8788/api/fleet?fresh=1")
         let compactReq = client.fleetRequest(fresh: false, compact: true, ifNoneMatch: "\"abc\"")
         check("fleet compact + ETag request",
-              compactReq.url?.absoluteString == "http://m1pro:8788/api/fleet?view=compact"
+              compactReq.url?.absoluteString == "http://studio:8788/api/fleet?view=compact"
                   && compactReq.value(forHTTPHeaderField: "If-None-Match") == "\"abc\"")
         let fleetEvReq = client.fleetEventsRequest(compact: true)
         check("fleet events request",
-              fleetEvReq.url?.absoluteString == "http://m1pro:8788/api/fleet/events?view=compact"
+              fleetEvReq.url?.absoluteString == "http://studio:8788/api/fleet/events?view=compact"
                   && fleetEvReq.value(forHTTPHeaderField: "Accept") == "text/event-stream")
         let dtReq = try client.dropTextRequest(text: "hello", target: "iphone", from: "Mac")
         let dtBody = try JSONSerialization.jsonObject(with: dtReq.httpBody ?? Data()) as? NSDictionary
         check("drop text request", dtReq.httpMethod == "POST"
-            && dtReq.url?.absoluteString == "http://m1pro:8788/api/drop/text"
+            && dtReq.url?.absoluteString == "http://studio:8788/api/drop/text"
             && dtReq.value(forHTTPHeaderField: "X-Fleet-Action") == "1"
             && dtBody?["secret"] == nil)
         let dsReq = try client.dropTextRequest(text: "  pw  ", target: "iphone", from: "Mac", secret: true)
         let dsBody = try JSONSerialization.jsonObject(with: dsReq.httpBody ?? Data()) as? NSDictionary
         check("drop secret text request", dsReq.httpMethod == "POST"
-            && dsReq.url?.absoluteString == "http://m1pro:8788/api/drop/secret"
+            && dsReq.url?.absoluteString == "http://studio:8788/api/drop/secret"
             && dsReq.value(forHTTPHeaderField: "X-Fleet-Action") == "1"
             && dsBody?["secret"] as? Bool == true
             && dsBody?["text"] as? String == "  pw  "
             && dsBody?["target"] as? String == "iphone")
         let revReq = client.dropRevealRequest(id: "drp_1_aaaa")
         check("drop reveal request", revReq.httpMethod == "POST"
-            && revReq.url?.absoluteString == "http://m1pro:8788/api/drop/drp_1_aaaa/reveal"
+            && revReq.url?.absoluteString == "http://studio:8788/api/drop/drp_1_aaaa/reveal"
             && revReq.value(forHTTPHeaderField: "X-Fleet-Action") == "1")
         let ackReq = client.dropAckRequest(id: "drp_1_aaaa")
         check("drop ack request", ackReq.httpMethod == "POST"
-            && ackReq.url?.absoluteString == "http://m1pro:8788/api/drop/drp_1_aaaa/ack"
+            && ackReq.url?.absoluteString == "http://studio:8788/api/drop/drp_1_aaaa/ack"
             && ackReq.value(forHTTPHeaderField: "X-Fleet-Action") == "1")
         let dfReq = client.dropFileRequest(fileName: "shot 1.png", mimeType: "image/png", target: "pc", from: "Mac")
         check("drop file request", dfReq.httpMethod == "POST"
-            && dfReq.url?.absoluteString == "http://m1pro:8788/api/drop/file"
+            && dfReq.url?.absoluteString == "http://studio:8788/api/drop/file"
             && dfReq.value(forHTTPHeaderField: "X-Drop-Target") == "pc"
             && dfReq.value(forHTTPHeaderField: "X-Drop-Name") == "shot%201.png")
         let evReq = client.dropEventsRequest()
-        check("drop events request", evReq.url?.absoluteString == "http://m1pro:8788/api/drop/events"
+        check("drop events request", evReq.url?.absoluteString == "http://studio:8788/api/drop/events"
             && evReq.value(forHTTPHeaderField: "Accept") == "text/event-stream")
         let layoutReq = try client.layoutRequest(
             surface: "menubar-cards",
@@ -683,7 +683,7 @@ enum SelfTest {
         let layoutBody = try JSONSerialization.jsonObject(with: layoutReq.httpBody ?? Data()) as? NSDictionary
         let layoutOpts = layoutBody?["options"] as? NSDictionary
         check("layout save request", layoutReq.httpMethod == "POST"
-            && layoutReq.url?.absoluteString == "http://m1pro:8788/api/layout"
+            && layoutReq.url?.absoluteString == "http://studio:8788/api/layout"
             && layoutReq.value(forHTTPHeaderField: "X-Fleet-Action") == "1"
             && layoutBody?["surface"] as? String == "menubar-cards"
             && layoutOpts?["picture"] as? String == "large"
@@ -693,7 +693,7 @@ enum SelfTest {
     private static func cachingAndThumbnails() throws {
         let fleet = try Fixture.load("fleet-online")
         let hubA = URL(string: "http://127.0.0.1:8788")!
-        let hubB = URL(string: "http://m1pro:8788")!
+        let hubB = URL(string: "http://studio:8788")!
         let tempCache = FileManager.default.temporaryDirectory
             .appending(path: "fleet-cache-test-\(UUID().uuidString).json")
         defer { SnapshotDiskCache.clear(at: tempCache) }
@@ -739,11 +739,11 @@ enum SelfTest {
     private static func addresses() {
         let cases: [(String, String?)] = [
             ("http://127.0.0.1:8788", "http://127.0.0.1:8788"),
-            (" http://m1pro:8788/ ", "http://m1pro:8788"),
-            ("m1pro", "http://m1pro:8788"),
-            ("m1pro:9000", "http://m1pro:9000"),
-            ("https://m1pro.example.ts.net", "https://m1pro.example.ts.net"),
-            ("", nil), ("ftp://m1pro", nil), ("http://", nil), ("not a url", nil),
+            (" http://studio:8788/ ", "http://studio:8788"),
+            ("studio", "http://studio:8788"),
+            ("studio:9000", "http://studio:9000"),
+            ("https://studio.example.ts.net", "https://studio.example.ts.net"),
+            ("", nil), ("ftp://studio", nil), ("http://", nil), ("not a url", nil),
         ]
         for (input, expected) in cases {
             check("address '\(input)'", HubClient.parseURL(input)?.absoluteString == expected)
@@ -1039,7 +1039,7 @@ enum Render {
                         DropTarget(id: "all", name: "All", kind: "all"),
                         DropTarget(id: "iphone", name: "iPhone", kind: "phone"),
                         DropTarget(id: "mac", name: "MacBook Air", kind: "mac"),
-                        DropTarget(id: "m1pro", name: "M1 Pro", kind: "mac"),
+                        DropTarget(id: "studio", name: "Studio Mac", kind: "mac"),
                         DropTarget(id: "pc", name: "Windows PC", kind: "pc"),
                     ],
                     items: [
@@ -1061,7 +1061,7 @@ enum Render {
                         DropTarget(id: "all", name: "All", kind: "all"),
                         DropTarget(id: "iphone", name: "iPhone", kind: "phone"),
                         DropTarget(id: "mac", name: "MacBook Air", kind: "mac"),
-                        DropTarget(id: "m1pro", name: "M1 Pro", kind: "mac"),
+                        DropTarget(id: "studio", name: "Studio Mac", kind: "mac"),
                         DropTarget(id: "pc", name: "Windows PC", kind: "pc"),
                     ],
                     items: [],
@@ -1079,7 +1079,7 @@ enum Render {
                         DropTarget(id: "all", name: "All", kind: "all"),
                         DropTarget(id: "iphone", name: "iPhone", kind: "phone"),
                         DropTarget(id: "mac", name: "MacBook Air", kind: "mac"),
-                        DropTarget(id: "m1pro", name: "M1 Pro", kind: "mac"),
+                        DropTarget(id: "studio", name: "Studio Mac", kind: "mac"),
                         DropTarget(id: "pc", name: "Windows PC", kind: "pc"),
                     ],
                     items: [],

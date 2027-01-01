@@ -38,12 +38,15 @@ import { createServiceRegistry } from './services/registry.mjs';
 import { createTerminals } from './terminals.mjs';
 import { createLiveTerminals, terminalAccess, terminalRefusal } from './terminal-live.mjs';
 import { createCloud } from './cloud/index.mjs';
-import { allRemoteLinks } from './remote.mjs';
+import { allRemoteLinks, remoteLinks as machineRemoteLinks } from './remote.mjs';
+import { installOrUpdateMac } from './tailremote.mjs';
+import { applySavedScreens, canEnableScreen, dnsNameForMachine, loadSavedScreens, saveScreen, screenUrlFromDns } from './screen-setup.mjs';
 import { t3Link, t3Repo } from './t3.mjs';
 import { startScreenProxies } from './screen-proxy.mjs';
 import { createUnlock } from './unlock.mjs';
 import { createScreenFirewall, createScreenShare } from './screen-firewall.mjs';
 import { createUpdates, setupLink } from './updates.mjs';
+import { machineHasEnergyModes, resolveLabs } from './labs.mjs';
 import { createMachineIcons } from './machine-icons.mjs';
 import { createFilesHandler, filesAccess } from './files.mjs';
 import { addressRefusal, listenOnTailscale } from './address.mjs';
@@ -54,6 +57,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const CONFIG_PATH = process.env.FLEET_CONFIG || path.join(ROOT_DIR, 'config.json');
 const PREFS_PATH = process.env.FLEET_PREFS || path.join(ROOT_DIR, 'prefs.json');
 const DROP_DIR = process.env.FLEET_DROP_DIR || path.join(ROOT_DIR, 'data', 'drop');
+const SCREEN_PATH = process.env.FLEET_SCREEN || path.join(path.dirname(DROP_DIR), 'screen.json');
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -70,6 +74,7 @@ function loadConfig() {
 }
 
 const config = loadConfig();
+applySavedScreens(config.machines, loadSavedScreens(SCREEN_PATH));
 const prefsStore = createPrefsStore(PREFS_PATH, config.machines.map((m) => m.id));
 const dropStore = createDropStore({
   dataDir: DROP_DIR,
@@ -88,8 +93,10 @@ const pushStore = createPushStore({
 const accountStore = createAccountStore({ dataDir: DROP_DIR });
 const loginReminders = createLoginReminders({ dataDir: DROP_DIR });
 const logoStore = createLogoStore({ dataDir: DROP_DIR });
+const updateAppPath = process.env.FLEET_UPDATE_APP || path.join(os.homedir(), '.local', 'bin', 'update-app');
+const labs = resolveLabs(config, { updateAppPath });
 const cloud = createCloud({
-  config: config.cloud,
+  config: labs.cloud ? config.cloud : null,
   dataDir: DROP_DIR,
   notify: (message) => pushStore.notifyAll(message),
   onUpdate: () => invalidateFleetCache(),
@@ -127,7 +134,7 @@ const allowedTerminals = (() => {
   }
 })();
 const updates = createUpdates({
-  command: process.env.FLEET_UPDATE_APP || path.join(os.homedir(), '.local', 'bin', 'update-app'),
+  command: updateAppPath,
   dir: path.join(path.dirname(DROP_DIR), 'updates'),
 });
 /** Services that could have an update button but don't yet, with a T3 Code draft that adds it. */
@@ -147,12 +154,12 @@ const allowedFiles = (() => {
   }
 })();
 const handleFiles = createFilesHandler({ access: allowedFiles, hosts: hubHosts, machines: config.machines });
-const remoteLinks = allRemoteLinks(config.machines);
+let remoteLinks = allRemoteLinks(config.machines);
 const unlocker = createUnlock({
   machines: config.machines,
   ask: (machine, body) => fetchJson(`${machine.agentUrl.replace(/\/+$/, '')}/api/lock`, body ? { method: 'POST', body, timeoutMs: 6000 } : { timeoutMs: 6000 }),
 });
-const chatRepo = t3Repo(config.t3);
+const chatRepo = labs.t3 ? t3Repo(config.t3) : null;
 const machineIcons = createMachineIcons();
 // Only the Hub's own Mac is shown through Direct Network.
 const screenMac = config.machines.find((m) => m.type === 'local-mac' && m.remote?.phone);
@@ -477,13 +484,14 @@ function normalizeWinAgent(machineCfg, raw) {
     id: machineCfg.id,
     kind: 'windows',
     name: machineCfg.name || raw.hostname || 'Windows PC',
-    role: machineCfg.role || 'Lumex Host & GPU',
+    role: machineCfg.role || 'Windows PC',
     online: true,
     ts: raw.ts || new Date().toISOString(),
     hostname: raw.hostname || machineCfg.name,
     macAddress: machineCfg.macAddress || null,
     lumexUrl: lumex.publicUrl || machineCfg.lumexUrl || null,
     mode,
+    energyModes: machineHasEnergyModes(raw),
     modeBusy: Boolean(raw.modeBusy || activeModeTarget.has(machineCfg.id)),
     modeTarget: activeModeTarget.get(machineCfg.id) || raw.modeTarget || null,
     lumexBusy: Boolean(raw.lumexBusy || serviceRegistry.getLumexTransitionForMachine(machineCfg.id)),
@@ -535,13 +543,14 @@ async function pollWindowsMachine(machineCfg, forceFresh = false) {
       id: machineCfg.id,
       kind: 'windows',
       name: machineCfg.name || 'Windows PC',
-      role: machineCfg.role || 'Lumex Host & GPU',
+      role: machineCfg.role || 'Windows PC',
       online: false,
       sshReachable: sshOpen,
       ts: new Date().toISOString(),
       macAddress: machineCfg.macAddress || null,
       lumexUrl: machineCfg.lumexUrl || null,
       mode: 'Offline',
+      energyModes: false,
       waking: isWaking(machineCfg.id),
       wakeStartPhase: serviceRegistry.getWakePhaseForMachine(machineCfg.id),
       restarting: activeRestart.has(machineCfg.id),
@@ -619,8 +628,9 @@ async function collectFleet(forceFresh = false) {
   const [localServices] = await Promise.all([
     serviceRegistry.collectServices(results, { forceFresh }),
     ...results.map(async (m, i) => {
-      m.terminal = await terminals.view(config.machines[i], { online: m.online, fresh: forceFresh });
+      m.terminal = allowedTerminals ? await terminals.view(config.machines[i], { online: m.online, fresh: forceFresh }) : undefined;
       m.remote = remoteLinks.get(m.id);
+      m.screenCanEnable = canEnableScreen(config.machines[i]);
       m.t3Url = t3Link(chatRepo, config.machines[i]);
       Object.assign(m, await machineIcons.view(config.machines[i], m));
       if (m.id === screenMac?.id) {
@@ -631,7 +641,17 @@ async function collectFleet(forceFresh = false) {
   ]);
   // Sorted by host: machines in config order, then each cloud provider.
   const hostOrder = (svc) => config.machines.findIndex((m) => m.id === svc.machineId);
-  const fleetServices = [...localServices.sort((a, b) => hostOrder(a) - hostOrder(b)), ...cloud.services()];
+  const machineById = new Map(results.map((m) => [m.id, m]));
+  const visibleLocal = localServices.filter((svc) => {
+    const spec = serviceRegistry.findSpec(svc.id);
+    if (spec?.adapter !== 'local-ai') return true;
+    const machine = machineById.get(svc.machineId);
+    // Keep a configured Local AI while the PC is off, or while an older agent cannot say.
+    if (!machine?.online || machine.localAi === undefined || machine.localAi) return true;
+    // It runs in WSL. Hide it when this PC has neither Local AI nor WSL.
+    return Boolean(machine.wsl);
+  });
+  const fleetServices = [...visibleLocal.sort((a, b) => hostOrder(a) - hostOrder(b)), ...cloud.services()];
   const onlineCount = results.filter((m) => m.online).length;
   const totalWallW = results.reduce((sum, m) => sum + (Number.isFinite(m.estWallW) ? m.estWallW : 0), 0);
   const now = Date.now();
@@ -694,6 +714,7 @@ async function collectFleet(forceFresh = false) {
     projects: cloud.projects(),
     machines: results,
     history,
+    labs,
   };
 }
 
@@ -846,11 +867,13 @@ function compactMachine(m) {
   };
   if (m.terminal !== undefined) out.terminal = m.terminal;
   if (m.remote !== undefined) out.remote = m.remote;
+  if (m.screenCanEnable) out.screenCanEnable = true;
   if (m.t3Url !== undefined) out.t3Url = m.t3Url;
   if (m.hardware !== undefined) out.hardware = m.hardware;
   if (m.artworkUrl !== undefined) out.artworkUrl = m.artworkUrl;
   if (m.kind === 'windows') {
     out.mode = m.mode;
+    if (m.energyModes !== undefined) out.energyModes = m.energyModes;
     if (m.modeBusy !== undefined) out.modeBusy = m.modeBusy;
     if (m.modeTarget !== undefined) out.modeTarget = m.modeTarget;
     if (m.lumexTransition !== undefined) out.lumexTransition = m.lumexTransition;
@@ -973,6 +996,7 @@ function buildFleetView(data, prefs, viewKey) {
       fleetServices,
       projects,
       prefs,
+      labs: data.labs,
       machines: data.machines.map(({ processes = null, topProcs = [], runningApps, ...machine }) => ({
         ...machine,
         apps: supportsApps(findMachine(machine.id))
@@ -989,6 +1013,7 @@ function buildFleetView(data, prefs, viewKey) {
     fleetServices,
     projects,
     prefs,
+    labs: data.labs,
     machines: data.machines.map(({ processes = null, topProcs = [], runningApps, ...machine }) => {
       const pins = prefs.pinnedProcesses[machine.id] || [];
       return {
@@ -1337,6 +1362,37 @@ async function handleAppAction(machine, action, body) {
 }
 
 const APP_ACTIONS = new Set(['app-add', 'app-remove', 'app-open', 'app-close']);
+let screenEnableBusy = false;
+
+async function enableScreen(machine) {
+  if (!canEnableScreen(machine)) return { status: 400, data: { error: 'Screen is only available on the Hub Mac and a Windows PC.' } };
+  if (screenEnableBusy) return { status: 409, data: { error: 'Screen is already being turned on.' } };
+  screenEnableBusy = true;
+  try {
+    let installed;
+    if (machine.type === 'local-mac') {
+      installed = await installOrUpdateMac();
+    } else {
+      const res = await fetchJson(`${machine.agentUrl.replace(/\/+$/, '')}/api/screen`, { method: 'POST', body: {}, timeoutMs: 120_000 });
+      if (res.status === 404) return { status: 502, data: { error: `Update the agent on ${machine.name || 'this PC'} to turn Screen on.` } };
+      if (!res.ok) return { status: res.status || 502, data: { error: res.data?.error || res.error || 'TailRemote could not be installed on this PC.' } };
+      installed = res.data;
+    }
+    if (!machine.remote?.url) {
+      const peers = await getTailscalePeers();
+      machine.remote = { ...(machine.remote || {}), url: screenUrlFromDns(dnsNameForMachine(machine, peers)) };
+      saveScreen(SCREEN_PATH, machine.id, machine.remote.url);
+      remoteLinks = allRemoteLinks(config.machines);
+    }
+    invalidateFleetCache();
+    const links = machineRemoteLinks(machine);
+    return { status: 200, data: { ok: true, ...installed, url: links?.url, remote: links } };
+  } catch (err) {
+    return { status: 502, data: { error: String(err?.message || err) } };
+  } finally {
+    screenEnableBusy = false;
+  }
+}
 
 async function handleAction(machineId, body) {
   const machine = findMachine(machineId);
@@ -1350,11 +1406,13 @@ async function handleAction(machineId, body) {
     try {
       const url = await terminals.open(machine);
       invalidateFleetCache();
-      return { status: 200, data: { ok: true, url } };
+      return { status: 200, data: url ? { ok: true, url } : { ok: true } };
     } catch (err) {
       return { status: 502, data: { error: err.message } };
     }
   }
+
+  if (action === 'screen-enable') return enableScreen(machine);
 
   // Service actions (generic "service:<id>:<op>" and legacy "lumex-*")
   const parsedSvc = serviceRegistry.parseServiceAction(machineId, action);
@@ -1764,6 +1822,7 @@ function createServer() {
       const isStart = req.method === 'POST';
       const guardErr = isStart ? verifyMutationRequest(req) : null;
       if (guardErr) return sendJson(res, 403, { error: guardErr });
+      if (!labs.cloud) return sendJson(res, 404, { error: 'Unknown project.' });
       try {
         const launch = isStart
           ? await cloud.launch(launchMatch[1], { deploy: (await readJsonBody(req))?.deploy === true })
@@ -1779,6 +1838,7 @@ function createServer() {
     if (req.method === 'DELETE' && deploymentMatch) {
       const guardErr = verifyMutationRequest(req);
       if (guardErr) return sendJson(res, 403, { error: guardErr });
+      if (!labs.cloud) return sendJson(res, 404, { error: 'Unknown project.' });
       try {
         const found = await cloud.remove(deploymentMatch[1]);
         invalidateFleetCache();
@@ -1790,6 +1850,7 @@ function createServer() {
 
     const logoMatch = urlPath.match(/^\/api\/accounts\/logo\/([a-f0-9]{16})$/);
     if (req.method === 'GET' && logoMatch) {
+      if (!labs.accounts) return sendJson(res, 404, { error: 'Logo not found.' });
       const client = await resolveDropClient(req);
       const logo = client.detectedDeviceId ? logoStore.readMeta(logoMatch[1]) : null;
       if (!logo) return sendJson(res, 404, { error: 'Logo not found.' });
@@ -1818,6 +1879,7 @@ function createServer() {
     // Costs and logins are personal, so Accounts is limited to the same devices as Drop.
     const accountsMatch = urlPath.match(/^\/api\/accounts(?:\/(import|acc_[a-f0-9]{16}))?$/);
     if (accountsMatch) {
+      if (!labs.accounts) return sendJson(res, 404, { error: 'Accounts is turned off.' });
       const target = accountsMatch[1];
       const isRead = req.method === 'GET' && !target;
       const isDelete = req.method === 'DELETE' && target && target !== 'import';
@@ -1847,11 +1909,11 @@ function createServer() {
     // Installs and restarts apps, so only for devices that may use the terminal, where they could do the same.
     const updateMatch = urlPath.match(/^\/api\/updates(?:\/([a-z0-9-]{1,32})\/([a-z0-9-]{1,32}))?$/);
     if (updateMatch && req.method === (updateMatch[1] ? 'POST' : 'GET')) {
-      const refused = terminalRefusal(req, allowedTerminals || { devices: [] }, { hosts: hubHosts });
+      const refused = !labs.updates || terminalRefusal(req, allowedTerminals || { devices: [] }, { hosts: hubHosts });
       const [, app, target] = updateMatch;
       try {
         if (!app) return sendJson(res, 200, refused ? { allowed: false } : { allowed: true, ...await updates.status(), setup: await updateSetupLinks() });
-        const error = refused ? 'This device may not update apps.' : verifyMutationRequest(req);
+        const error = refused ? (labs.updates ? 'This device may not update apps.' : 'Updates is turned off.') : verifyMutationRequest(req);
         if (error) return sendJson(res, 403, { error });
         if (target === 'check') {
           const result = await updates.check(app);
@@ -1880,14 +1942,16 @@ function createServer() {
       const refused = terminalRefusal(req, allowedTerminals, { hosts: hubHosts }) || (req.method === 'POST' && verifyMutationRequest(req));
       if (refused) return sendJson(res, 403, { error: refused });
       const machine = findMachine(terminalMatch[1]);
-      if (!machine?.rex) return sendJson(res, 404, { error: 'Terminal is not set up for this machine.' });
+      if (!machine || (machine.type !== 'local-mac' && machine.type !== 'remote-win')) {
+        return sendJson(res, 404, { error: 'Terminal is not set up for this machine.' });
+      }
       if (req.method === 'GET') {
         const fresh = new URL(req.url || '/', 'http://localhost').searchParams.get('fresh') === '1';
         try {
           if (!await liveTerminals.watch(machine, req, res, { fresh })) sendJson(res, 404, { error: 'The terminal is closed.' });
         } catch (err) {
           console.error(`[terminal] ${machine.id}: ${err?.message || err}`);
-          if (!res.headersSent) sendJson(res, 502, { error: `Rex isn't answering on ${machine.name || machine.id}.` });
+          if (!res.headersSent) sendJson(res, 502, { error: `The terminal isn't answering on ${machine.name || machine.id}.` });
         }
         return;
       }
@@ -1897,13 +1961,12 @@ function createServer() {
         if (body?.restart === true) {
           const url = await liveTerminals.restart(machine);
           invalidateFleetCache();
-          return sendJson(res, 200, { ok: true, url });
+          return sendJson(res, 200, url ? { ok: true, url } : { ok: true });
         }
         await (body?.size ? liveTerminals.resize(machine, body.size) : liveTerminals.type(machine, body?.parts));
         return sendJson(res, 200, { ok: true });
       } catch (err) {
-        // Rex's own errors repeat the whole command line.
-        return sendJson(res, 400, { error: err.cmd ? `Rex isn't answering on ${machine.name || machine.id}.` : err.message });
+        return sendJson(res, 400, { error: err.message });
       }
     }
 
@@ -1945,6 +2008,10 @@ function createServer() {
         body = await readJsonBody(req);
       } catch (err) {
         return sendJson(res, 400, { error: err.message });
+      }
+      if (body?.action === 'terminal-open') {
+        const refused = terminalRefusal(req, allowedTerminals, { hosts: hubHosts });
+        if (refused) return sendJson(res, 403, { error: refused });
       }
       try {
         const result = await handleAction(actionMatch[1], body);
@@ -2730,11 +2797,13 @@ async function start() {
   }, 5 * 60_000);
   dropSweepTimer.unref();
 
-  const remind = () => accountStore
-    .sendReminders((message) => pushStore.notifyAll({ ...message, tag: 'accounts' }))
-    .catch((err) => console.error('[accounts] Reminder failed:', err.message));
-  void remind();
-  setInterval(remind, 15 * 60_000).unref();
+  if (labs.accounts) {
+    const remind = () => accountStore
+      .sendReminders((message) => pushStore.notifyAll({ ...message, tag: 'accounts' }))
+      .catch((err) => console.error('[accounts] Reminder failed:', err.message));
+    void remind();
+    setInterval(remind, 15 * 60_000).unref();
+  }
 
   const tailscale = serviceRegistry.specs.find((s) => s.adapter === 'tailscale');
   if (tailscale) {
@@ -2771,6 +2840,7 @@ async function start() {
     }
     dropStore.clearAllSecretTimers();
     liveTerminals.close();
+    terminals.close();
     shrinker.close();
     cleanupMacMetrics();
     for (const srv of servers) srv.close();

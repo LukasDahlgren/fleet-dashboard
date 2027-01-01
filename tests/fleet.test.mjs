@@ -496,6 +496,7 @@ test('Hub API resolves pins for a Windows agent and guards POST /api/prefs', asy
   const prefsPath = path.join(dir, 'prefs.json');
   fs.writeFileSync(configPath, JSON.stringify({
     machines: [{ id: 'pc', type: 'remote-win', name: 'PC', agentUrl: `http://127.0.0.1:${agent.address().port}` }],
+    services: [{ id: 'pc:lumex-browser', name: 'Lumex', machineId: 'pc', icon: 'lumex', adapter: 'lumex' }],
   }));
   const port = await freePort();
   const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
@@ -640,6 +641,7 @@ test('Hub API supports restart, auto-shutdown, and Wake & Start Lumex flow', asy
   const prefsPath = path.join(dir, 'prefs.json');
   fs.writeFileSync(configPath, JSON.stringify({
     machines: [{ id: 'pc', type: 'remote-win', name: 'PC', macAddress: '02:00:00:00:00:01', agentUrl: `http://127.0.0.1:${agent.address().port}` }],
+    services: [{ id: 'pc:lumex-browser', name: 'Lumex', machineId: 'pc', icon: 'lumex', adapter: 'lumex' }],
   }));
   const port = await freePort();
   const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
@@ -786,12 +788,12 @@ test('Hub Drop HTTP API streams files, guards mutations, and blocks inline SVG',
   // Tailscale serve X-Forwarded-Host origin accepted on loopback, evil origin rejected
   assert.equal((await fetch(`${base}/api/drop/text`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', Origin: 'https://evil.example', 'X-Forwarded-Host': 'm1pro.example.ts.net' },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', Origin: 'https://evil.example', 'X-Forwarded-Host': 'studio.example.ts.net' },
     body: JSON.stringify({ text: 'nope' }),
   })).status, 403);
   const fwdRes = await fetch(`${base}/api/drop/text`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', Origin: 'https://m1pro.example.ts.net', 'X-Forwarded-Host': 'm1pro.example.ts.net' },
+    headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1', Origin: 'https://studio.example.ts.net', 'X-Forwarded-Host': 'studio.example.ts.net' },
     body: JSON.stringify({ text: 'via tailscale serve', target: 'all', from: 'iPhone' }),
   });
   assert.equal(fwdRes.status, 201);
@@ -905,15 +907,15 @@ test('drop multi-device registration, persistence, and client detection separate
 
   const store = createDropStore({ dataDir: dir, targets });
   // Rename default iphone and register a 2nd phone + 2nd MacBook
-  const renamed = store.upsertDevice({ id: 'iphone', name: "Lukas's iPhone", kind: 'phone', tailscaleIp: '100.64.0.12' });
+  const renamed = store.upsertDevice({ id: 'iphone', name: "Alex's iPhone", kind: 'phone', tailscaleIp: '100.64.0.12' });
   assert.equal(renamed.id, 'iphone');
-  assert.equal(renamed.name, "Lukas's iPhone");
+  assert.equal(renamed.name, "Alex's iPhone");
 
   const phone2 = store.upsertDevice({ name: 'Work Phone', kind: 'phone', tailscaleIp: '100.64.0.13' });
   assert.equal(phone2.id, 'work-phone');
 
-  const mac2 = store.upsertDevice({ name: 'M1 Pro', kind: 'mac', tailscaleIp: '100.64.0.14' });
-  assert.equal(mac2.id, 'm1-pro');
+  const mac2 = store.upsertDevice({ name: 'Studio Mac', kind: 'mac', tailscaleIp: '100.64.0.14' });
+  assert.equal(mac2.id, 'studio-mac');
 
   assert.throws(() => store.upsertDevice({ id: 'all', name: 'Nope', kind: 'mac' }));
   assert.throws(() => store.upsertDevice({ name: '   ', kind: 'phone' }));
@@ -926,16 +928,16 @@ test('drop multi-device registration, persistence, and client detection separate
   const reloaded = createDropStore({ dataDir: dir, targets });
   assert.deepEqual(
     reloaded.getTargets().map((x) => x.id),
-    ['all', 'iphone', 'mac', 'pc', 'work-phone', 'm1-pro']
+    ['all', 'iphone', 'mac', 'pc', 'work-phone', 'studio-mac']
   );
-  assert.equal(reloaded.getTargets().find((x) => x.id === 'iphone')?.name, "Lukas's iPhone");
+  assert.equal(reloaded.getTargets().find((x) => x.id === 'iphone')?.name, "Alex's iPhone");
 
   const peers = parseTailscaleStatus({
     Self: { HostName: 'MacBook Air', DNSName: 'macbook-tailscale.example.ts.net.', TailscaleIPs: ['100.64.0.11'], OS: 'macOS' },
     Peer: {
       p1: { HostName: 'localhost', DNSName: 'iphone-tailscale.example.ts.net.', TailscaleIPs: ['100.64.0.12'], OS: 'iOS' },
       p2: { HostName: 'iphone-work', DNSName: 'iphone-work.example.ts.net.', TailscaleIPs: ['100.64.0.13'], OS: 'iOS' },
-      p3: { HostName: 'm1pro', DNSName: 'm1pro.example.ts.net.', TailscaleIPs: ['100.64.0.14'], OS: 'macOS' },
+      p3: { HostName: 'studio', DNSName: 'studio.example.ts.net.', TailscaleIPs: ['100.64.0.14'], OS: 'macOS' },
       p4: { HostName: 'unknown-mac', DNSName: 'guest-mac.example.ts.net.', TailscaleIPs: ['100.99.99.99'], OS: 'macOS' },
     },
   });
@@ -949,7 +951,7 @@ test('drop multi-device registration, persistence, and client detection separate
   assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.64.0.10', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'pc');
   assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.64.0.12', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'iphone');
   assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.64.0.13', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'work-phone');
-  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.64.0.14', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'm1-pro');
+  assert.equal(detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.64.0.14', targets: merged, localMacId: 'mac', tailscalePeers: peers }).detectedDeviceId, 'studio-mac');
   // Unknown second Mac never collides with local Mac
   const unknownMac = detectClientDevice({ remoteAddress: '127.0.0.1', forwardedFor: '100.99.99.99', targets: merged, localMacId: 'mac', tailscalePeers: peers });
   assert.equal(unknownMac.detectedDeviceId, null);
@@ -982,7 +984,7 @@ test('Hub Drop HTTP API enforces per-device Tailscale isolation, blocks spoofing
     Peer: {
       p1: { HostName: 'localhost', DNSName: 'iphone-tailscale.example.ts.net.', TailscaleIPs: ['100.64.0.12', 'fd7a:115c:a1e0::12'], OS: 'iOS', Online: true },
       p2: { HostName: 'iphone-rex', DNSName: 'iphone-rex.example.ts.net.', TailscaleIPs: ['100.64.0.13'], OS: 'iOS', Online: false },
-      p3: { HostName: 'm1pro', DNSName: 'm1pro.example.ts.net.', TailscaleIPs: ['100.64.0.14'], OS: 'macOS', Online: true },
+      p3: { HostName: 'studio', DNSName: 'studio.example.ts.net.', TailscaleIPs: ['100.64.0.14'], OS: 'macOS', Online: true },
     },
   }));
   const port = await freePort();
@@ -1106,27 +1108,27 @@ test('Hub Drop HTTP API enforces per-device Tailscale isolation, blocks spoofing
   })).status, 200);
   assert.equal((await fetch(`${base}/api/drop/${pcSecret.id}`, { method: 'DELETE', headers: { 'X-Fleet-Action': '1' } })).status, 200);
 
-  // Authorized Mac lists unregistered Tailscale peers and authorizes M1 Pro
+  // Authorized Mac lists unregistered Tailscale peers and authorizes Studio Mac
   const peersRes = await (await fetch(`${base}/api/drop/peers`)).json();
   assert.deepEqual(peersRes.peers.map((p) => p.tailscaleIp).sort(), ['100.64.0.13', '100.64.0.14']);
   const regMac = await fetch(`${base}/api/drop/devices`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
-    body: JSON.stringify({ name: 'M1 Pro', kind: 'mac', tailscaleIp: '100.64.0.14', dnsName: 'm1pro.example.ts.net' }),
+    body: JSON.stringify({ name: 'Studio Mac', kind: 'mac', tailscaleIp: '100.64.0.14', dnsName: 'studio.example.ts.net' }),
   });
   assert.equal(regMac.status, 200);
-  assert.equal((await regMac.json()).device.id, 'm1-pro');
+  assert.equal((await regMac.json()).device.id, 'studio-mac');
 
-  // M1 Pro is now authorized and sees drops sent to m1-pro and all
+  // Studio Mac is now authorized and sees drops sent to studio-mac and all
   const toM1 = await fetch(`${base}/api/drop/text`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Fleet-Action': '1' },
-    body: JSON.stringify({ text: 'hello m1 pro', target: 'm1-pro' }),
+    body: JSON.stringify({ text: 'hello studio mac', target: 'studio-mac' }),
   });
   assert.equal(toM1.status, 201);
   const m1View = await (await fetch(`${base}/api/drop`, { headers: xff('100.64.0.14') })).json();
   assert.equal(m1View.authorized, true);
-  assert.equal(m1View.detectedDeviceId, 'm1-pro');
+  assert.equal(m1View.detectedDeviceId, 'studio-mac');
   assert.equal(m1View.items.length, 2);
 });
 
@@ -1427,7 +1429,7 @@ test('each machine and service gets its own steady color', () => {
   const { HUES, machineHue, serviceHue } = new Function('isPc', 'machines', `${code}\nreturn { HUES, machineHue, serviceHue };`)((m) => m.kind === 'windows', () => []);
   for (const hue of HUES) assert.ok(page.includes(`[data-hue="${hue}"] { --hue:`), `${hue} is in the stylesheet`);
 
-  const list = [{ id: 'air', kind: 'mac' }, { id: 'pc', kind: 'windows' }, { id: 'm1pro', kind: 'mac' }];
+  const list = [{ id: 'air', kind: 'mac' }, { id: 'pc', kind: 'windows' }, { id: 'studio', kind: 'mac' }];
   assert.deepEqual(list.map((m) => machineHue(m, list)), ['sky', 'violet', 'pink']);
   assert.equal(machineHue(list[1], [list[1]]), 'violet');
   const many = Array.from({ length: 7 }, (_, i) => ({ id: `m${i}`, kind: 'mac' }));
@@ -1772,7 +1774,7 @@ test('Drop WebAuthn enforces ES256 and RS256 verification, rejects attacks, and 
   // Unit check: resolveWebAuthnOrigin rejects non-loopback forwarded headers, IP hosts, and http
   assert.equal(resolveWebAuthnOrigin({
     socket: { remoteAddress: '100.64.0.12' },
-    headers: { 'x-forwarded-host': 'm1pro.example.ts.net', 'x-forwarded-proto': 'https' },
+    headers: { 'x-forwarded-host': 'studio.example.ts.net', 'x-forwarded-proto': 'https' },
   }), null);
   assert.equal(resolveWebAuthnOrigin({
     socket: { remoteAddress: '127.0.0.1' },
@@ -1780,12 +1782,12 @@ test('Drop WebAuthn enforces ES256 and RS256 verification, rejects attacks, and 
   }), null);
   assert.equal(resolveWebAuthnOrigin({
     socket: { remoteAddress: '127.0.0.1' },
-    headers: { 'x-forwarded-host': 'm1pro.example.ts.net', 'x-forwarded-proto': 'http' },
+    headers: { 'x-forwarded-host': 'studio.example.ts.net', 'x-forwarded-proto': 'http' },
   }), null);
   assert.deepEqual(resolveWebAuthnOrigin({
     socket: { remoteAddress: '127.0.0.1' },
-    headers: { 'x-forwarded-host': 'm1pro.example.ts.net', 'x-forwarded-proto': 'https' },
-  }), { origin: 'https://m1pro.example.ts.net', rpId: 'm1pro.example.ts.net' });
+    headers: { 'x-forwarded-host': 'studio.example.ts.net', 'x-forwarded-proto': 'https' },
+  }), { origin: 'https://studio.example.ts.net', rpId: 'studio.example.ts.net' });
 
   const dir = tempDir(t);
   const configPath = path.join(dir, 'config.json');
@@ -1810,7 +1812,7 @@ test('Drop WebAuthn enforces ES256 and RS256 verification, rejects attacks, and 
   await once(hub.stdout, 'data');
 
   const base = `http://127.0.0.1:${port}`;
-  const rpId = 'm1pro.example.ts.net';
+  const rpId = 'studio.example.ts.net';
   const origin = `https://${rpId}`;
   const proxyHeaders = (ip) => ({
     'Content-Type': 'application/json',
@@ -2136,7 +2138,7 @@ test('service schema enforces guardrails, port uniqueness, and safe URLs', () =>
     name: 'Notes App',
     machineId: 'mac',
     icon: 'sparkles',
-    url: 'https://m1pro.tailnet.ts.net:8443',
+    url: 'https://mac.your-tailnet.ts.net:8443',
     port: 8101,
     probes: [
       {
@@ -2242,7 +2244,7 @@ test('declarative service probes compute running, degraded, extracted details, a
 
   // All checks pass -> Running + extracted sections + Stop/Restart actions
   const runningOut = await evaluateDeclarativeService(spec, {
-    machine: { id: 'mac', name: 'M1 Pro', kind: 'mac', online: true, processes: [{ name: 'demo-daemon', pct: 0.4 }] },
+    machine: { id: 'mac', name: 'Studio Mac', kind: 'mac', online: true, processes: [{ name: 'demo-daemon', pct: 0.4 }] },
   });
   assert.equal(runningOut.running, true);
   assert.equal(runningOut.degraded, false);
@@ -2260,7 +2262,7 @@ test('declarative service probes compute running, degraded, extracted details, a
   // HTTP fails while process & file still exist -> Degraded
   healthStatus = 503;
   const degradedOut = await evaluateDeclarativeService(spec, {
-    machine: { id: 'mac', name: 'M1 Pro', kind: 'mac', online: true, processes: [{ name: 'demo-daemon', pct: 0.1 }] },
+    machine: { id: 'mac', name: 'Studio Mac', kind: 'mac', online: true, processes: [{ name: 'demo-daemon', pct: 0.1 }] },
   });
   assert.equal(degradedOut.running, false);
   assert.equal(degradedOut.degraded, true);
@@ -2526,48 +2528,53 @@ test('terminals: only real session IDs become links, and server addresses can\'t
   assert.deepEqual(parseSessions('{"sessions":null}'), []);
 });
 
-test('terminals: creates one session for a double tap, then reuses it', async () => {
+test('terminals: Rex sessions can still be listed when rex is set, without being required', async () => {
   const calls = [];
   let sessions = [];
   const terminals = createTerminals({
+    spawnShell: () => ({ write() {}, resize() {}, kill() {} }),
+    fetchAgent: async (_url, { body } = {}) => {
+      if (body?.action === 'start') return { ok: true, status: 200, data: { ok: true, home: 'C:\\\\Users\\\\me', columns: 80, rows: 24 } };
+      if (body?.action === 'stop') return { ok: true, status: 200, data: { ok: true } };
+      return { ok: true, status: 200, data: { running: true, seq: 0, data: '', columns: 80, rows: 24 } };
+    },
     runRex: async (args) => {
       calls.push(args.join(' '));
       if (args.includes('new')) sessions = [{ session_id: REX_ID, label: 'fleet' }];
       return JSON.stringify(args.includes('new') ? sessions[0] : { sessions });
     },
   });
-  const pc = { id: 'pc', name: 'PC', rex: 'pc-rex.example.ts.net' };
+  const pc = { id: 'pc', type: 'remote-win', name: 'PC', agentUrl: 'http://127.0.0.1:9', rex: 'pc-rex.example.ts.net' };
   const url = `rex://session/${REX_ID}`;
-  assert.deepEqual(await terminals.view(pc, { online: true }), { ready: true, sessions: [] });
-  assert.deepEqual(await Promise.all([terminals.open(pc), terminals.open(pc)]), [url, url]);
+  assert.deepEqual(await terminals.view(pc, { online: true }), { ready: true, running: false, sessions: [] });
+  assert.equal(await terminals.open(pc), url);
   assert.equal(await terminals.open(pc), url);
   assert.equal(calls.filter((c) => c.includes('new')).length, 1);
-  assert.deepEqual(await terminals.view(pc, { online: true }), { ready: true, sessions: [{ label: 'fleet', url, fleet: true }] });
-  assert.deepEqual(await terminals.view(pc, { online: false }), { ready: false, sessions: [] });
+  assert.deepEqual(await terminals.view(pc, { online: true }), { ready: true, running: true, sessions: [{ label: 'fleet', url, fleet: true }] });
+  assert.deepEqual(await terminals.view(pc, { online: false }), { ready: false, running: false, sessions: [] });
   assert.equal(await terminals.view({ id: 'x' }, { online: true }), undefined);
   await assert.rejects(terminals.open({ id: 'x' }), /not set up/);
+  terminals.close();
 
-  const down = createTerminals({ runRex: async () => { throw new Error('exit 4'); } });
-  assert.deepEqual(await down.view(pc, { online: true }), { ready: false, sessions: [] });
-  await assert.rejects(down.open(pc), /Rex isn't answering on PC/);
+  const down = createTerminals({
+    spawnShell: () => ({ write() {}, resize() {}, kill() {} }),
+    fetchAgent: async (_url, { body } = {}) => body?.action === 'start'
+      ? { ok: true, status: 200, data: { ok: true, columns: 80, rows: 24 } }
+      : { ok: true, status: 200, data: { running: true, seq: 0, data: '' } },
+    runRex: async () => { throw new Error('exit 4'); },
+  });
+  assert.deepEqual(await down.view(pc, { online: true }), { ready: true, running: false, sessions: [] });
+  assert.equal(await down.open(pc), null); // shell still starts when Rex is down
+  down.close();
 });
 
-test('Hub API opens a terminal through the Rex CLI and guards it', async (t) => {
+test('Hub API starts a shell terminal and guards it', async (t) => {
   const dir = tempDir(t);
-  const rex = path.join(dir, 'rex');
-  const log = path.join(dir, 'calls.log');
-  fs.writeFileSync(rex, `#!/bin/sh
-echo "$*" >> '${log}'
-case "$*" in
-  *" new "*) echo '{"session_id":"${REX_ID}"}' ;;
-  *) echo '{"sessions":[]}' ;;
-esac
-`, { mode: 0o755 });
   const configPath = path.join(dir, 'config.json');
-  fs.writeFileSync(configPath, JSON.stringify({ machines: [{ id: 'mac', type: 'local-mac', name: 'Mac', rex: true }] }));
+  fs.writeFileSync(configPath, JSON.stringify({ machines: [{ id: 'mac', type: 'local-mac', name: 'Mac' }] }));
   const port = await freePort();
   const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
-    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_REX: rex, FLEET_PORT: String(port) },
+    env: { ...process.env, FLEET_CONFIG: configPath, FLEET_PREFS: path.join(dir, 'prefs.json'), FLEET_DROP_DIR: path.join(dir, 'drop'), FLEET_PORT: String(port) },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   t.after(() => hub.kill());
@@ -2577,15 +2584,12 @@ esac
   const open = (headers) => fetch(`${base}/api/machines/mac/action`, { method: 'POST', headers, body: JSON.stringify({ action: 'terminal-open', command: 'id', label: 'x' }) });
   assert.equal((await open({})).status, 403);
   assert.equal((await open({ 'X-Fleet-Action': '1', Origin: 'https://evil.example' })).status, 403);
-  assert.equal(fs.existsSync(log), false);
-  assert.deepEqual((await (await fetch(`${base}/api/fleet`)).json()).machines[0].terminal, { ready: true, sessions: [] });
-  assert.deepEqual(await (await open({ 'X-Fleet-Action': '1' })).json(), { ok: true, url: `rex://session/${REX_ID}` });
+  assert.equal((await (await fetch(`${base}/api/fleet`)).json()).machines[0].terminal, undefined);
   // Terminals inside Fleet are off unless config.json turns them on.
   assert.deepEqual(await (await fetch(`${base}/api/terminal`)).json(), { allowed: false });
   assert.equal((await fetch(`${base}/api/machines/mac/terminal`)).status, 403);
   assert.equal((await fetch(`${base}/api/machines/mac/terminal`, { method: 'POST', headers: { 'X-Fleet-Action': '1' }, body: '{"parts":[{"text":"id"}]}' })).status, 403);
-  // Nothing the client sends reaches Rex.
-  assert.match(fs.readFileSync(log, 'utf8'), new RegExp(`new fleet --cwd ${os.homedir()} --json\\n$`));
+  assert.equal((await open({ 'X-Fleet-Action': '1' })).status, 403);
 });
 
 test('updates: only listed apps, one at a time, for devices that may use the terminal, and a new Hub still knows', async (t) => {
@@ -3656,6 +3660,7 @@ test('Hub /api/fleet supports smart views, stable ETag/304 across refreshes, com
   fs.writeFileSync(configPath, JSON.stringify({
     hubName: 'TestFleet',
     machines: [{ id: 'pc', type: 'remote-win', name: 'PC', tailscaleIp: '100.64.0.10', agentUrl: `http://127.0.0.1:${agent.address().port}` }],
+    services: [{ id: 'pc:lumex-browser', name: 'Lumex', machineId: 'pc', icon: 'lumex', adapter: 'lumex' }],
   }));
   const port = await freePort();
   const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {
@@ -5071,6 +5076,9 @@ test('Hub opens the remote panel only on request, keeps its checks, and says whe
   fs.writeFileSync(configPath, JSON.stringify({ machines: [
     { id: 'pc', type: 'remote-win', name: 'PC', agentUrl: `http://127.0.0.1:${agent.address().port}` },
     { id: 'off', type: 'remote-win', name: 'Other PC', agentUrl: `http://127.0.0.1:${await freePort()}` },
+  ], services: [
+    { id: 'pc:lumex-browser', name: 'Lumex', machineId: 'pc', icon: 'lumex', adapter: 'lumex' },
+    { id: 'off:lumex-browser', name: 'Lumex', machineId: 'off', icon: 'lumex', adapter: 'lumex' },
   ] }));
   const port = await freePort();
   const hub = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url)), '--local'], {

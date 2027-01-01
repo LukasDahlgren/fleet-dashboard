@@ -1,4 +1,4 @@
-// The terminal inside Fleet: shows the "fleet" Rex session and types into it.
+// The terminal inside Fleet: shows the machine's own shell and types into it.
 //
 // Whoever gets past refusal() can run any command on the machine, so it is off unless config.json has a
 // `terminal` block, and then only for this Mac and the Tailscale addresses listed there.
@@ -279,15 +279,30 @@ export function exceedsMaxLines(content, maxLines = MAX_LINES) {
 const NO_META = JSON.stringify({ cwd: null, displayCwd: null, title: null });
 
 /**
- * `call(machine, sessionId, method, args)` runs a Rex block method, `find(machine)` gives the session's ID or null,
- * `open(machine)` creates the `fleet` session, `remove(machine, sessionId)` ends a session, and `reset(machine)`
- * drops any cached Rex connection for a refresh.
+ * `snapshot(machine)` reads the shell screen, `find(machine)` gives the session's ID or null,
+ * `open(machine)` starts the shell, `remove(machine)` ends it, `type`/`resize` talk to it, and
+ * `reset(machine)` drops cached state for a refresh. A fake Rex `call`/`format` backend still works in tests.
  */
-export function createLiveTerminals({ call, find, open, remove, reset }) {
+export function createLiveTerminals({ snapshot, call, find, open, remove, reset, type, resize }) {
   const live = new Map(); // machine id -> the one reader all viewers of that machine share
   const restarting = new Map(); // machine id -> in-flight restart Promise
 
   async function read(t) {
+    if (snapshot) {
+      const snap = await snapshot(t.machine);
+      t.size = { columns: snap.columns, rows: snap.rows };
+      t.osc = { cwd: snap.cwd || null, title: snap.title || null };
+      t.seen.home = snap.home || t.seen.home;
+      const lines = (snap.lines || []).map((line) => JSON.stringify(line));
+      const rawContent = lines.join('\n');
+      if (t.lastRaw !== undefined && rawContent === t.lastRaw && snap.columns === t.lastColumns && snap.rows === t.lastRows) {
+        return { unchanged: true, start: 0, lines: t.lines };
+      }
+      t.lastRaw = rawContent;
+      t.lastColumns = snap.columns;
+      t.lastRows = snap.rows;
+      return { unchanged: false, start: 0, lines };
+    }
     const area = (y) => ({
       format: 'vt', max_bytes: MAX_READ_BYTES, extra_cursor: true, extra_modes: true, extra_pwd: true,
       area: { from: y === null ? { tag: 'active', x: 0, y: 0 } : { tag: 'screen', x: 0, y } },
@@ -356,7 +371,7 @@ export function createLiveTerminals({ call, find, open, remove, reset }) {
    * shells never send OSC 7. Runs beside the reading, so it can't hold up the screen, and keeps the last answer on errors.
    */
   async function look(t) {
-    if (t.looking || Date.now() - t.seenAt < META_MAX_AGE_MS) return;
+    if (snapshot || !call || t.looking || Date.now() - t.seenAt < META_MAX_AGE_MS) return;
     t.looking = true;
     const ask = async (method) => { try { return await call(t.machine, t.session, method); } catch { return null; } };
     const [title, process] = await Promise.all([ask('title'), ask('process')]);
@@ -413,8 +428,8 @@ export function createLiveTerminals({ call, find, open, remove, reset }) {
     } catch (err) {
       if (t.gen === gen) {
         t.failures += 1;
-        if (DEAD_SESSION_RE.test(err.message)) {
-          // After `exit` or a failed tab, Rex keeps the unusable session. Removing it lets the next start make a working one.
+        if (DEAD_SESSION_RE.test(err.message) || /terminal closed/i.test(err.message)) {
+          // After `exit` the shell is gone. Removing it lets the next start make a working one.
           await remove(t.machine, t.session).catch(() => {});
           reset?.(t.machine);
           end(t, 'The terminal closed.');
@@ -444,7 +459,11 @@ export function createLiveTerminals({ call, find, open, remove, reset }) {
       if (existing) existing.gen += 1;
       reset?.(machine);
     }
-    const session = fresh ? await find(machine) : (existing?.session || await find(machine));
+    let session = fresh ? await find(machine) : (existing?.session || await find(machine));
+    if (!session && open) {
+      await open(machine);
+      session = await find(machine);
+    }
     if (!session) {
       if (fresh && existing) end(existing, 'The terminal closed.');
       return false;
@@ -488,16 +507,22 @@ export function createLiveTerminals({ call, find, open, remove, reset }) {
 
   async function act(machine, method, args) {
     const t = live.get(machine.id);
-    const session = t?.session || await find(machine);
+    let session = t?.session || await find(machine);
+    if (!session && open) {
+      await open(machine);
+      session = await find(machine);
+    }
     if (!session) throw new Error('The terminal is closed.');
-    await call(machine, session, method, args);
+    if (method === 'input' && type) await type(machine, args.parts);
+    else if (method === 'resize' && resize) await resize(machine, args);
+    else await call(machine, session, method, args);
     if (!t) return;
     t.changedAt = t.typedAt = Date.now();
     if (method === 'resize') t.sizeAt = 0;
     void tick(t);
   }
 
-  /** Kills the machine's `fleet` Rex session (if any) and starts a fresh one. */
+  /** Kills the machine's shell (if any) and starts a fresh one. */
   function restart(machine) {
     if (!open) return Promise.reject(new Error('Terminal restart is not available.'));
     if (restarting.has(machine.id)) return restarting.get(machine.id);

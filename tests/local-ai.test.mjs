@@ -114,7 +114,7 @@ test('Local AI says why there is nothing to show', async () => {
   assert.deepEqual([old.statusText, old.usage, old.sections[0].emptyNote], ['Loaded', null, 'Restart media-ai in WSL to see which apps use it.']);
 });
 
-test('the example config has Local AI', () => {
+test('the example config does not assume Local AI', () => {
   const { services } = JSON.parse(fs.readFileSync(new URL('../config.example.json', import.meta.url), 'utf8'));
-  assert.equal(services.find((s) => s.id === 'local-ai').adapter, 'local-ai');
+  assert.equal(services.some((s) => s.id === 'local-ai' || s.adapter === 'local-ai'), false);
 });

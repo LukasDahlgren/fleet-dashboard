@@ -11,7 +11,7 @@ import { addressRefusal, listenOnTailscale } from '../hub/address.mjs';
 
 test('the Hub answers to its own names only', () => {
   const check = (host, headers = {}) => addressRefusal({ headers: { host, ...headers } }, { hosts: ['fleet.example.com'], own: ['127.0.0.1', '100.64.0.1', 'fd7a::1'] });
-  for (const host of ['127.0.0.1:8788', 'localhost:8788', '100.64.0.1:8788', '[fd7a::1]:8788', 'm1pro:8788', 'mac.tail1.ts.net:8443', 'MAC.tail1.ts.net', 'fleet.example.com']) {
+  for (const host of ['127.0.0.1:8788', 'localhost:8788', '100.64.0.1:8788', '[fd7a::1]:8788', 'studio:8788', 'mac.tail1.ts.net:8443', 'MAC.tail1.ts.net', 'fleet.example.com']) {
     assert.equal(check(host), null, host);
   }
   for (const host of ['evil.example:8788', '100.64.0.9:8788', 'ts.net.evil.example', 'evilts.net', '127.0.0.1.evil.example', '', undefined]) {

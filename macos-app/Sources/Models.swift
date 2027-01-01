@@ -396,6 +396,8 @@ struct Machine: Codable, Equatable, Sendable, Identifiable {
 
     // Windows: metrics sit in `sys` and `gpu`.
     var mode: String?
+    /// False when this PC has no energy modes. Left out by an older Hub.
+    var energyModes: Bool?
     var modeBusy: Bool?
     var modeTarget: String?
     var lumexTransition: String?
@@ -453,6 +455,8 @@ extension Machine {
     }
 
     var energyMode: EnergyMode? { mode.flatMap(EnergyMode.init) }
+    /// Energy modes show only when this PC has them. An older Hub that omits the flag still shows them.
+    var supportsEnergyModes: Bool { isPC && energyModes != false && energyMode != nil }
     var targetEnergyMode: EnergyMode? { modeTarget.flatMap(EnergyMode.init) }
 
     var timerPreset: AutoShutdownPreset {

@@ -2642,7 +2642,7 @@ function hydrateFromLocalCache() {
     state.hydratedFromCache = true;
   }
   const cachedAccounts = readLocalCache(CACHE_KEYS.accounts, CACHE_TTL_MS);
-  if (cachedAccounts?.data && typeof cachedAccounts.data === 'object') {
+  if (labOn('accounts') && cachedAccounts?.data && typeof cachedAccounts.data === 'object') {
     state.accounts = cachedAccounts.data;
     state.accountsEtag = cachedAccounts.etag || null;
   }
@@ -2749,8 +2749,8 @@ const state = {
   terminalFocus: null,    // machine id whose terminal gets the keyboard once it's there
   terminalWake: {},  // machine id -> timestamp, to open a terminal once it's awake
   terminalRefreshing: {}, // machine id -> true while refreshing its terminal stream or status
-  terminalRestarting: {}, // machine id -> true while killing and recreating its Rex session
-  terminalRestartConfirm: null, // machine id waiting for a second tap to restart its Rex session
+  terminalRestarting: {}, // machine id -> true while killing and recreating its shell
+  terminalRestartConfirm: null, // machine id waiting for a second tap to restart its shell
   appEdit: null,     // { id, query, all, error } while editing a machine's app shortcuts
   accounts: null,    // { accounts, monthly, reminderDevices }; null until loaded or when this device isn't allowed
   accountsAt: 0,
@@ -2873,6 +2873,13 @@ function wakePhaseOf(m) {
 const queuesBehindWake = (m, act) => Boolean(m && act?.action?.includes('wake') && wakePhaseOf(m) === 'waking');
 const serviceStatusText = (svc, m) => queuesBehindWake(m, svc.startAction) ? 'PC is waking…' : svc.statusText;
 
+const isLumexSvc = (svc) => String(svc?.id || '').endsWith(':lumex-browser')
+  || svc?.id === 'lumex'
+  || String(svc?.startAction?.action || svc?.stopAction?.action || '').startsWith('lumex');
+const hasWsl = (m) => Boolean(m?.wsl);
+const hasEnergyModes = (m) => isPc(m) && m.energyModes === true;
+const labOn = (key) => state.data?.labs?.[key] !== false;
+
 function lumexTransitionOf(m) {
   return m.wakeStartPhase
     || state.lumexPending[m.id]?.kind
@@ -2883,7 +2890,7 @@ function lumexTransitionOf(m) {
 function serviceTransitionOf(svc, m) {
   if (svc.transition) return svc.transition;
   if (state.servicePending[svc.id]?.kind) return state.servicePending[svc.id].kind;
-  if (m && svc.id.endsWith(':lumex-browser')) return lumexTransitionOf(m);
+  if (m && isLumexSvc(svc)) return lumexTransitionOf(m);
   if (m && svc.startAction && isBusy(m.id, svc.startAction.action)) {
     return svc.startAction.action.includes('wake') ? 'waking' : 'starting';
   }
@@ -3173,7 +3180,7 @@ function menuBarLayoutGroups() {
       options: list.length ? [
         { key: 'picture', label: 'Machine logo', value: 'small', choices: MENU_BAR_PICTURE_SIZES },
         { key: 'metrics', label: 'CPU, GPU and RAM', value: true },
-        ...(hasPc ? [{ key: 'mode', label: 'Energy mode', value: true }] : []),
+        ...(list.some(hasEnergyModes) ? [{ key: 'mode', label: 'Energy mode', value: true }] : []),
         ...(hasMac ? [{ key: 'keepAwake', label: 'Keep awake', value: true }] : []),
         ...(hasPc ? [{ key: 'timer', label: 'Shutdown timer', sub: 'While one is running', value: true }] : []),
         { key: 'ssh', label: 'SSH badge', value: true },
@@ -3188,40 +3195,35 @@ function menuBarLayoutGroups() {
   ];
 }
 
-/* Terminals open in the Rex app through the session's own link. A real link is used whenever the session
-   already exists, because iOS may block a page from opening another app after a wait. */
+/* Optional Rex links, when that machine still has Rex. The in-page terminal uses the machine's own shell. */
 const isRexLink = (url) => /^rex:\/\/session\/session:[0-9a-f-]{36}$/.test(url || '');
-const fleetSession = (m) => m.terminal?.sessions.find((s) => s.fleet && isRexLink(s.url));
+const fleetSession = (m) => m.terminal?.sessions?.find((s) => s.fleet && isRexLink(s.url));
 
 function terminalButton(m) {
   if (!m.online || !m.terminal) return '';
   const label = `Open terminal on ${m.name}`;
-  const session = fleetSession(m);
-  if (session) return html`<a class="power-btn" data-key="term-link-${m.id}" href="${session.url}" aria-label="${label}" title="${label}">${icon('terminal')}</a>`;
-  const busy = isBusy(m.id, 'terminal-open');
-  return html`<button type="button" class="power-btn" data-key="term-${m.id}" data-act="terminal-open" data-id="${m.id}" aria-label="${label}" title="${label}" ${new Safe(busy ? 'disabled' : '')}>${busy ? spinner() : icon('terminal')}</button>`;
+  return html`<a class="power-btn" data-key="term-link-${m.id}" href="#/${encodeURIComponent(m.id)}" aria-label="${label}" title="${label}">${icon('terminal')}</a>`;
 }
 
-/** A small terminal window. It works right here on devices the Hub allows; on others the prompt is decoration and Rex opens. */
+/** A small terminal window. Allowed devices type here; others only see that a terminal exists. */
 function terminalTile(m) {
   if (!m.terminal || (!m.online && !m.macAddress)) return '';
   const own = m.online && fleetSession(m);
-  const others = m.online ? m.terminal.sessions.filter((s) => s !== own && isRexLink(s.url)) : [];
+  const others = m.online ? (m.terminal.sessions || []).filter((s) => s !== own && isRexLink(s.url)) : [];
   const queued = Boolean(state.terminalWake[m.id]);
-  const status = !m.online ? (queued ? 'Opens when awake' : 'Offline') : own ? 'Running' : m.terminal.ready ? 'Opens in Rex' : 'Rex not answering';
+  const status = !m.online ? (queued ? 'Opens when awake' : 'Offline') : m.terminal.ready ? (m.terminal.running ? 'Running' : 'Ready') : 'Not answering';
   const control = !m.online ? button('terminal-wake', m.id, 'Wake & open', { busy: queued, busyLabel: 'Waking…' })
-    : own ? html`<a class="btn" data-key="open" href="${own.url}" aria-label="Open the terminal on ${m.name} in Rex">Open terminal</a>`
-    : button('terminal-open', m.id, 'Open terminal', { busy: isBusy(m.id, 'terminal-open') || queued, busyLabel: 'Opening…' });
+    : button('terminal-start', m.id, 'Start terminal', { busy: isBusy(m.id, 'terminal-open') || queued, busyLabel: 'Starting…' });
   const here = state.terminalAllowed && m.online && m.terminal.ready;
   // An open terminal stays through a missed status check. Its own stream says when it's really gone.
-  const live = (term?.id === m.id && !term.refused) || (here && own);
+  const live = (term?.id === m.id && !term.refused) || here;
   const starting = isBusy(m.id, 'terminal-open') || queued;
   const refreshing = Boolean(state.terminalRefreshing[m.id]);
   const restarting = Boolean(state.terminalRestarting[m.id]);
   const confirmRestart = state.terminalRestartConfirm === m.id && !restarting;
   return html`<section class="term-tile ${live ? '' : 'is-idle'}" data-key="terminal" aria-label="Terminal">
     <div class="term-bar" data-key="bar"><span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Terminal</span>
-      ${live && html`<span class="term-enh-slot" data-live data-key="enh"></span><button type="button" class="term-tool ${refreshing ? 'is-reloading' : ''}" data-key="refresh" data-act="terminal-refresh" data-id="${m.id}" aria-label="Refresh terminal" title="Refresh terminal" ${new Safe(restarting ? 'disabled' : '')}>${icon('refresh', 'icon-sm')}</button><button type="button" class="term-tool ${confirmRestart ? 'is-confirm' : ''}" data-key="restart" data-act="terminal-restart" data-id="${m.id}" aria-label="${confirmRestart ? 'Confirm restart terminal session' : 'Restart terminal session'}" title="${confirmRestart ? 'Click again to kill and recreate the Rex session' : 'Restart terminal session'}" ${new Safe(restarting ? 'disabled' : '')}>${restarting ? spinner() : confirmRestart ? 'Restart?' : icon('power', 'icon-sm')}</button>${own && html`<a class="term-tool" data-key="rex" href="${own.url}" title="Open in Rex">Rex</a>`}<button type="button" class="term-tool" data-key="full" data-act="terminal-full" data-id="${m.id}" aria-label="Expand terminal" title="Expand">${icon('expand', 'icon-sm')}</button>`}</div>
+      ${live && html`<span class="term-enh-slot" data-live data-key="enh"></span><button type="button" class="term-tool ${refreshing ? 'is-reloading' : ''}" data-key="refresh" data-act="terminal-refresh" data-id="${m.id}" aria-label="Refresh terminal" title="Refresh terminal" ${new Safe(restarting ? 'disabled' : '')}>${icon('refresh', 'icon-sm')}</button><button type="button" class="term-tool ${confirmRestart ? 'is-confirm' : ''}" data-key="restart" data-act="terminal-restart" data-id="${m.id}" aria-label="${confirmRestart ? 'Confirm restart terminal session' : 'Restart terminal session'}" title="${confirmRestart ? 'Click again to kill and start a new shell' : 'Restart terminal session'}" ${new Safe(restarting ? 'disabled' : '')}>${restarting ? spinner() : confirmRestart ? 'Restart?' : icon('power', 'icon-sm')}</button>${own && html`<a class="term-tool" data-key="rex" href="${own.url}" title="Open in Rex">Rex</a>`}<button type="button" class="term-tool" data-key="full" data-act="terminal-full" data-id="${m.id}" aria-label="Expand terminal" title="Expand">${icon('expand', 'icon-sm')}</button>`}</div>
     ${live ? html`<div class="term-live" data-live data-key="live-${m.id}" data-term="${m.id}"></div>`
       : here ? html`<button type="button" class="term-prompt is-button" data-key="start" data-act="terminal-start" data-id="${m.id}" aria-label="Start the terminal on ${m.name}" ${new Safe(starting ? 'disabled' : '')}><b>${m.id}</b> <em>~</em> <i></i></button>`
       : html`<div class="term-prompt" data-key="prompt" aria-hidden="true"><b>${m.id}</b> <em>~</em> <i></i></div>`}
@@ -3360,7 +3362,7 @@ function syncTermFullBar(id) {
     restartBtn.classList.toggle('is-confirm', confirm);
     restartBtn.disabled = restarting;
     restartBtn.setAttribute('aria-label', confirm ? 'Confirm restart terminal session' : 'Restart terminal session');
-    restartBtn.title = confirm ? 'Click again to kill and recreate the Rex session' : 'Restart terminal session';
+    restartBtn.title = confirm ? 'Click again to kill and start a new shell' : 'Restart terminal session';
     restartBtn.innerHTML = (restarting ? spinner() : confirm ? html`Restart?` : icon('power', 'icon-sm')).s;
   }
   const own = fleetSession(machineById(id));
@@ -3448,7 +3450,10 @@ function connectTerm(t, { fresh = false } = {}) {
     closeTerm();
     delete state.busy[`${id}:terminal-open`]; // the refresh after starting may still be running
     const m = machineById(id);
-    if (m?.terminal) m.terminal.sessions = m.terminal.sessions.filter((s) => !s.fleet);
+    if (m?.terminal) {
+      m.terminal.running = false;
+      if (m.terminal.sessions) m.terminal.sessions = m.terminal.sessions.filter((s) => !s.fleet);
+    }
     if (error && error !== 'The terminal closed.' && error !== 'The terminal restarted.') toast(error, 'bad');
     render();
     void poll({ fresh: true });
@@ -3532,8 +3537,9 @@ async function restartTerminal(id) {
   try {
     const res = await request(`/api/machines/${encodeURIComponent(id)}/terminal`, { body: { restart: true }, timeoutMs: 30_000 });
     const m = machineById(id);
-    if (m?.terminal && isRexLink(res.url)) {
-      m.terminal.sessions = [...m.terminal.sessions.filter((s) => !s.fleet), { label: 'fleet', url: res.url, fleet: true }];
+    if (m?.terminal) {
+      m.terminal.running = true;
+      if (isRexLink(res.url)) m.terminal.sessions = [...(m.terminal.sessions || []).filter((s) => !s.fleet), { label: 'fleet', url: res.url, fleet: true }];
     }
     if (term?.id === id) {
       syncTermFullBar(id);
@@ -3571,7 +3577,7 @@ async function sendTerm(t) {
   t.sending = false;
 }
 
-/** Asks for as many columns and rows as fit. Rex ignores it while the session is open in the Rex app, which then decides. */
+/** Asks for as many columns and rows as fit. */
 function fitTerm(t) {
   const { out } = t;
   if (!out.clientWidth || !out.isConnected) return;
@@ -3628,7 +3634,7 @@ function openTermFull(t) {
   const refreshing = Boolean(state.terminalRefreshing[t.id]);
   const restarting = Boolean(state.terminalRestarting[t.id]);
   const confirmRestart = state.terminalRestartConfirm === t.id && !restarting;
-  view.innerHTML = html`<div class="term-bar"><span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>${machineLabel(m)}</span><button type="button" class="term-tool ${refreshing ? 'is-reloading' : ''}" data-term-refresh aria-label="Refresh terminal" title="Refresh terminal" ${new Safe(restarting ? 'disabled' : '')}>${icon('refresh', 'icon-sm')}</button><button type="button" class="term-tool ${confirmRestart ? 'is-confirm' : ''}" data-term-restart aria-label="${confirmRestart ? 'Confirm restart terminal session' : 'Restart terminal session'}" title="${confirmRestart ? 'Click again to kill and recreate the Rex session' : 'Restart terminal session'}" ${new Safe(restarting ? 'disabled' : '')}>${restarting ? spinner() : confirmRestart ? 'Restart?' : icon('power', 'icon-sm')}</button>${own && html`<a class="term-tool" data-term-rex href="${own.url}">Rex</a>`}<button type="button" class="term-tool" data-term-close aria-label="Close" title="Close">${icon('close', 'icon-sm')}</button></div>`.s;
+  view.innerHTML = html`<div class="term-bar"><span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>${machineLabel(m)}</span><button type="button" class="term-tool ${refreshing ? 'is-reloading' : ''}" data-term-refresh aria-label="Refresh terminal" title="Refresh terminal" ${new Safe(restarting ? 'disabled' : '')}>${icon('refresh', 'icon-sm')}</button><button type="button" class="term-tool ${confirmRestart ? 'is-confirm' : ''}" data-term-restart aria-label="${confirmRestart ? 'Confirm restart terminal session' : 'Restart terminal session'}" title="${confirmRestart ? 'Click again to kill and start a new shell' : 'Restart terminal session'}" ${new Safe(restarting ? 'disabled' : '')}>${restarting ? spinner() : confirmRestart ? 'Restart?' : icon('power', 'icon-sm')}</button>${own && html`<a class="term-tool" data-term-rex href="${own.url}">Rex</a>`}<button type="button" class="term-tool" data-term-close aria-label="Close" title="Close">${icon('close', 'icon-sm')}</button></div>`.s;
   const refreshBtn = view.querySelector('[data-term-refresh]');
   refreshBtn.addEventListener('mousedown', (e) => e.preventDefault());
   refreshBtn.addEventListener('click', () => void refreshTerminal(t.id));
@@ -3693,7 +3699,7 @@ async function checkTerminalAllowed() {
   try {
     state.terminalAllowed = (await request('/api/terminal')).allowed === true;
   } catch {
-    return; // an older Hub, or offline: the Rex button stays
+    return; // an older Hub, or offline
   }
   render();
 }
@@ -3710,6 +3716,8 @@ async function checkFilesAllowed() {
 /* A machine's screen, streamed by TailRemote on it. Fleet.app shows the page in its own window, browsers in a new tab.
    A phone stays in Fleet: no target, so the home screen app shows it in a sheet on top and Safari in the same tab. */
 const isScreenLink = (url) => /^https:\/\/[^/\s]+$/.test(url || '');
+const screenReady = (m) => isScreenLink(m?.remote?.url);
+const screenOffered = (m) => screenReady(m) || Boolean(m?.screenCanEnable);
 const isWindowsAppLink = (url) => /^rdp:\/\/full%20address=s%3A[a-z0-9.-]+%3A\d{1,5}$/i.test(url || '');
 
 /* The Hub shows the page inside Fleet for phones it knows. Only works from Fleet's own Tailscale address. */
@@ -3835,16 +3843,17 @@ function placePhoneScreen() {
 }
 
 function screenTile(m) {
-  if (!isScreenLink(m.remote?.url) || (!m.online && !m.macAddress)) return '';
+  if (!screenOffered(m) || (!m.online && !m.macAddress)) return '';
   const queued = Boolean(state.screenWake[m.id]);
   const off = m.online && phoneScreenUrl(m) && m.screenShare?.on === false;
   const controls = !m.online ? button('screen-wake', m.id, 'Wake & open', { cls: 'btn-primary', busy: queued, busyLabel: 'Waking…' })
+    : !screenReady(m) ? button('screen-enable', m.id, 'Turn Screen on', { cls: 'btn-primary', busy: isBusy(m.id, 'screen-enable'), busyLabel: 'Installing…' })
     : html`${off ? button('screen-on', m.id, 'Turn on & open', { cls: 'btn-primary', busy: isBusy(m.id, 'screen-share'), busyLabel: 'Turning on…' })
       : phoneScreenUrl(m) ? button('screen-open', m.id, 'Open screen', { cls: 'btn-primary' })
       : html`<a class="btn btn-primary" data-key="open" href="${m.remote.url}" ${new Safe(isTouchDevice() ? '' : 'target="_blank" rel="noopener"')} aria-label="Open the screen of ${m.name}">Open screen</a>`}
-      ${isWindowsAppLink(m.remote.appUrl) && html`<a class="btn" data-key="app" href="${m.remote.appUrl}" aria-label="Open ${m.name} in Windows App">Windows App</a>`}`;
+      ${isWindowsAppLink(m.remote?.appUrl) && html`<a class="btn" data-key="app" href="${m.remote.appUrl}" aria-label="Open ${m.name} in Windows App">Windows App</a>`}`;
   return html`<section class="screen-tile ${m.online ? '' : 'is-asleep'}" data-key="screen" aria-label="Screen">
-    <div class="screen-label" data-key="label"><span class="dot ${m.online && !off ? '' : 'is-off'}"></span>${off ? 'Screen off' : m.online ? 'Live screen' : queued ? 'Opens when awake' : 'Screen offline'}</div>
+    <div class="screen-label" data-key="label"><span class="dot ${m.online && screenReady(m) && !off ? '' : 'is-off'}"></span>${off ? 'Screen off' : !screenReady(m) ? 'Screen' : m.online ? 'Live screen' : queued ? 'Opens when awake' : 'Screen offline'}</div>
     ${isPc(m) ? html`<svg class="screen-mark" data-key="mark" data-icon="mark-pc" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M2 2h7.500v7.500H2zM10.500 2H18v7.500h-7.500zM2 10.500h7.500V18H2zM10.500 10.500H18V18h-7.500z"/></svg>`
       : html`<span class="screen-mark" data-key="mark">${icon('mac')}</span>`}
     <div class="screen-actions" data-key="actions">${controls}</div>
@@ -3973,7 +3982,7 @@ function modeSegments(m) {
 }
 
 function modeControl(m) {
-  if (!isPc(m) || !m.online) return '';
+  if (!hasEnergyModes(m) || !m.online) return '';
   const target = pendingModeOf(m);
   const locked = Boolean(target || m.modeBusy || state.stopping[m.id]);
   const open = !locked && state.modeOpen === m.id;
@@ -4029,15 +4038,19 @@ function machineStatus(m, { mode = false } = {}) {
   const alert = alerts.find((n) => n.bad) || alerts[0];
   if (alert) return { tone: alert.bad ? 'is-bad' : 'is-warn', text: noticeText(m, alert) };
   if (isPc(m)) {
-    return { tone: '', text: [isMachineStreaming(m) ? 'Streaming' : 'Awake', mode && MODES.find((x) => x.id === m.mode)?.short].filter(Boolean).join(' · ') };
+    return { tone: '', text: [isMachineStreaming(m) ? 'Streaming' : 'Awake', mode && hasEnergyModes(m) && MODES.find((x) => x.id === m.mode)?.short].filter(Boolean).join(' · ') };
   }
   const detail = m.battery?.present && !m.battery.onAc ? `Battery ${num(m.battery.pct, '%')}` : m.services?.Tailscale ? 'Tailscale' : m.sshReachable ? 'SSH' : '';
   return { tone: '', text: ['Online', detail].filter(Boolean).join(' · ') };
 }
 
 function screenButton(m) {
-  if (!m.online || !isScreenLink(m.remote?.url)) return '';
-  const label = `Open the screen of ${m.name}`;
+  if (!m.online || !screenOffered(m)) return '';
+  const label = screenReady(m) ? `Open the screen of ${m.name}` : `Turn Screen on for ${m.name}`;
+  if (!screenReady(m)) {
+    const busy = isBusy(m.id, 'screen-enable');
+    return html`<button type="button" class="power-btn" data-key="scr-${m.id}" data-act="screen-enable" data-id="${m.id}" aria-label="${label}" title="${label}" ${new Safe(busy ? 'disabled' : '')}>${busy ? spinner() : icon('screen')}</button>`;
+  }
   if (!phoneScreenUrl(m)) return html`<a class="power-btn" data-key="scr-link-${m.id}" href="${m.remote.url}" ${new Safe(isTouchDevice() ? '' : 'target="_blank" rel="noopener"')} aria-label="${label}" title="${label}">${icon('screen')}</a>`;
   const busy = isBusy(m.id, 'screen-share');
   return html`<button type="button" class="power-btn" data-key="scr-${m.id}" data-act="${m.screenShare?.on === false ? 'screen-on' : 'screen-open'}" data-id="${m.id}" aria-label="${label}" title="${label}" ${new Safe(busy ? 'disabled' : '')}>${busy ? spinner() : icon('screen')}</button>`;
@@ -4060,7 +4073,7 @@ function filesButton(m) {
 function machineCard(m, { art = true, shows = () => true } = {}) {
   const confirmingPower = shows('power') && m.online && (!isPc(m) || !wakePhaseOf(m)) && state.confirm === `${m.id}:power`;
   const timerOpen = shows('timer') && isPc(m) && m.online && state.timerOpen === m.id && !confirmingPower;
-  const modeOpen = shows('mode') && isPc(m) && m.online && state.modeOpen === m.id && !confirmingPower && !timerOpen;
+  const modeOpen = shows('mode') && hasEnergyModes(m) && m.online && state.modeOpen === m.id && !confirmingPower && !timerOpen;
   const popOpen = confirmingPower || timerOpen || modeOpen;
   const { tone, text } = machineStatus(m, { mode: !shows('mode') });
   return html`<article class="machine ${m.online ? '' : 'is-offline'} ${popOpen ? 'is-pop-open' : ''}" data-key="m-${m.id}" data-hue="${machineHue(m)}">
@@ -4167,7 +4180,7 @@ function fleetServiceRow(svc, { here = false, quick = false, pin = false, isChil
   const stopKey = svc.stopAction ? `${svc.machineId}:${svc.stopAction.action}` : null;
   const confirmingStop = !transition && stopKey && state.confirm === stopKey;
   const statusLabel = transition
-    ? (svc.id.endsWith(':lumex-browser') && transition === 'waking' ? 'Waking PC…' : svc.id.endsWith(':lumex-browser') && transition === 'closing' ? 'Closing…' : transitionTextOf(transition))
+    ? (isLumexSvc(svc) && transition === 'waking' ? 'Waking PC…' : isLumexSvc(svc) && transition === 'closing' ? 'Closing…' : transitionTextOf(transition))
     : [serviceStatusText(svc, m), !here && serviceMachineLabel(svc), pin && !svc.launching && svc.group !== svc.name && svc.group].filter(Boolean).join(' · ');
   const dotClass = transition ? 'is-warn' : svc.running ? '' : (svc.degraded ? 'is-warn' : 'is-off');
 
@@ -4240,7 +4253,7 @@ function machineCards(list, surface, compact) {
 }
 const machineCardsGroup = (surface, list, sub) => ({ surface, title: 'Machine cards', items: [], options: list.length ? [
   { key: 'picture', label: 'Picture', sub, value: 'auto', choices: PICTURE_SIZES },
-  ...CARD_CONTROLS.filter((c) => !c.pc || list.some(isPc)).map(({ id, label, sub: note }) => ({ key: id, label, sub: note, value: cardControlDefault(surface, id) })),
+  ...CARD_CONTROLS.filter((c) => c.id === 'mode' ? list.some(hasEnergyModes) : !c.pc || list.some(isPc)).map(({ id, label, sub: note }) => ({ key: id, label, sub: note, value: cardControlDefault(surface, id) })),
 ] : [] });
 
 function overview() {
@@ -4256,7 +4269,7 @@ function overview() {
     { id: 'machines', label: 'Machines', body: () => machineCards(arranged('overview-machines', list), 'overview-cards', true) },
     { id: 'services', label: 'Services', body: () => shownSvcs.length > 0 && html`<div class="overview-section" data-key="services">${group('fleet-services', 'Services', fleetServiceRows(shownSvcs), { action: quickShown ? '' : projectsLink })}</div>` },
     { id: 'network', label: 'Network', body: () => networkSection(arranged('overview-network', network)) },
-    { id: 'accounts', label: 'Accounts', body: () => accountsSection() },
+    ...(labOn('accounts') ? [{ id: 'accounts', label: 'Accounts', body: () => accountsSection() }] : []),
   ], { all: true });
   const bodies = sections.filter(({ id }) => isShown('overview', id)).map(({ body }) => body()).filter(Boolean);
   const accountsLoading = !state.accounts && isShown('overview', 'accounts');
@@ -4278,7 +4291,7 @@ function overview() {
       machineCardsGroup('overview-cards', list, 'Auto is large, and small on a phone'),
       { surface: 'overview-services', title: 'Services', items: svcs.map(serviceItem) },
       { surface: 'overview-network', title: 'Network', items: network.map(serviceItem) },
-      { surface: 'overview-accounts', title: 'Accounts', options: [{ key: 'count', label: 'Shown at first', value: ACCOUNTS_SHOWN, choices: [3, ACCOUNTS_SHOWN, 12, 'All'].map((n) => ({ value: n, label: String(n) })) }] },
+      ...(labOn('accounts') ? [{ surface: 'overview-accounts', title: 'Accounts', options: [{ key: 'count', label: 'Shown at first', value: ACCOUNTS_SHOWN, choices: [3, ACCOUNTS_SHOWN, 12, 'All'].map((n) => ({ value: n, label: String(n) })) }] }] : []),
     ], html`<a class="row layout-link" data-key="more" href="#/customize"><span class="row-main">Sidebar and menu bar</span>${icon('right', 'icon-sm')}</a>`)}
     ${bodies.length ? bodies : !accountsLoading && html`<p class="dim overview-section" data-key="empty">Nothing to show here. Use Customize to bring sections back.</p>`}
     ${!quickShown && !svcsShown && (pinned.length > 0 || svcs.length > 0) && html`<p class="overview-section" data-key="projects-link">${projectsLink}</p>`}`;
@@ -4401,7 +4414,7 @@ function isOverviewRoute() {
 }
 
 function maybeFetchAccounts() {
-  if (document.hidden || state.error || !isOverviewRoute() || !isShown('overview', 'accounts')) return;
+  if (!labOn('accounts') || document.hidden || state.error || !isOverviewRoute() || !isShown('overview', 'accounts')) return;
   if (Date.now() - state.accountsAt > ACCOUNTS_REFRESH_MS) {
     void fetchAccounts();
   }
@@ -5277,7 +5290,7 @@ function machineVitals(m, stats) {
 function machineBench(m, tiles) {
   const shown = arranged(machineSurface(m, 'bench'), tiles).filter((t) => t.body);
   if (!shown.length) return '';
-  const wide = isScreenLink(m.remote?.url);
+  const wide = screenOffered(m);
   const rows = [[]];
   for (const t of shown) if (t.id === 'apps') rows.push([t], []); else rows.at(-1).push(t);
   let rails = 0;
@@ -5302,24 +5315,23 @@ function machinePage(m) {
   const networkShown = svcRows('network', network);
   const terminal = { id: 'terminal', label: 'Terminal', fits: m.terminal, body: terminalTile(m) };
   const drop = { id: 'drop', label: 'Drop box', fits: state.drop && canDropTo(m), body: machineDropBox(m) };
-  const screen = { id: 'screen', label: 'Screen', fits: isScreenLink(m.remote?.url), body: screenTile(m) };
+  const screen = { id: 'screen', label: 'Screen', fits: screenOffered(m), body: screenTile(m) };
   const apps = { id: 'apps', label: 'Apps', fits: m.apps, body: appStrip(m, inStrip && isShown(page, 'services') && svcShown) };
   const tiles = (screen.fits ? [terminal, drop, screen, apps] : [drop, terminal, apps]).filter((t) => t.fits);
   const stats = machineStats(m);
   const controls = machineControls(m);
   const controlsShown = m.online ? arranged(own('controls'), controls) : [];
   const wsl = wslSections(m);
-  const hasWsl = isPc(m) && (!m.online || m.wsl);
   const controlsSection = { id: 'controls', label: 'Controls', fits: controls.length, body: controlsShown.length > 0 && group('controls', 'Controls', controlsShown.map((it) => it.body())) };
   const sections = [
     { id: 'system', label: 'System stats', fits: true, body: machineVitals(m, stats) },
     ...(isPc(m) ? [controlsSection] : []), // the energy mode is used daily; a Mac's switches rarely
     { id: 'bench', label: 'Tiles', sub: tiles.map((t) => t.label).join(', '), fits: tiles.length, body: machineBench(m, tiles) },
     { id: 'services', label: 'Services', sub: inStrip && 'Beside the apps', fits: svcs.length, body: !inStrip && svcShown.length > 0 && group('services', 'Services', svcShown) },
-    { id: 'wsl', label: 'WSL', fits: hasWsl, body: wsl.main, alert: wsl.alert },
-    { id: 'wsl-servers', label: 'WSL servers', fits: hasWsl, body: wsl.servers },
-    { id: 'wsl-docker', label: 'Docker', fits: hasWsl, body: wsl.docker },
-    { id: 'wsl-images', label: 'Docker images', fits: hasWsl, body: wsl.images },
+    { id: 'wsl', label: 'WSL', fits: hasWsl(m), body: wsl.main, alert: wsl.alert },
+    { id: 'wsl-servers', label: 'WSL servers', fits: hasWsl(m), body: wsl.servers },
+    { id: 'wsl-docker', label: 'Docker', fits: hasWsl(m), body: wsl.docker },
+    { id: 'wsl-images', label: 'Docker images', fits: hasWsl(m), body: wsl.images },
     { id: 'drops', label: 'Recent drops', fits: showsDrops(m), body: machineRecentDrops(m) },
     { id: 'network', label: 'Network', fits: network.length, body: networkShown.length > 0 && group('network', 'Network', networkShown) },
     ...(isPc(m) ? [] : [controlsSection]),
@@ -5338,7 +5350,7 @@ function machinePage(m) {
       { surface: own('network'), title: 'Network', items: svcItems(network) },
       { surface: own('controls'), title: 'Controls', items: controls },
     ].filter(several),
-    ...(hasWsl ? [{ surface: own('wsl'), title: 'WSL', options: [
+    ...(hasWsl(m) ? [{ surface: own('wsl'), title: 'WSL', options: [
       { key: 'local', label: 'Show servers only the PC can reach', value: true },
       { key: 'stopped', label: 'Show stopped containers', value: true },
     ] }] : []),
@@ -5484,12 +5496,12 @@ function machineControls(m) {
     ].filter(Boolean);
   }
   return [
-    { id: 'mode', label: 'Energy mode', body: () => html`<div class="control" data-key="mode">
+    hasEnergyModes(m) && { id: 'mode', label: 'Energy mode', body: () => html`<div class="control" data-key="mode">
       <div class="control-line"><span>Energy mode</span><span>${pendingModeOf(m) ? 'Switching…' : MODES.find((x) => x.id === m.mode)?.about || m.mode}</span></div>
       ${modeSegments(m)}
     </div>` },
     { id: 'timer', label: 'Auto-shutdown', body: () => timerSetting(m) },
-  ];
+  ].filter(Boolean);
 }
 
 /* ==================== App shortcuts ==================== */
@@ -5792,7 +5804,7 @@ function servicePage(svc) {
       .find((a) => a && state.confirm === `${m.id}:${a.action}`)
     : null;
   const statusLabel = transition
-    ? (svc.id.endsWith(':lumex-browser') && transition === 'waking' ? 'Waking PC…' : svc.id.endsWith(':lumex-browser') && transition === 'closing' ? 'Closing…' : transitionTextOf(transition))
+    ? (isLumexSvc(svc) && transition === 'waking' ? 'Waking PC…' : isLumexSvc(svc) && transition === 'closing' ? 'Closing…' : transitionTextOf(transition))
     : serviceStatusText(svc, m) || (svc.running ? 'Running' : 'Stopped');
   const dotClass = transition ? 'is-warn' : svc.running ? '' : (svc.degraded ? 'is-warn' : 'is-off');
 
@@ -5965,7 +5977,7 @@ function navMachineRow(m, active) {
   const hasWarn = mNotices.length > 0;
   const pendingMode = m.online ? pendingModeOf(m) : null;
   const timerText = isPc(m) && m.online ? timerBadgeText(m.autoShutdown) : '';
-  const modeShort = isPc(m) && m.online ? (MODES.find((x) => x.id === m.mode)?.short || '') : '';
+  const modeShort = hasEnergyModes(m) && m.online ? (MODES.find((x) => x.id === m.mode)?.short || '') : '';
   const batteryText = !isPc(m) && m.online && m.battery?.present && !m.battery.onAc ? `${m.battery.pct}%` : '';
   const canWake = !m.online && !busyLabel && isPc(m) && Boolean(m.macAddress);
 
@@ -6645,18 +6657,20 @@ function settle() {
     } else if (term && now - term > WAKE_TIMEOUT_MS + 60_000) {
       delete state.terminalWake[m.id];
       changed = true;
-      if (m.online) toast(`Rex isn't answering on ${m.name}.`, 'bad');
+      if (m.online) toast(`The terminal isn't answering on ${m.name}.`, 'bad');
     }
 
     const screen = state.screenWake[m.id];
     if (screen && m.online) {
       delete state.screenWake[m.id];
       changed = true;
-      if (isScreenLink(m.remote?.url)) {
+      if (screenReady(m)) {
         const go = () => { if (phoneScreenUrl(m)) openPhoneScreen(m); else location.href = m.remote.url; };
         // Leaving the page by itself is only fine in Fleet.app, which opens the screen in its own window instead.
         if (document.documentElement.classList.contains('fleet-app')) setTimeout(go);
         else toast(`${m.name} is ready.`, 'ok', go, 'Open');
+      } else if (m.screenCanEnable) {
+        void actions['screen-enable'](m.id);
       }
     } else if (screen && now - screen > WAKE_TIMEOUT_MS) {
       delete state.screenWake[m.id];
@@ -7069,7 +7083,8 @@ function updatesPage() {
   const own = apps.filter((a) => FLEET_APPS.includes(a.id));
   const others = apps.filter((a) => !FLEET_APPS.includes(a.id));
   const versions = (app) => app?.sources && html`<button type="button" class="btn btn-ghost" data-act="update-open" data-id="${fleetServices().find((x) => x.updateApp === app.id)?.id || `app-${app.id}`}" aria-haspopup="dialog">Choose a version</button>`;
-  return listPage('Updates', !allowed ? html`<p class="dim" data-key="refused">This device can't update apps. Only the Hub's Mac and the devices that may use its terminal can.</p>`
+  return listPage('Updates', !labOn('updates') ? html`<p class="dim" data-key="off">Updates is turned off.</p>`
+    : !allowed ? html`<p class="dim" data-key="refused">This device can't update apps. Only the Hub's Mac and the devices that may use its terminal can.</p>`
     : !apps.length ? html`<p class="dim" data-key="empty">update-app is not set up on the Hub's Mac.</p>`
     : html`<div class="svc-body" data-key="updates">${own.length > 0 && updateSection('own', 'Fleet', html`${own.flatMap((app) => app.targets.map((t) => updateCard(app, t, { name: app.name })))}${commit && commitRow(commit)}`, versions(commit))}${others.map((app) => updateSection(`app-${app.id}`, app.name, html`${app.targets.map((t) => updateCard(app, t))}${updateBoth(app)}`, versions(app)))}</div>`, { back: '#/services' });
 }
@@ -7153,12 +7168,13 @@ const actions = {
     if (!m.online) state.waking[id] = Date.now();
     toast(`Waking ${m.name}…`);
   } }),
-  'terminal-open': (id) => run(id, 'terminal-open', {}, { timeoutMs: 30_000, onDone: (res) => openRex(res.url) }),
+  'terminal-open': (id) => { location.hash = `#/${encodeURIComponent(id)}`; },
   'terminal-start': (id) => run(id, 'terminal-open', {}, { timeoutMs: 30_000, onDone: (res) => {
     // Shown right away; the status refresh that follows can take seconds.
     const m = machineById(id);
-    if (!m?.terminal || !isRexLink(res.url)) return;
-    m.terminal.sessions = [...m.terminal.sessions.filter((s) => !s.fleet), { label: 'fleet', url: res.url, fleet: true }];
+    if (!m?.terminal) return;
+    m.terminal.running = true;
+    if (isRexLink(res.url)) m.terminal.sessions = [...(m.terminal.sessions || []).filter((s) => !s.fleet), { label: 'fleet', url: res.url, fleet: true }];
     state.terminalFocus = id;
     render();
   } }),
@@ -7185,6 +7201,17 @@ const actions = {
     }
   },
   'screen-open': (id) => openPhoneScreen(machineById(id)),
+  'screen-enable': (id) => run(id, 'screen-enable', {}, {
+    timeoutMs: 120_000,
+    onDone: (res) => {
+      const url = res?.url;
+      if (!isScreenLink(url)) return toast(res?.message || 'Screen is on.');
+      const m = { ...machineById(id), remote: { ...machineById(id)?.remote, url } };
+      if (phoneScreenUrl(m)) openPhoneScreen(m);
+      else if (document.documentElement.classList.contains('fleet-app')) location.href = url;
+      else window.open(url, isTouchDevice() ? '_self' : '_blank', 'noopener');
+    },
+  }),
   'screen-wake': (id) => {
     state.screenWake[id] = Date.now();
     if (wakePhaseOf(machineById(id))) return render();

@@ -412,6 +412,7 @@ private struct CustomizeView: View {
 
     var body: some View {
         let hasPC = snapshot.machines.contains(where: \.isPC)
+        let hasEnergyModes = snapshot.machines.contains(where: \.supportsEnergyModes)
         let hasMac = snapshot.machines.contains { !$0.isPC }
         let hasChat = snapshot.machines.contains { $0.t3ChatURL != nil }
         let sectionOrder = Self.allSections.map(\.id)
@@ -503,7 +504,7 @@ private struct CustomizeView: View {
                             .padding(.vertical, 2)
 
                             optionSwitchRow("CPU, GPU and RAM", isOn: layout.showsMetrics, defaultValue: true, key: "metrics", surface: .cards)
-                            if hasPC {
+                            if hasEnergyModes {
                                 optionSwitchRow("Energy mode", isOn: layout.showsEnergyMode, defaultValue: true, key: "mode", surface: .cards)
                             }
                             if hasMac {
@@ -885,7 +886,7 @@ private struct MachineView: View {
                     metrics
                 }
                 if let warning = machine.diskWarning { DiskWarningLabel(warning: warning) }
-                if machine.isPC && layout.showsEnergyMode {
+                if machine.supportsEnergyModes && layout.showsEnergyMode {
                     let switching = store.pendingMode(for: machine)
                     let locked = isBusy || isStopping || isRestarting || switching != nil || machine.modeBusy == true
                     EnergyModeControl(

@@ -28,12 +28,12 @@ export async function loadAdapter(adapterName) {
 export function buildEffectiveServiceSpecs(config) {
   const machines = Array.isArray(config?.machines) ? config.machines : [];
   const { services, warnings } = validateServicesConfig(config?.services, { machines });
-
   const specs = [...services];
 
-  // Auto-attach the built-in Lumex adapter for remote-win machines unless already explicitly configured.
+  // Lumex is a service: it appears when listed in config.services. This install already
+  // names it with lumexUrl, so keep that machine's Lumex without attaching it to every PC.
   for (const m of machines) {
-    if (m.type !== 'remote-win') continue;
+    if (m.type !== 'remote-win' || !m.lumexUrl) continue;
     const legacyId = `${m.id}:lumex-browser`;
     const hasExplicitLumex = specs.some(
       (s) => s.machineId === m.id && (s.adapter === 'lumex' || s.id === legacyId || s.id === 'lumex')
@@ -44,7 +44,7 @@ export function buildEffectiveServiceSpecs(config) {
         name: 'Lumex',
         machineId: m.id,
         icon: 'lumex',
-        url: m.lumexUrl || null,
+        url: m.lumexUrl,
         port: null,
         description: null,
         enabled: true,
@@ -54,7 +54,6 @@ export function buildEffectiveServiceSpecs(config) {
         adapterConfig: {},
         blocksAutoShutdown: true,
         updateApp: 'lumex',
-        _builtinLumex: true,
       });
     }
   }

@@ -34,6 +34,8 @@ export const UPDATE_APP_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 /** Any service id (including built-in `<machine>:lumex-browser` and cloud app ids). */
 export const PARENT_ID_RE = /^[a-z0-9][a-z0-9:_-]{0,95}$/i;
 const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+/** Built-in Lumex used this id before it had to be listed in config.services. */
+const LEGACY_LUMEX_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}:lumex-browser$/;
 const SAFE_LABEL_RE = /^[a-zA-Z0-9._-]{1,120}$/;
 const SAFE_DOCKER_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
 const SAFE_HOST_RE = /^[a-zA-Z0-9._:-]{1,253}$/;
@@ -68,7 +70,7 @@ function isPlainObject(v) {
 }
 
 export function validateServiceId(id) {
-  if (typeof id !== 'string' || !SAFE_ID_RE.test(id)) {
+  if (typeof id !== 'string' || !(SAFE_ID_RE.test(id) || LEGACY_LUMEX_ID_RE.test(id))) {
     throw new Error(`Invalid service id "${id}". Use 1-48 lowercase letters, digits, hyphens, or underscores.`);
   }
   return id;

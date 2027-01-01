@@ -12,24 +12,35 @@ const { createLumexControl, summarize } = require('./lumex-control.js');
 const { createAgentFiles, createAgentGuard } = require('./files.js');
 const { createLock } = require('./lock.js');
 const { readLocalAi, unloadLocalAi } = require('./local-ai.js');
+const { createAgentTerminal } = require('./terminal.js');
+const { installOrUpdateWindows } = require('./tailremote.js');
 
-const AGENT_VERSION = 11;
+const AGENT_VERSION = 12;
 const PORT = Number(process.env.PC_DASH_PORT || 8787);
 const LOCAL_ONLY = process.argv.includes('--local');
 const STATIC_DIR = __dirname;
-const ENERGY_SCRIPT = path.join(os.homedir(), 'Scripts', 'energy-mode.ps1');
+function resolveEnergyScript() {
+  if (process.env.FLEET_ENERGY_SCRIPT) return process.env.FLEET_ENERGY_SCRIPT;
+  const owned = path.join(__dirname, 'energy-mode.ps1');
+  if (fs.existsSync(owned)) return owned;
+  // Keep this PC working when the script is already in the old location.
+  const legacy = path.join(os.homedir(), 'Scripts', 'energy-mode.ps1');
+  return fs.existsSync(legacy) ? legacy : owned;
+}
+const ENERGY_SCRIPT = resolveEnergyScript();
 const LUMEX_LOG = path.join(
   process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
   'lumex',
   'diagnostics',
   'app.log'
 );
-const LUMEX_PUBLIC_URL = process.env.LUMEX_PUBLIC_URL || 'https://lumex.lukasdahlgren.com';
+const LUMEX_PUBLIC_URL = process.env.LUMEX_PUBLIC_URL || '';
 const LUMEX_BROWSER_PORT = 47102;
 
 const wsl = createWslMonitor();
 const handleFiles = createAgentFiles();
 const refuse = createAgentGuard();
+const terminal = createAgentTerminal();
 const lumexControl = createLumexControl({ isRunning: isLumexProcessRunning });
 const lock = createLock({ run });
 
@@ -270,6 +281,7 @@ async function collectStatus({ fresh = false } = {}) {
     mode,
     modeBusy,
     modeTarget,
+    energyModes: fs.existsSync(ENERGY_SCRIPT),
     lumexBusy,
     lumexTransition,
     est,
@@ -302,7 +314,7 @@ async function collectStatus({ fresh = false } = {}) {
       browserReady: caddyRunning && gatewayRunning && browserListening,
       accessMode,
       sharing: summarize(sharing), // null when Lumex is closed or too old to say
-      publicUrl: LUMEX_PUBLIC_URL,
+      publicUrl: LUMEX_PUBLIC_URL || null,
       lastStream,
     },
     wsl: wslStatus,
@@ -468,8 +480,10 @@ async function changeLumexAccess(mode) {
   const exe = resolveLumexExe();
   if (!exe) return { ok: false, error: 'Lumex.exe not found on this PC.' };
   if (!(await isLumexProcessRunning())) return { ok: false, error: 'Start Lumex first.' };
+  let host = '';
+  try { host = LUMEX_PUBLIC_URL ? new URL(LUMEX_PUBLIC_URL).hostname : ''; } catch { host = ''; }
   return setAccessMode(mode, {
-    host: new URL(LUMEX_PUBLIC_URL).hostname,
+    host,
     askLumex: (value) => spawn(exe, [`--browser-access=${value}`], { detached: true, stdio: 'ignore', windowsHide: true }).unref(),
   });
 }
@@ -595,6 +609,9 @@ async function start() {
       return sendJson(res, 403, { error: refused });
     }
 
+    // A shell on this PC. refuse() already limited callers to this PC and files.json.
+    if (await terminal.handle(req, res)) return;
+
     if (req.method === 'GET' && urlPath === '/') return serveStatic(res, 'index.html');
     if (req.method === 'GET' && urlPath === '/manifest.json') return serveStatic(res, 'manifest.json');
     if (req.method === 'GET' && urlPath === '/icon.svg') return serveStatic(res, 'icon.svg');
@@ -628,6 +645,7 @@ async function start() {
     if (req.method === 'POST' && urlPath === '/api/mode') {
       const guard = verifyMutation(req);
       if (guard) return sendJson(res, 403, { error: guard });
+      if (!fs.existsSync(ENERGY_SCRIPT)) return sendJson(res, 409, { error: 'Energy modes are not configured on this PC.' });
       if (modeBusy) return sendJson(res, 409, { error: 'Mode switch already in progress.' });
 
       let body;
@@ -776,6 +794,18 @@ async function start() {
         return sendJson(res, result.ok ? 200 : 409, result);
       } catch (err) {
         return sendJson(res, 500, { error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/screen') {
+      const guard = req.headers['x-fleet-action'] === '1' ? verifyMutation(req) : 'Missing X-Fleet-Action header.';
+      if (guard) return sendJson(res, 403, { error: guard });
+      try { await readJsonBody(req); } catch { return sendJson(res, 400, { error: 'Invalid JSON body.' }); }
+      try {
+        const result = await installOrUpdateWindows();
+        return sendJson(res, 200, result);
+      } catch (err) {
+        return sendJson(res, 502, { error: String(err.message || err) });
       }
     }
 
